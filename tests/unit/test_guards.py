@@ -70,7 +70,7 @@ def layer_violations(root: Path, layer: str, extra_tops: set[str], own_prefixes:
                      forbidden: tuple[str, ...] = ()) -> list[tuple[str, str]]:
     folder = root / layer
     assert folder.is_dir() and any(folder.rglob("*.py")), f"{folder} 不存在或里面没有 .py：守卫会空转"
-    return [(str(f.relative_to(root)), m) for f in py_files(folder) for m in sorted(all_imports(f))
+    return [(f.relative_to(root).as_posix(), m) for f in py_files(folder) for m in sorted(all_imports(f))
             if not allowed(m, extra_tops, own_prefixes) or any(under(m, n) for n in forbidden)]
 
 

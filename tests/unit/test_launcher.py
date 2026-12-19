@@ -53,11 +53,12 @@ def test_rerun_scripts_are_ascii_and_portable(tmp_path):              # Review F
 
 
 def test_rerun_order_matches_find_blender(tmp_path):
-    work, _ = make(tmp_path, Path("/opt/found/blender"), configured="/opt/cfg/blender")
+    cfg, found = Path("/opt/cfg/blender"), Path("/opt/found/blender")     # 写进脚本的是本机写法：Windows 上是 \opt\cfg\blender
+    work, _ = make(tmp_path, found, configured=cfg.as_posix())
     for name, dflt, path in (("rerun.command", b"/Applications/Blender.app", b"command -v blender"),
                              ("rerun.bat", b"Blender Foundation\\Blender *", b"where blender")):
         raw = (work / name).read_bytes()
-        at = [raw.index(p) for p in (b'"/opt/cfg/blender"', b"FURDF_BLENDER", b'"/opt/found/blender"', dflt, path)]
+        at = [raw.index(p) for p in (b'"%s"' % str(cfg).encode(), b"FURDF_BLENDER", b'"%s"' % str(found).encode(), dflt, path)]
         assert at == sorted(at), name                                  # ASCII 路径烘进去了，顺序和 find_blender 一致
 
 

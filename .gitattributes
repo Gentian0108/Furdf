@@ -1,0 +1,2 @@
+# 文本文件在所有系统上取出来都用 LF 换行（Windows 默认会换成 CRLF，脚本和按字节比对的测试会出问题）
+* text=auto eol=lf

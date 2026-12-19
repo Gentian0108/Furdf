@@ -451,7 +451,23 @@ def _cmd_materials(argv: Sequence[str]) -> int:
 _HANDLERS = {"build": _cmd_build, "check": _cmd_check, "compare": _cmd_compare, "calib-add": _cmd_calib_add, "selftest": _cmd_selftest, "materials": _cmd_materials}
 
 
+def _safe_stdio() -> None:
+    """让打印中文不会因为输出流的编码而崩掉。输出被管道或重定向接走时，Windows 上的 Python 默认用系统代码页（英文系统是 cp1252），
+    中文编不出来：这时改用 UTF-8；终端不改编码，只把编不出的字符换成转义。已经是 UTF-8 的流不动。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if (stream.encoding or "").lower().replace("-", "").replace("_", "") == "utf8":
+                continue
+            if stream.isatty():
+                stream.reconfigure(errors="backslashreplace")
+            else:
+                stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+        except (AttributeError, OSError, ValueError):
+            pass   # 没有这个流、不是标准的文本流、或者已经关了：保持原样
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    _safe_stdio()
     pipeline.register_core_steps()
     args = list(sys.argv[1:] if argv is None else argv)
     if not args or args[0].startswith("-"):

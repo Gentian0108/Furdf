@@ -1,3 +1,4 @@
+import io, sys
 from pathlib import Path
 from fakes.scenes.builder import SceneBuilder, box, cyl
 from furdf.core import cli, fill, schema, sensor_lib, structure
@@ -93,3 +94,24 @@ def test_cli_materials(tmp_path, capsys):
     (work / "structure.txt").unlink(); (work / "prompt.md").unlink()     # 只给 --config：工作文件夹 = 配置所在的文件夹
     assert cli.main(["materials", "--config", str(work / "x.toml")]) == 0
     assert (work / "structure.txt").is_file() and (work / "prompt.md").is_file()
+
+
+class _Tty(io.BytesIO):
+    def isatty(self):
+        return True
+
+
+def test_cli_output_survives_a_stream_that_cannot_encode_chinese(tmp_path, monkeypatch):
+    # Windows 上输出被管道或重定向接走时，Python 默认用系统代码页（英文系统是 cp1252），中文编不出来：不能因此崩掉
+    work = tmp_path / "w"; (work / "cache").mkdir(parents=True); structure.save(scene(), work / "cache" / "structure.json")
+    out, err = io.BytesIO(), io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(out, encoding="cp1252"))
+    monkeypatch.setattr(sys, "stderr", io.TextIOWrapper(err, encoding="cp1252"))
+    assert cli.main(["materials", "--work", str(work)]) == 0 and cli.main(["没有这个命令"]) == 2
+    sys.stdout.flush(); sys.stderr.flush()
+    assert "已写入" in out.getvalue().decode("utf-8") and "未知的子命令 没有这个命令" in err.getvalue().decode("utf-8")   # 管道和文件：改用 UTF-8
+    tty = _Tty()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(tty, encoding="cp1252"))
+    assert cli.main(["materials", "--work", str(work)]) == 0
+    sys.stdout.flush()
+    assert sys.stdout.encoding == "cp1252" and rb"\u5df2\u5199\u5165 " in tty.getvalue()                     # 终端：编码不动，编不出的字换成转义

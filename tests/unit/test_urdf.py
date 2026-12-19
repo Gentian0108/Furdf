@@ -72,7 +72,8 @@ def test_mesh_uri_modes(tmp_path):
     m, _ = made(tmp_path, L.gripper); out = tmp_path / "输出 目录"
     assert mesh_uri(m, "palm", out) == "meshes/palm.dae"
     m.plan.mesh_uri = "file"
-    assert mesh_uri(m, "palm", out) == "file://" + (out.resolve() / "meshes" / "palm.dae").as_posix()
+    p = (out.resolve() / "meshes" / "palm.dae").as_posix()
+    assert mesh_uri(m, "palm", out) == "file://" + ("" if p.startswith("/") else "/") + p   # Windows 的盘符路径（C:/…）前面要多一个 /
     m.plan.mesh_uri = "http://host/robot/meshes/"
     assert mesh_uri(m, "palm", out) == "http://host/robot/meshes/palm.dae"
     assert file_uri(PureWindowsPath("C:/机器人/out/meshes/palm.dae")) == "file:///C:/机器人/out/meshes/palm.dae"
