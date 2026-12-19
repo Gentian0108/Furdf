@@ -1,0 +1,41 @@
+# ── gantry_3axis.toml ── 三轴龙门：三级滑动串联
+[robot]
+name = "gantry"
+front = "+X"
+up = "+Z"
+[base]
+link = "base_link"
+[[link]]
+name = "base_link"
+parts = ["Frame"]
+[[link]]
+name = "x_link"
+parts = ["Bridge"]
+[[link]]
+name = "y_link"
+parts = ["Carriage"]
+[[link]]
+name = "z_link"
+parts = ["Spindle"]
+[[joint]]
+name = "x_joint"
+type = "prismatic"
+parent = "base_link"
+child = "x_link"
+axis = "+X"
+zero_offset_mm = 100  # CAD 里横梁画在 x = 100 mm 处
+limit = { lower_mm = 0, upper_mm = 500, effort = 200, velocity_mm_s = 500 }
+[[joint]]
+name = "y_joint"
+type = "prismatic"
+parent = "x_link"
+child = "y_link"
+axis = "+Y"
+limit = { lower_mm = -150, upper_mm = 150, effort = 100, velocity_mm_s = 500 }
+[[joint]]
+name = "z_joint"
+type = "prismatic"
+parent = "y_link"
+child = "z_link"
+axis = { feature = "cylinder", part = "Spindle", direction = "down" }
+limit = { lower_mm = 0, upper_mm = 100, effort = 100, velocity_mm_s = 200 }

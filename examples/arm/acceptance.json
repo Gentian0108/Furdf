@@ -1,0 +1,519 @@
+{
+ "format": "furdf.acceptance",
+ "version": 1,
+ "robot": "so101",
+ "rounds": [
+  {
+   "date": "2026-12-09",
+   "commit_start": "464026424f15d5e69d7c983c4735bcc913c31a8c",
+   "commit_end": "464026424f15d5e69d7c983c4735bcc913c31a8c",
+   "code_changes": [],
+   "skipped_joints": [],
+   "compared_joints": 6,
+   "max_d_dist_mm": 0.5671,
+   "max_d_ang_deg": 1.4879,
+   "compared_links": 7,
+   "max_d_center_mm": 22.278,
+   "max_d_size_mm": 34.2687,
+   "accepted_mesh_diffs": [
+    {
+     "item": "base",
+     "d_center_mm": 22.278,
+     "d_size_mm": 34.2687,
+     "reason": "参考网格里没有的零件：Component7 使 +y 侧多 31.0 mm，Component1 使 +z 侧多 34.3 mm（排除它们后差 0.6967 / 0.0250）；用户决定保留这些零件。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "wrist",
+     "d_center_mm": 9.8682,
+     "d_size_mm": 17.6612,
+     "reason": "Component4 使 +x 侧多 15.2 mm，Component6 使 -y 侧多 15.0 mm，都是参考网格里没有的零件；STEP 的腕部件是 SO100 v15，参考是 so101_v2。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "upper_arm",
+     "d_center_mm": 2.0064,
+     "d_size_mm": 3.1558,
+     "reason": "Component2 使 +z 侧多 3.3 mm（排除后 0.8702 / 0.7672），x 侧另有 0.4 到 1.6 mm 的整体偏移。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "lower_arm",
+     "d_center_mm": 1.8413,
+     "d_size_mm": 0.8524,
+     "reason": "x 方向整体偏 1.4 到 2.3 mm，大小只差 0.85 mm，是 STEP 与参考的横向差别；用户确认来自上游模型。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "shoulder",
+     "d_center_mm": 0.9457,
+     "d_size_mm": 1.1149,
+     "reason": "x 方向差 1.2 mm，其余方向在 0.6 mm 内，是 STEP 与参考的横向差别；用户确认来自上游模型。",
+     "confirmed": "2026-12-09 用户确认"
+    }
+   ],
+   "tol_mm": 1.0,
+   "tol_deg": 0.1,
+   "mesh_tol_mm": 1.0,
+   "verdict": "pass",
+   "notes": [
+    "STEP 总装是折叠姿态：舵机位置反推 shoulder_lift = -179.7、elbow_flex = 180.2（误差约 0.3 度）、wrist_flex = 0；夹爪 jaw = 90（按 Moving_Jaw 包围盒朝向估计，扫 80 到 100 里 90 的网格差最小）。",
+    "STEP 整条臂相对参考零位绕竖直轴偏了一个小角度，shoulder_pan 读数 -1.4（正方向 -Z；扫 -0.5 到 -2.7，腕滚转轴位置差最小）。",
+    "第 1 次（舵机最大圆柱做轴，pan 0）：d_dist 0.3871 到 9.3841（wrist_roll），d_ang 0.0049 到 0.7051。",
+    "第 2 次（设计轴方向 +X 等、pan 0）：d_ang 全部 <= 0.0998，但 wrist_roll d_dist 7.2988、网格整体横向偏移；这样的 URDF 轴线和网格不一致，不采用。",
+    "第 3 次（舵机最大圆柱做轴、pan -1.4、wrist_flex 0、base 原点 -20.8, 15.1, -29.7，当前配置）：d_dist 最大 0.5671（shoulder_lift），d_ang 0.5000 到 1.4879。",
+    "d_ang 超差原因：STEP 里各舵机和打印件的轴线各自相对理想轴线歪 0.5 到 1.5 度（俯仰、偏航都有，例如 pan 轴 (0,-0.0087,1.0)、肘轴 (1,0.0087,0.0088)、腕弯轴 (1,-0.0002,0.0175)、腕滚转轴方向偏航 0），零位读数改不掉；pan 取 -0.5 时 shoulder_lift 轴角度差 0.0002，但腕滚转轴位置差 6.0 mm。位置和角度没有一组读数能同时落在 1 mm 和 0.1 度内。",
+    "网格超 1.0 mm 的 link：base、wrist、upper_arm、lower_arm（d_center_mm 或 d_size_mm），shoulder d_size 1.1149。base、wrist、upper_arm 的差来自参考网格里没有的零件（Component1、Component2、Component4、Component6、Component7、螺丝、螺母、连接器、总线舵机板）；试验：把这些零件整体排除后 base 0.6967/0.0250、upper_arm 0.8702/0.7672、wrist 0.9139/1.4510、lower_arm 1.6841/0.5385（试验配置没有采用）。",
+    "最终：关节位置差全部 <= 0.5671 mm；角度差 0.5000 到 1.4879 度（来自上游模型，已逐项确认）；网格 5 个 link 超差（已逐项确认），gripper 0.9157 / 0.2917 和 jaw 0.1582 / 0.4582 在容差内。",
+    "shoulder_pan 的 zero_offset_deg = -1.4 是扫 -0.5 到 -2.7 得到的最佳拟合，不是从 STEP 直接读出的值。",
+    "多出来的零件（Component1、2、3、4、6、7、螺丝、螺母、连接器、总线舵机板）按用户决定保留在 URDF 里。",
+    "工具上发现的问题（没有改代码）：compare 超差时仍打印「没有问题」而退出码是 1；check 对超出限位的 zero_offset_deg 不提示；structure.txt 里只出现一次的零件没有位置；check 不打印每个 link 的实体数；compare 的网格行只给范数（d_center）和最大值（d_size），看不出是哪个方向。",
+    "Fusion 导出：91 个实体、0 跳过、0 失败、2.92 s、网格 15,851,944 B；马上再导出 0 导出/91 跳过、0.2 s；临时文档自动关闭。STEP 里 hidden 实体 0 个。"
+   ],
+   "accepted_axis_diffs": [
+    {
+     "item": "shoulder_pan",
+     "d_dist_mm": 0.3358,
+     "d_ang_deg": 0.5,
+     "reason": "STEP 里相邻舵机的轴线互相不平行（抬肩与肘 0.500 度，肘与腕弯 0.707 度，和姿态无关），参考里是完全平行；STEP 的腕部件是 SO100 v15，参考是 so101_v2。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "shoulder_lift",
+     "d_dist_mm": 0.5671,
+     "d_ang_deg": 0.9,
+     "reason": "STEP 里相邻舵机的轴线互相不平行（抬肩与肘 0.500 度，肘与腕弯 0.707 度，和姿态无关），参考里是完全平行；STEP 的腕部件是 SO100 v15，参考是 so101_v2。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "elbow_flex",
+     "d_dist_mm": 0.4604,
+     "d_ang_deg": 1.0318,
+     "reason": "STEP 里相邻舵机的轴线互相不平行（抬肩与肘 0.500 度，肘与腕弯 0.707 度，和姿态无关），参考里是完全平行；STEP 的腕部件是 SO100 v15，参考是 so101_v2。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "wrist_flex",
+     "d_dist_mm": 0.0624,
+     "d_ang_deg": 1.3982,
+     "reason": "STEP 里相邻舵机的轴线互相不平行（抬肩与肘 0.500 度，肘与腕弯 0.707 度，和姿态无关），参考里是完全平行；STEP 的腕部件是 SO100 v15，参考是 so101_v2。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "wrist_roll",
+     "d_dist_mm": 0.243,
+     "d_ang_deg": 1.3984,
+     "reason": "STEP 里相邻舵机的轴线互相不平行（抬肩与肘 0.500 度，肘与腕弯 0.707 度，和姿态无关），参考里是完全平行；STEP 的腕部件是 SO100 v15，参考是 so101_v2。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "gripper",
+     "d_dist_mm": 0.2555,
+     "d_ang_deg": 1.4879,
+     "reason": "STEP 里相邻舵机的轴线互相不平行（抬肩与肘 0.500 度，肘与腕弯 0.707 度，和姿态无关），参考里是完全平行；STEP 的腕部件是 SO100 v15，参考是 so101_v2。",
+     "confirmed": "2026-12-09 用户确认"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-16",
+   "commit_start": "da9cb2a8f5885692b5aa70161b37bcfff4df6ac3",
+   "commit_end": "34ec31a962cac121fc8502395d6b22c00f528991",
+   "code_changes": [],
+   "skipped_joints": [],
+   "compared_joints": 6,
+   "max_d_dist_mm": 0.5671,
+   "max_d_ang_deg": 1.4879,
+   "compared_links": 7,
+   "max_d_center_mm": 22.278,
+   "max_d_size_mm": 34.2687,
+   "accepted_mesh_diffs": [
+    {
+     "item": "base",
+     "d_center_mm": 22.278,
+     "d_size_mm": 34.2687,
+     "reason": "参考网格里没有的零件：Component7 使 +y 侧多 31.0 mm，Component1 使 +z 侧多 34.3 mm（排除它们后差 0.6967 / 0.0250）；用户决定保留这些零件。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "wrist",
+     "d_center_mm": 9.8682,
+     "d_size_mm": 17.6612,
+     "reason": "Component4 使 +x 侧多 15.2 mm，Component6 使 -y 侧多 15.0 mm，都是参考网格里没有的零件；STEP 的腕部件是 SO100 v15，参考是 so101_v2。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "upper_arm",
+     "d_center_mm": 2.0064,
+     "d_size_mm": 3.1558,
+     "reason": "Component2 使 +z 侧多 3.3 mm（排除后 0.8702 / 0.7672），x 侧另有 0.4 到 1.6 mm 的整体偏移。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "lower_arm",
+     "d_center_mm": 1.8413,
+     "d_size_mm": 0.8524,
+     "reason": "x 方向整体偏 1.4 到 2.3 mm，大小只差 0.85 mm，是 STEP 与参考的横向差别；用户确认来自上游模型。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "shoulder",
+     "d_center_mm": 0.9457,
+     "d_size_mm": 1.1149,
+     "reason": "x 方向差 1.2 mm，其余方向在 0.6 mm 内，是 STEP 与参考的横向差别；用户确认来自上游模型。",
+     "confirmed": "2026-12-09 用户确认"
+    }
+   ],
+   "tol_mm": 1.0,
+   "tol_deg": 0.1,
+   "mesh_tol_mm": 1.0,
+   "verdict": "pass",
+   "notes": [
+    "整机 1.1433 kg，上游参考合计 0.632 kg；Fusion 自己算的整机 3.4521 kg（STEP 导入后材料全是默认的钢）。",
+    "构建警告：W101（elbow_flex 零位读数在限位外，原有）、W802 ×1、W803 ×1（134 个实体用默认钢）；质量自查通过。",
+    "密度试验（控制者在临时文件夹做，配置未采用）：PLA 改 0.58 后 jaw 质量完全对上；base +39% / 质心 10.7 mm、upper_arm +31% / 10.9 mm、lower_arm +22% / 12.3 mm 仍超差。",
+    "轴线和网格的数与 2026-12-09 一轮完全相同。7 个 link 的质量、质心、主惯量差全部由用户 2026-12-16 确认接受。"
+   ],
+   "accepted_axis_diffs": [
+    {
+     "item": "shoulder_pan",
+     "d_dist_mm": 0.3358,
+     "d_ang_deg": 0.5,
+     "reason": "STEP 里相邻舵机的轴线互相不平行（抬肩与肘 0.500 度，肘与腕弯 0.707 度，和姿态无关），参考里是完全平行；STEP 的腕部件是 SO100 v15，参考是 so101_v2。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "shoulder_lift",
+     "d_dist_mm": 0.5671,
+     "d_ang_deg": 0.9,
+     "reason": "STEP 里相邻舵机的轴线互相不平行（抬肩与肘 0.500 度，肘与腕弯 0.707 度，和姿态无关），参考里是完全平行；STEP 的腕部件是 SO100 v15，参考是 so101_v2。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "elbow_flex",
+     "d_dist_mm": 0.4604,
+     "d_ang_deg": 1.0318,
+     "reason": "STEP 里相邻舵机的轴线互相不平行（抬肩与肘 0.500 度，肘与腕弯 0.707 度，和姿态无关），参考里是完全平行；STEP 的腕部件是 SO100 v15，参考是 so101_v2。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "wrist_flex",
+     "d_dist_mm": 0.0624,
+     "d_ang_deg": 1.3982,
+     "reason": "STEP 里相邻舵机的轴线互相不平行（抬肩与肘 0.500 度，肘与腕弯 0.707 度，和姿态无关），参考里是完全平行；STEP 的腕部件是 SO100 v15，参考是 so101_v2。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "wrist_roll",
+     "d_dist_mm": 0.243,
+     "d_ang_deg": 1.3984,
+     "reason": "STEP 里相邻舵机的轴线互相不平行（抬肩与肘 0.500 度，肘与腕弯 0.707 度，和姿态无关），参考里是完全平行；STEP 的腕部件是 SO100 v15，参考是 so101_v2。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "gripper",
+     "d_dist_mm": 0.2555,
+     "d_ang_deg": 1.4879,
+     "reason": "STEP 里相邻舵机的轴线互相不平行（抬肩与肘 0.500 度，肘与腕弯 0.707 度，和姿态无关），参考里是完全平行；STEP 的腕部件是 SO100 v15，参考是 so101_v2。",
+     "confirmed": "2026-12-09 用户确认"
+    }
+   ],
+   "compared_inertia_links": 7,
+   "max_d_mass_rel": 1.1382,
+   "max_d_com_mm": 20.4635,
+   "max_d_principal_rel": 1.8672,
+   "mass_tol": 0.05,
+   "com_tol_mm": 2.0,
+   "inertia_tol": 0.1,
+   "mass_verdict": "pass",
+   "accepted_inertia_diffs": [
+    {
+     "item": "base",
+     "d_mass_rel": 1.091,
+     "d_com_mm": 9.49,
+     "d_principal_rel": 1.8672,
+     "reason": "打印件按实心 PLA 1.24 g/cm³ 算，上游 URDF 按实际打印（有填充）设质量，各零件设定不公开；螺丝、电路板等约 0.105 kg 按默认材料「钢」计入，上游没算。jaw（单个打印件，无舵机无钢件）质心差 0.59 mm，质量和三个主惯量同为上游的 2.14 倍，说明几何、单位、坐标换算正确；把 PLA 密度试改成 0.58 后其余 6 个 link 仍超差，上游设定无法复现。用户 2026-12-16 确认接受。",
+     "confirmed": true
+    },
+    {
+     "item": "shoulder",
+     "d_mass_rel": 0.5741,
+     "d_com_mm": 11.7322,
+     "d_principal_rel": 0.9785,
+     "reason": "打印件按实心 PLA 1.24 g/cm³ 算，上游 URDF 按实际打印（有填充）设质量，各零件设定不公开；螺丝、电路板等约 0.105 kg 按默认材料「钢」计入，上游没算。jaw（单个打印件，无舵机无钢件）质心差 0.59 mm，质量和三个主惯量同为上游的 2.14 倍，说明几何、单位、坐标换算正确；把 PLA 密度试改成 0.58 后其余 6 个 link 仍超差，上游设定无法复现。用户 2026-12-16 确认接受。",
+     "confirmed": true
+    },
+    {
+     "item": "upper_arm",
+     "d_mass_rel": 1.0578,
+     "d_com_mm": 17.8947,
+     "d_principal_rel": 1.6465,
+     "reason": "打印件按实心 PLA 1.24 g/cm³ 算，上游 URDF 按实际打印（有填充）设质量，各零件设定不公开；螺丝、电路板等约 0.105 kg 按默认材料「钢」计入，上游没算。jaw（单个打印件，无舵机无钢件）质心差 0.59 mm，质量和三个主惯量同为上游的 2.14 倍，说明几何、单位、坐标换算正确；把 PLA 密度试改成 0.58 后其余 6 个 link 仍超差，上游设定无法复现。用户 2026-12-16 确认接受。",
+     "confirmed": true
+    },
+    {
+     "item": "lower_arm",
+     "d_mass_rel": 0.9027,
+     "d_com_mm": 20.4635,
+     "d_principal_rel": 1.488,
+     "reason": "打印件按实心 PLA 1.24 g/cm³ 算，上游 URDF 按实际打印（有填充）设质量，各零件设定不公开；螺丝、电路板等约 0.105 kg 按默认材料「钢」计入，上游没算。jaw（单个打印件，无舵机无钢件）质心差 0.59 mm，质量和三个主惯量同为上游的 2.14 倍，说明几何、单位、坐标换算正确；把 PLA 密度试改成 0.58 后其余 6 个 link 仍超差，上游设定无法复现。用户 2026-12-16 确认接受。",
+     "confirmed": true
+    },
+    {
+     "item": "wrist",
+     "d_mass_rel": 0.4066,
+     "d_com_mm": 3.7407,
+     "d_principal_rel": 1.2146,
+     "reason": "打印件按实心 PLA 1.24 g/cm³ 算，上游 URDF 按实际打印（有填充）设质量，各零件设定不公开；螺丝、电路板等约 0.105 kg 按默认材料「钢」计入，上游没算。jaw（单个打印件，无舵机无钢件）质心差 0.59 mm，质量和三个主惯量同为上游的 2.14 倍，说明几何、单位、坐标换算正确；把 PLA 密度试改成 0.58 后其余 6 个 link 仍超差，上游设定无法复现。用户 2026-12-16 确认接受。另：STEP 里腕部件是 Wrist_Roll_Pitch_SO100 v15，上游参考是 so101 v2 版。",
+     "confirmed": true
+    },
+    {
+     "item": "gripper",
+     "d_mass_rel": 0.5156,
+     "d_com_mm": 3.9779,
+     "d_principal_rel": 0.9245,
+     "reason": "打印件按实心 PLA 1.24 g/cm³ 算，上游 URDF 按实际打印（有填充）设质量，各零件设定不公开；螺丝、电路板等约 0.105 kg 按默认材料「钢」计入，上游没算。jaw（单个打印件，无舵机无钢件）质心差 0.59 mm，质量和三个主惯量同为上游的 2.14 倍，说明几何、单位、坐标换算正确；把 PLA 密度试改成 0.58 后其余 6 个 link 仍超差，上游设定无法复现。用户 2026-12-16 确认接受。",
+     "confirmed": true
+    },
+    {
+     "item": "jaw",
+     "d_mass_rel": 1.1382,
+     "d_com_mm": 0.5864,
+     "d_principal_rel": 1.1382,
+     "reason": "打印件按实心 PLA 1.24 g/cm³ 算，上游 URDF 按实际打印（有填充）设质量，各零件设定不公开；螺丝、电路板等约 0.105 kg 按默认材料「钢」计入，上游没算。jaw（单个打印件，无舵机无钢件）质心差 0.59 mm，质量和三个主惯量同为上游的 2.14 倍，说明几何、单位、坐标换算正确；把 PLA 密度试改成 0.58 后其余 6 个 link 仍超差，上游设定无法复现。用户 2026-12-16 确认接受。jaw 只有质量和主惯量超差，质心在容差内。",
+     "confirmed": true
+    }
+   ],
+   "mass_sources": [
+    {
+     "rule": "mass[#1]",
+     "source": "飞特 ST-3215-C001（7.4V 19kg·cm）产品页与产品规格书 PDF：重量 55±1 g；https://www.feetechrc.com/74v-19-kgcm-plastic-case-metal-tooth-magnetic-code-double-axis-ttl-series-steering-gear.html"
+    },
+    {
+     "rule": "mass[#2]",
+     "source": "PLA 实心，常用值 1.24 g/cm³"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-16",
+   "commit_start": "9f2f9eee01dd4d898bdb6fff67b4c8890f80fc28",
+   "commit_end": "a3a05436556a2a2fa1acc7eb87d409018a3d5877",
+   "code_changes": [],
+   "skipped_joints": [],
+   "compared_joints": 6,
+   "max_d_dist_mm": 0.5671,
+   "max_d_ang_deg": 1.4879,
+   "compared_links": 7,
+   "max_d_center_mm": 22.278,
+   "max_d_size_mm": 34.2687,
+   "accepted_mesh_diffs": [
+    {
+     "item": "base",
+     "d_center_mm": 22.278,
+     "d_size_mm": 34.2687,
+     "reason": "参考网格里没有的零件：Component7 使 +y 侧多 31.0 mm，Component1 使 +z 侧多 34.3 mm（排除它们后差 0.6967 / 0.0250）；用户决定保留这些零件。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "wrist",
+     "d_center_mm": 9.8682,
+     "d_size_mm": 17.6612,
+     "reason": "Component4 使 +x 侧多 15.2 mm，Component6 使 -y 侧多 15.0 mm，都是参考网格里没有的零件；STEP 的腕部件是 SO100 v15，参考是 so101_v2。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "upper_arm",
+     "d_center_mm": 2.0064,
+     "d_size_mm": 3.1558,
+     "reason": "Component2 使 +z 侧多 3.3 mm（排除后 0.8702 / 0.7672），x 侧另有 0.4 到 1.6 mm 的整体偏移。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "lower_arm",
+     "d_center_mm": 1.8413,
+     "d_size_mm": 0.8524,
+     "reason": "x 方向整体偏 1.4 到 2.3 mm，大小只差 0.85 mm，是 STEP 与参考的横向差别；用户确认来自上游模型。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "shoulder",
+     "d_center_mm": 0.9457,
+     "d_size_mm": 1.1149,
+     "reason": "x 方向差 1.2 mm，其余方向在 0.6 mm 内，是 STEP 与参考的横向差别；用户确认来自上游模型。",
+     "confirmed": "2026-12-09 用户确认"
+    }
+   ],
+   "tol_mm": 1.0,
+   "tol_deg": 0.1,
+   "mesh_tol_mm": 1.0,
+   "verdict": "pass",
+   "notes": [
+    "碰撞一轮：SO-101 重新构建，7 个 link 各有 <visual> 和 <collision>；穿插检查 0.25 秒，6 对相交的 link 全是相邻的（有关节直接连着），不相邻的 0 对，无需用户确认。",
+    "轴线、网格、惯量三种比对的数与上一轮（2026-12-16 质量一轮）完全相同，超差的行都是用户已确认接受的那些。",
+    "构建警告：W101、W802 ×1、W803 ×1，与上一轮相同；质量自查通过。"
+   ],
+   "accepted_axis_diffs": [
+    {
+     "item": "shoulder_pan",
+     "d_dist_mm": 0.3358,
+     "d_ang_deg": 0.5,
+     "reason": "STEP 里相邻舵机的轴线互相不平行（抬肩与肘 0.500 度，肘与腕弯 0.707 度，和姿态无关），参考里是完全平行；STEP 的腕部件是 SO100 v15，参考是 so101_v2。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "shoulder_lift",
+     "d_dist_mm": 0.5671,
+     "d_ang_deg": 0.9,
+     "reason": "STEP 里相邻舵机的轴线互相不平行（抬肩与肘 0.500 度，肘与腕弯 0.707 度，和姿态无关），参考里是完全平行；STEP 的腕部件是 SO100 v15，参考是 so101_v2。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "elbow_flex",
+     "d_dist_mm": 0.4604,
+     "d_ang_deg": 1.0318,
+     "reason": "STEP 里相邻舵机的轴线互相不平行（抬肩与肘 0.500 度，肘与腕弯 0.707 度，和姿态无关），参考里是完全平行；STEP 的腕部件是 SO100 v15，参考是 so101_v2。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "wrist_flex",
+     "d_dist_mm": 0.0624,
+     "d_ang_deg": 1.3982,
+     "reason": "STEP 里相邻舵机的轴线互相不平行（抬肩与肘 0.500 度，肘与腕弯 0.707 度，和姿态无关），参考里是完全平行；STEP 的腕部件是 SO100 v15，参考是 so101_v2。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "wrist_roll",
+     "d_dist_mm": 0.243,
+     "d_ang_deg": 1.3984,
+     "reason": "STEP 里相邻舵机的轴线互相不平行（抬肩与肘 0.500 度，肘与腕弯 0.707 度，和姿态无关），参考里是完全平行；STEP 的腕部件是 SO100 v15，参考是 so101_v2。",
+     "confirmed": "2026-12-09 用户确认"
+    },
+    {
+     "item": "gripper",
+     "d_dist_mm": 0.2555,
+     "d_ang_deg": 1.4879,
+     "reason": "STEP 里相邻舵机的轴线互相不平行（抬肩与肘 0.500 度，肘与腕弯 0.707 度，和姿态无关），参考里是完全平行；STEP 的腕部件是 SO100 v15，参考是 so101_v2。",
+     "confirmed": "2026-12-09 用户确认"
+    }
+   ],
+   "compared_inertia_links": 7,
+   "max_d_mass_rel": 1.1382,
+   "max_d_com_mm": 20.4635,
+   "max_d_principal_rel": 1.8672,
+   "mass_tol": 0.05,
+   "com_tol_mm": 2.0,
+   "inertia_tol": 0.1,
+   "mass_verdict": "pass",
+   "accepted_inertia_diffs": [
+    {
+     "item": "base",
+     "d_mass_rel": 1.091,
+     "d_com_mm": 9.49,
+     "d_principal_rel": 1.8672,
+     "reason": "打印件按实心 PLA 1.24 g/cm³ 算，上游 URDF 按实际打印（有填充）设质量，各零件设定不公开；螺丝、电路板等约 0.105 kg 按默认材料「钢」计入，上游没算。jaw（单个打印件，无舵机无钢件）质心差 0.59 mm，质量和三个主惯量同为上游的 2.14 倍，说明几何、单位、坐标换算正确；把 PLA 密度试改成 0.58 后其余 6 个 link 仍超差，上游设定无法复现。用户 2026-12-16 确认接受。",
+     "confirmed": true
+    },
+    {
+     "item": "shoulder",
+     "d_mass_rel": 0.5741,
+     "d_com_mm": 11.7322,
+     "d_principal_rel": 0.9785,
+     "reason": "打印件按实心 PLA 1.24 g/cm³ 算，上游 URDF 按实际打印（有填充）设质量，各零件设定不公开；螺丝、电路板等约 0.105 kg 按默认材料「钢」计入，上游没算。jaw（单个打印件，无舵机无钢件）质心差 0.59 mm，质量和三个主惯量同为上游的 2.14 倍，说明几何、单位、坐标换算正确；把 PLA 密度试改成 0.58 后其余 6 个 link 仍超差，上游设定无法复现。用户 2026-12-16 确认接受。",
+     "confirmed": true
+    },
+    {
+     "item": "upper_arm",
+     "d_mass_rel": 1.0578,
+     "d_com_mm": 17.8947,
+     "d_principal_rel": 1.6465,
+     "reason": "打印件按实心 PLA 1.24 g/cm³ 算，上游 URDF 按实际打印（有填充）设质量，各零件设定不公开；螺丝、电路板等约 0.105 kg 按默认材料「钢」计入，上游没算。jaw（单个打印件，无舵机无钢件）质心差 0.59 mm，质量和三个主惯量同为上游的 2.14 倍，说明几何、单位、坐标换算正确；把 PLA 密度试改成 0.58 后其余 6 个 link 仍超差，上游设定无法复现。用户 2026-12-16 确认接受。",
+     "confirmed": true
+    },
+    {
+     "item": "lower_arm",
+     "d_mass_rel": 0.9027,
+     "d_com_mm": 20.4635,
+     "d_principal_rel": 1.488,
+     "reason": "打印件按实心 PLA 1.24 g/cm³ 算，上游 URDF 按实际打印（有填充）设质量，各零件设定不公开；螺丝、电路板等约 0.105 kg 按默认材料「钢」计入，上游没算。jaw（单个打印件，无舵机无钢件）质心差 0.59 mm，质量和三个主惯量同为上游的 2.14 倍，说明几何、单位、坐标换算正确；把 PLA 密度试改成 0.58 后其余 6 个 link 仍超差，上游设定无法复现。用户 2026-12-16 确认接受。",
+     "confirmed": true
+    },
+    {
+     "item": "wrist",
+     "d_mass_rel": 0.4066,
+     "d_com_mm": 3.7407,
+     "d_principal_rel": 1.2146,
+     "reason": "打印件按实心 PLA 1.24 g/cm³ 算，上游 URDF 按实际打印（有填充）设质量，各零件设定不公开；螺丝、电路板等约 0.105 kg 按默认材料「钢」计入，上游没算。jaw（单个打印件，无舵机无钢件）质心差 0.59 mm，质量和三个主惯量同为上游的 2.14 倍，说明几何、单位、坐标换算正确；把 PLA 密度试改成 0.58 后其余 6 个 link 仍超差，上游设定无法复现。用户 2026-12-16 确认接受。另：STEP 里腕部件是 Wrist_Roll_Pitch_SO100 v15，上游参考是 so101 v2 版。",
+     "confirmed": true
+    },
+    {
+     "item": "gripper",
+     "d_mass_rel": 0.5156,
+     "d_com_mm": 3.9779,
+     "d_principal_rel": 0.9245,
+     "reason": "打印件按实心 PLA 1.24 g/cm³ 算，上游 URDF 按实际打印（有填充）设质量，各零件设定不公开；螺丝、电路板等约 0.105 kg 按默认材料「钢」计入，上游没算。jaw（单个打印件，无舵机无钢件）质心差 0.59 mm，质量和三个主惯量同为上游的 2.14 倍，说明几何、单位、坐标换算正确；把 PLA 密度试改成 0.58 后其余 6 个 link 仍超差，上游设定无法复现。用户 2026-12-16 确认接受。",
+     "confirmed": true
+    },
+    {
+     "item": "jaw",
+     "d_mass_rel": 1.1382,
+     "d_com_mm": 0.5864,
+     "d_principal_rel": 1.1382,
+     "reason": "打印件按实心 PLA 1.24 g/cm³ 算，上游 URDF 按实际打印（有填充）设质量，各零件设定不公开；螺丝、电路板等约 0.105 kg 按默认材料「钢」计入，上游没算。jaw（单个打印件，无舵机无钢件）质心差 0.59 mm，质量和三个主惯量同为上游的 2.14 倍，说明几何、单位、坐标换算正确；把 PLA 密度试改成 0.58 后其余 6 个 link 仍超差，上游设定无法复现。用户 2026-12-16 确认接受。jaw 只有质量和主惯量超差，质心在容差内。",
+     "confirmed": true
+    }
+   ],
+   "mass_sources": [
+    {
+     "rule": "mass[#1]",
+     "source": "飞特 ST-3215-C001（7.4V 19kg·cm）产品页与产品规格书 PDF：重量 55±1 g；https://www.feetechrc.com/74v-19-kgcm-plastic-case-metal-tooth-magnetic-code-double-axis-ttl-series-steering-gear.html"
+    },
+    {
+     "rule": "mass[#2]",
+     "source": "PLA 实心，常用值 1.24 g/cm³"
+    }
+   ],
+   "overlap_pairs": [
+    {
+     "a": "base",
+     "b": "shoulder",
+     "adjacent": true,
+     "tri_pairs": 3128
+    },
+    {
+     "a": "gripper",
+     "b": "jaw",
+     "adjacent": true,
+     "tri_pairs": 2108
+    },
+    {
+     "a": "gripper",
+     "b": "wrist",
+     "adjacent": true,
+     "tri_pairs": 1390
+    },
+    {
+     "a": "lower_arm",
+     "b": "upper_arm",
+     "adjacent": true,
+     "tri_pairs": 1675
+    },
+    {
+     "a": "lower_arm",
+     "b": "wrist",
+     "adjacent": true,
+     "tri_pairs": 1606
+    },
+    {
+     "a": "shoulder",
+     "b": "upper_arm",
+     "adjacent": true,
+     "tri_pairs": 1506
+    }
+   ],
+   "accepted_overlaps": [],
+   "overlap_seconds": 0.25,
+   "collision_verdict": "pass"
+  }
+ ]
+}

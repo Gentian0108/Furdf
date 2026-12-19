@@ -1,0 +1,8 @@
+{
+	"autodeskProduct":	"Fusion360",
+	"type":	"script",
+	"author":	"furdf",
+	"description":	{"": "Fusion 总装 → URDF（配置驱动）"},
+	"supportedOS":	"windows|mac",
+	"editEnabled":	true
+}

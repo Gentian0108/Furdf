@@ -1,0 +1,53 @@
+# ── drone_y_up.toml ── 四旋翼：Y 朝上的设计，不着地
+[robot]
+name = "drone"
+front = "-Z"
+up = "+Y"
+[base]
+link = "base_link"
+origin = { feature = "bbox_center", part = "Body" }
+[[link]]
+name = "base_link"
+parts = ["Body"]
+[[link]]
+name = "rotor_1"
+parts = ["Rotor:1"]
+[[joint]]
+name = "rotor_1_joint"
+type = "continuous"
+parent = "base_link"
+child = "rotor_1"
+axis = { feature = "cylinder", part = "Rotor:1" }
+[[link]]
+name = "rotor_2"
+parts = ["Rotor:2"]
+[[joint]]
+name = "rotor_2_joint"
+type = "continuous"
+parent = "base_link"
+child = "rotor_2"
+axis = { feature = "cylinder", part = "Rotor:2" }
+[[link]]
+name = "rotor_3"
+parts = ["Rotor:3"]
+[[joint]]
+name = "rotor_3_joint"
+type = "continuous"
+parent = "base_link"
+child = "rotor_3"
+axis = { feature = "cylinder", part = "Rotor:3" }
+[[link]]
+name = "rotor_4"
+parts = ["Rotor:4"]
+[[joint]]
+name = "rotor_4_joint"
+type = "continuous"
+parent = "base_link"
+child = "rotor_4"
+axis = { feature = "cylinder", part = "Rotor:4" }
+[[sensor]]
+name = "cam_link"
+parent = "base_link"
+part = "Camera"
+origin = { feature = "part_origin" }
+axes = { x = { feature = "largest_cylinder", sense = "outward" }, y = "left" }  # x 沿镜头朝外

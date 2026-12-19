@@ -1,0 +1,49 @@
+# ── wheeled_base.toml ── 四轮底盘：轮子做成 continuous，带地面和 footprint
+[robot]
+name = "wheeled"
+front = "-Y"
+up = "+Z"
+[base]
+link = "base_link"
+origin = { from = "centroid", of = { feature = "bbox_center", parts = ["轮毂"] } }
+footprint = true
+ground = "lowest_point"
+[[link]]
+name = "base_link"
+parts = ["底盘"]
+[[link]]
+name = "wheel_1"
+parts = ["轮组:1"]
+[[joint]]
+name = "wheel_1_joint"
+type = "continuous"
+parent = "base_link"
+child = "wheel_1"
+axis = { feature = "cylinder", part = "轮组:1+轮毂" }  # 带 + 的写法按路径匹配：从顶层实例写起，每层一段
+[[link]]
+name = "wheel_2"
+parts = ["轮组:2"]
+[[joint]]
+name = "wheel_2_joint"
+type = "continuous"
+parent = "base_link"
+child = "wheel_2"
+axis = { feature = "cylinder", part = "轮组:2+轮毂" }
+[[link]]
+name = "wheel_3"
+parts = ["轮组:3"]
+[[joint]]
+name = "wheel_3_joint"
+type = "continuous"
+parent = "base_link"
+child = "wheel_3"
+axis = { feature = "cylinder", part = "轮组:3+轮毂" }
+[[link]]
+name = "wheel_4"
+parts = ["轮组:4"]
+[[joint]]
+name = "wheel_4_joint"
+type = "continuous"
+parent = "base_link"
+child = "wheel_4"
+axis = { feature = "cylinder", part = "轮组:4+轮毂" }

@@ -1,0 +1,34 @@
+# 关节线索词：零件名里出现这些词或型号，就列为「候选关节轴」。
+# words 是不分大小写的子串；patterns 是正则（前后不能紧挨数字）。
+format = "furdf.joint_clues"
+version = 1
+
+[[clue]]
+kind = "bearing"
+suggest = "revolute"
+words = ["轴承", "bearing", "交叉滚子", "crossed roller", "滚针"]
+patterns = ['6[0-9]{3}', '7[0-9]{3}', '(RAU?|RB|RE|RU|CRBH?|SX)[0-9]{4,6}']
+
+[[clue]]
+kind = "motor"
+suggest = "revolute"
+words = ["电机", "马达", "motor", "舵机", "servo", "步进"]
+patterns = []
+
+[[clue]]
+kind = "reducer"
+suggest = "revolute"
+words = ["减速器", "减速机", "谐波", "gearbox", "harmonic", "行星"]
+patterns = []
+
+[[clue]]
+kind = "rail"
+suggest = "prismatic"
+words = ["导轨", "滑轨", "滑块", "linear guide", "linear rail"]
+patterns = ['(HGH|HGW|MGN|EGH)[0-9]{1,2}']
+
+[[clue]]
+kind = "screw"
+suggest = "prismatic"
+words = ["丝杠", "丝杆", "ball screw", "leadscrew", "lead screw"]
+patterns = ['SFU[0-9]{4}']

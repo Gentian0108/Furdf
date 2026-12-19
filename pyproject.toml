@@ -1,0 +1,17 @@
+[project]
+name = "furdf"
+version = "0.3.0"
+description = "Turn a robot assembly in Autodesk Fusion into a URDF, driven by a TOML config"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["Furdf", "tests", "tools/probes/FurdfProbe"]
+addopts = "-q --import-mode=importlib"
+markers = [
+    "blender: 需要本机装有 Blender",
+    "acceptance: 需要本机的验收数据",
+]

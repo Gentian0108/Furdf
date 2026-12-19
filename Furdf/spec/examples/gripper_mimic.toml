@@ -1,0 +1,33 @@
+# ── gripper_mimic.toml ── 两指夹爪：一个滑动关节 + 一个 mimic 从动
+[robot]
+name = "gripper"
+front = "+X"
+up = "+Z"
+[base]
+link = "palm"
+[[link]]
+name = "palm"
+parts = ["Palm"]
+[[link]]
+name = "finger_left"
+parts = ["Finger:1"]
+[[link]]
+name = "finger_right"
+parts = ["Finger:2"]
+[[joint]]
+name = "finger_left_joint"
+type = "prismatic"
+parent = "palm"
+child = "finger_left"
+axis = "+X"
+zero_offset_mm = 25  # CAD 里手指画在张开 25 mm 的位置
+limit = { lower_mm = 0, upper_mm = 40, effort = 20, velocity_mm_s = 50 }
+[[joint]]
+name = "finger_right_joint"
+type = "prismatic"
+parent = "palm"
+child = "finger_right"
+axis = "+X"
+zero_offset_mm = -25
+limit = { lower_mm = -40, upper_mm = 0, effort = 20, velocity_mm_s = 50 }
+mimic = { joint = "finger_left_joint", multiplier = -1, offset_mm = 0 }

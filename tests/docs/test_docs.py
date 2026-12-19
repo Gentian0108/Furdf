@@ -1,0 +1,157 @@
+import json
+import posixpath
+import re
+import tomllib
+from pathlib import Path
+from urllib.parse import unquote
+
+import pytest
+
+from furdf.core import cli, config, fill, pipeline
+from furdf.core.diag import Diagnostics
+from helpers.tools import REPO, tracked_files
+
+DOC_FILES = ("README.md", "README.en.md", "docs/usage.md", "docs/extending.md", "docs/format.md", "docs/prompt_trials.md", "skill/README.md", "skill/furdf/SKILL.md")
+DOCS = [d for d in DOC_FILES if (REPO / d).is_file()]
+LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
+CMD = re.compile(r"(?:rerun\.command|rerun\.bat|blender_main\.py[ \t]+--|furdf\.core\.cli)((?:[ \t]+[A-Za-z0-9_.,=/\-]+)*)")
+TOML_BLOCK = re.compile(r"^```toml\n(.*?)^```", re.S | re.M)
+REPO_PATH = re.compile(r"`((?:Furdf|tools|tests|docs|examples|skill)/[^`\s*<>]+)`")
+README_SECTIONS = ["## 是什么", "## 需要什么", "## 装进 Fusion", "## 三步上手", "## 三种填配置的办法", "## skill 装在哪",
+                   "## 改配置后重跑", "## 状态和已知限制", "## 公开前要删或换的清单", "## 开发"]
+if not (REPO / "docs" / "superpowers").is_dir():                       # 公开版：没有清单，改有许可证一节
+    README_SECTIONS = [h for h in README_SECTIONS if h != "## 公开前要删或换的清单"] + ["## 许可证"]
+LAUNCHERS = ("rerun.command", "rerun.bat")
+
+
+@pytest.fixture(autouse=True)
+def fresh_registry():
+    pipeline.reset()
+    yield
+    pipeline.reset()
+
+
+def read(rel):
+    return (REPO / rel).read_text(encoding="utf-8")
+
+
+def section(text, head):
+    return text.split(head + "\n", 1)[1].split("\n## ", 1)[0]
+
+
+def in_repo(path, files) -> bool:
+    """去掉末尾 /：是入库文件，或是某个入库文件的上级目录"""
+    path = path.rstrip("/")
+    return path in files or any(f.startswith(path + "/") for f in files)
+
+
+def commands(text) -> list[tuple[str, tuple[str, ...]]]:
+    out = []
+    for m in CMD.finditer(text):
+        words = m.group(1).split()
+        if words and words[0] in LAUNCHERS:    # 「rerun.command  rerun.bat」是文件清单，不是命令
+            continue
+        sub = words[0] if words and not words[0].startswith("-") else "build"
+        out.append((sub, tuple(w for w in words if w.startswith("--"))))
+    return out
+
+
+def cli_help(sub, capsys) -> str | None:
+    """cli.main([sub, "--help"])：退出码 0 返回标准输出，否则 None（返回值和 SystemExit 两种都接）"""
+    capsys.readouterr()
+    try:
+        code = cli.main([sub, "--help"])
+    except SystemExit as e:
+        code = e.code
+    out = capsys.readouterr().out
+    return out if code in (0, None) else None
+
+
+@pytest.mark.parametrize("rel", DOCS)
+def test_links_and_backticked_paths_point_to_tracked_files(rel):
+    files, text = set(tracked_files()), read(rel)
+    links = [unquote(t.split("#", 1)[0]) for t in LINK.findall(text) if not re.match(r"[a-z][a-z0-9+.-]*:|#", t)]
+    paths = [posixpath.normpath(posixpath.join(posixpath.dirname(rel), t)) for t in links] + REPO_PATH.findall(text)
+    assert [p for p in paths if not in_repo(p, files)] == []
+
+
+@pytest.mark.parametrize("rel", DOCS)
+def test_toml_blocks_parse_and_full_configs_pass_static_checks(rel, tmp_path):
+    for i, block in enumerate(TOML_BLOCK.findall(read(rel))):
+        data, diags, p = tomllib.loads(block), Diagnostics(), tmp_path / f"block{i}.toml"
+        p.write_text(block, encoding="utf-8")
+        if {"robot", "base", "link"} <= set(data):                   # 完整的配置
+            config.load_config(p, diags)
+        elif "frame" in data and "robot" not in data:                # 标定文件
+            config.load_calib(p, diags)
+        assert not diags.has_errors, (rel, i, diags.format_text())
+
+
+@pytest.mark.parametrize("rel", DOCS)
+def test_documented_commands_exist_in_cli(rel, capsys):
+    for sub, flags in commands(read(rel)):
+        text = cli_help(sub, capsys)
+        assert text is not None, f"{rel}：cli 没有子命令 {sub}"
+        assert [f for f in flags if f not in text] == [], (rel, sub)
+
+
+def test_cli_probe_rejects_unknown_subcommand(capsys):
+    assert cli_help("validate", capsys) is None and "--mode" in cli_help("compare", capsys)
+
+
+def test_commands_skips_launcher_listings():
+    assert commands("重跑入口 rerun.command  rerun.bat   说明") == []
+    assert commands("rerun.command compare a.urdf --mode axes") == [("compare", ("--mode",))]
+    assert commands("rerun.command --force") == [("build", ("--force",))]
+
+
+def test_readme_has_the_agreed_sections_and_statements():
+    text = read("README.md")
+    pos = [text.index(h + "\n") for h in README_SECTIONS]
+    assert pos == sorted(pos)
+    for must in ("git clone", "脚本和附加模块", "Furdf/", "Windows 未实测", "fusion2urdf", "docs/usage.md", "docs/format.md",
+                 "skill/README.md", f"提示词包上限 {fill.PROMPT_MAX_CHARS} 字符"):
+        assert must in text, must
+    assert [m for m in ("structure.txt", "prompt.md", "SKILL.md") if m not in section(text, "## 三种填配置的办法")] == []
+    assert {sub for sub, _ in commands(text + read("docs/usage.md"))} == {"build", "check", "compare", "calib-add", "selftest", "materials"}
+
+
+def test_readme_says_where_each_agent_looks_for_skills():
+    rows = [ln for ln in section(read("README.md"), "## skill 装在哪").splitlines() if ln.startswith("|")]
+    assert rows[0].replace(" ", "") == "|智能体|skill目录|核对日期|出处链接|" and "`~/.agents/skills/`" in rows[2]
+    assert all(r.count("|") == 5 for r in rows)
+
+
+def test_extending_guide_names_the_file_for_each_extension_point():
+    text = read("docs/extending.md")
+    for needle in ("Furdf/furdf/core/kinds/anchors.py", "Furdf/furdf/fusion/scan.py", "Furdf/furdf/core/kinds/directions.py",
+                   "Furdf/furdf/core/kinds/joint_types.py", "Furdf/furdf/blender/preview.py", "Furdf/furdf/core/kinds/grounds.py",
+                   "Furdf/sensors/", "Furdf/furdf/core/pipeline.py", "Furdf/furdf/blender/steps.py", "Furdf/spec/joint_clues.toml",
+                   "tools/gen_docs.py"):
+        assert f"`{needle}`" in text, needle
+
+
+def test_no_local_absolute_paths():
+    pat = re.compile(r"/Users/|/home/[a-z]|[A-Za-z]:\\Users\\")
+    assert [rel for rel in DOCS if pat.search(read(rel)) or str(Path.home()) in read(rel)] == []
+
+
+def test_prompt_limit_statement_matches_the_trial_record():
+    text, n = read("README.md"), fill.PROMPT_MAX_CHARS
+    rows = [ln for ln in read("docs/prompt_trials.md").splitlines() if re.match(r"^\|\s*(国产|海外)\s*\|", ln)]
+    if f"提示词包上限 {n} 字符：已在两个模型上实测" in text:
+        assert {ln.split("|")[1].strip() for ln in rows} == {"国产", "海外"}
+    else:
+        assert f"提示词包上限 {n} 字符：默认值，还没有在真实模型上实测" in text and rows == []
+
+
+def test_readme_final_status_matches_the_acceptance_record():
+    text = read("README.md")
+    assert "开发中" not in text and "Windows 未实测" in text and re.search(r"验收 1（[^）]+）：通过", text)
+    record = REPO / "examples" / "arm" / "acceptance.json"
+    passed = record.is_file() and json.loads(record.read_text(encoding="utf-8"))["rounds"][-1]["verdict"] == "pass"
+    assert (re.search(r"验收 2（开源机械臂）：(通过|未通过|未做)", text).group(1) == "通过") == passed
+    mass_passed = record.is_file() and json.loads(record.read_text(encoding="utf-8"))["rounds"][-1].get("mass_verdict") == "pass"
+    assert (re.search(r"验收 4（开源机械臂的质量）：(通过|未通过|未做)", text).group(1) == "通过") == mass_passed
+    collision_passed = record.is_file() and json.loads(record.read_text(encoding="utf-8"))["rounds"][-1].get("collision_verdict") == "pass"
+    assert (re.search(r"验收 4（开源机械臂的碰撞）：(通过|未通过|未做)", text).group(1) == "通过") == collision_passed

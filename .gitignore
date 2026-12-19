@@ -1,0 +1,16 @@
+__pycache__/
+.pytest_cache/
+.DS_Store
+cache/
+*.blend1
+docs/probes/raw/tmp/
+docs/probes/raw/_done.json
+docs/probes/raw/_crash.json
+examples/*/out/
+examples/*/structure.txt
+examples/*/prompt.md
+examples/*/furdf_format.md
+examples/*/config_template.toml
+examples/*/rerun.command
+examples/*/rerun.bat
+Furdf/.vscode/

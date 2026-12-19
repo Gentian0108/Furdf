@@ -1,0 +1,225 @@
+"""plan.json / model.json 的数据类和读写。只存取，不检查内容。"""
+import json
+import os
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, TypeVar
+
+from .config import FOOTPRINT_JOINT, FOOTPRINT_LINK  # noqa: F401  (再导出)
+from .diag import Diagnostics, fail
+from .kinds.grounds import GroundSpec
+from .kinds.joint_types import Limit, Mimic
+from .names import PartPattern
+from .vec import Frame, Mat4, Vec
+
+Sym6 = tuple[float, float, float, float, float, float]  # xx yy zz xy yz xz，kg·mm²；积项是张量元素（已带负号）
+
+VERSION = 2  # plan.json / model.json；版本 2 加了惯量等五个字段
+
+T = TypeVar("T")
+U = TypeVar("U")
+
+
+@dataclass
+class Inertial:
+    """link 的 CAD 坐标系里的质量属性：质量 kg，质心 mm，惯量 kg·mm²（绕质心）。"""
+    mass_kg: float
+    com: Vec
+    inertia: Sym6
+
+
+@dataclass
+class LinkModel:
+    name: str
+    cad_frame: Frame
+    color: tuple[float, float, float, float] | None  # None 表示配置没写，由 meshplan.assign_colors 补
+    frame_only: bool
+    sensor_type: str | None
+
+
+@dataclass
+class JointModel:
+    name: str
+    type: str
+    parent: str
+    child: str
+    origin: Frame  # J 相对父 link 的坐标系；长度 mm
+    axis: Vec | None  # 在 J 里
+    limit: Limit | None
+    mimic: Mimic | None
+    zero_offset: float
+    calibrated: bool
+    notes: dict  # 键：direction、origin、off_axis_mm、axis_anchor、origin_anchor（只给报告看）
+
+
+@dataclass
+class MeshRef:
+    key: str
+    body: int
+    file: str
+    unit_mm: float
+    transform: Mat4
+    mirrored: bool
+    instance_path: tuple[str, ...]
+    ground: bool
+
+
+@dataclass
+class ClaimReport:
+    per_link: dict[str, int]
+    overridden: list[dict]
+    spatial: list[dict]
+    excluded: list[dict]
+    unclaimed: list[dict]
+    zero_hit: list[str]
+
+
+@dataclass
+class BuildPlan:
+    robot: str
+    front: Vec
+    up: Vec
+    mesh_max_dev_mm: float
+    mesh_uri: str
+    base_link: str
+    footprint: bool
+    ground: GroundSpec
+    links: list[LinkModel]  # 不含 footprint
+    joints: list[JointModel]
+    meshes: dict[str, list[MeshRef]]  # link 名 → 网格；读的地方用 meshes.get(link, [])
+    claims: ClaimReport
+    calib_diffs: list[dict]
+    diagnostics: Diagnostics
+    deferred_calib: list[dict] = field(default_factory=list)
+    sensor_checks: list[dict] = field(default_factory=list)
+    inertials: dict[str, Inertial] = field(default_factory=dict)  # 只含有质量的 link；表达在 link 的 CAD 坐标系里
+    mass_report: dict = field(default_factory=dict)  # 报告「质量」一节的数据
+    collision: bool = True  # 计划 8：[robot].collision
+    gazebo: dict = field(default_factory=dict)  # 计划 8：只含配置里写了的键
+    extra_xml: str | None = None  # 计划 8：附加 XML 文件的原文
+
+
+@dataclass
+class RobotModel:
+    plan: BuildPlan
+    ground_height_mm: float | None
+    links: list[LinkModel]  # 含 footprint（如果有）
+    joints: list[JointModel]
+    root: str
+
+
+def _frame(f: Frame) -> dict:
+    return {"origin": list(f.origin), "x": list(f.x), "y": list(f.y), "z": list(f.z)}
+
+
+def _unframe(d: dict) -> Frame:
+    return Frame(tuple(d["origin"]), tuple(d["x"]), tuple(d["y"]), tuple(d["z"]))
+
+
+def _opt(v: T | None, fn: Callable[[T], U]) -> U | None:
+    return None if v is None else fn(v)
+
+
+def _link(k: LinkModel) -> dict:
+    return {"name": k.name, "cad_frame": _frame(k.cad_frame), "color": _opt(k.color, list), "frame_only": k.frame_only,
+            "sensor_type": k.sensor_type}
+
+
+def _unlink(d: dict) -> LinkModel:
+    return LinkModel(d["name"], _unframe(d["cad_frame"]), _opt(d["color"], tuple), d["frame_only"], d["sensor_type"])
+
+
+def _joint(j: JointModel) -> dict:
+    return {"name": j.name, "type": j.type, "parent": j.parent, "child": j.child, "origin": _frame(j.origin), "axis": _opt(j.axis, list),
+            "limit": _opt(j.limit, lambda m: {"lower": m.lower, "upper": m.upper, "effort": m.effort, "velocity": m.velocity,
+                                              "placeholder": m.placeholder}),
+            "mimic": _opt(j.mimic, lambda m: {"joint": m.joint, "multiplier": m.multiplier, "offset": m.offset}),
+            "zero_offset": j.zero_offset, "calibrated": j.calibrated, "notes": j.notes}
+
+
+def _unjoint(d: dict) -> JointModel:
+    return JointModel(d["name"], d["type"], d["parent"], d["child"], _unframe(d["origin"]), _opt(d["axis"], tuple),
+                      _opt(d["limit"], lambda m: Limit(m["lower"], m["upper"], m["effort"], m["velocity"], m["placeholder"])),
+                      _opt(d["mimic"], lambda m: Mimic(m["joint"], m["multiplier"], m["offset"])), d["zero_offset"], d["calibrated"], d["notes"])
+
+
+def _plan(p: BuildPlan) -> dict:
+    g, c = p.ground, p.claims
+    return {"robot": p.robot, "front": list(p.front), "up": list(p.up), "mesh_max_dev_mm": p.mesh_max_dev_mm, "mesh_uri": p.mesh_uri,
+            "base_link": p.base_link, "footprint": p.footprint,
+            "ground": {"kind": g.kind,
+                       "patterns": [{"kind": q.kind, "segments": list(q.segments), "body": q.body, "raw": q.raw} for q in g.patterns],
+                       "height_mm": g.height_mm},
+            "links": [_link(k) for k in p.links], "joints": [_joint(j) for j in p.joints],
+            "meshes": {name: [{"key": m.key, "body": m.body, "file": m.file, "unit_mm": m.unit_mm, "transform": list(m.transform),
+                               "mirrored": m.mirrored, "instance_path": list(m.instance_path), "ground": m.ground} for m in refs]
+                       for name, refs in p.meshes.items()},
+            "claims": {"per_link": c.per_link, "overridden": c.overridden, "spatial": c.spatial, "excluded": c.excluded,
+                       "unclaimed": c.unclaimed, "zero_hit": c.zero_hit},
+            "calib_diffs": p.calib_diffs, "diagnostics": p.diagnostics.to_json(), "deferred_calib": p.deferred_calib,
+            "sensor_checks": p.sensor_checks,
+            "inertials": {k: {"mass_kg": i.mass_kg, "com": list(i.com), "inertia": list(i.inertia)} for k, i in p.inertials.items()},
+            "mass_report": p.mass_report, "collision": p.collision, "gazebo": p.gazebo, "extra_xml": p.extra_xml}
+
+
+def _unplan(d: dict) -> BuildPlan:
+    g, c = d["ground"], d["claims"]
+    return BuildPlan(d["robot"], tuple(d["front"]), tuple(d["up"]), d["mesh_max_dev_mm"], d["mesh_uri"], d["base_link"], d["footprint"],
+                     GroundSpec(g["kind"], tuple(PartPattern(q["kind"], tuple(q["segments"]), q["body"], q["raw"]) for q in g["patterns"]),
+                                g["height_mm"]),
+                     [_unlink(k) for k in d["links"]], [_unjoint(j) for j in d["joints"]],
+                     {name: [MeshRef(m["key"], m["body"], m["file"], m["unit_mm"], tuple(m["transform"]), m["mirrored"],
+                                     tuple(m["instance_path"]), m["ground"]) for m in refs]
+                      for name, refs in d["meshes"].items()},
+                     ClaimReport(c["per_link"], c["overridden"], c["spatial"], c["excluded"], c["unclaimed"], c["zero_hit"]),
+                     d["calib_diffs"], Diagnostics.from_json(d["diagnostics"]), d["deferred_calib"], d["sensor_checks"],
+                     {k: Inertial(i["mass_kg"], tuple(i["com"]), tuple(i["inertia"])) for k, i in d["inertials"].items()},
+                     d["mass_report"], d["collision"], d["gazebo"], d["extra_xml"])
+
+
+def _write(path: Path, fmt: str, body: dict) -> None:
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps({"format": fmt, "version": VERSION, **body}, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _read(path: Path, fmt: str, build: Callable[[dict], Any]) -> Any:
+    path = Path(path)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise fail("E702", "", f"找不到文件：{path}", "先跑一遍构建") from None
+    except UnicodeDecodeError:
+        raise fail("E701", "", f"{path.name} 不是 UTF-8：{path}", "删掉 cache/build 后重新构建") from None
+    except OSError as e:
+        raise fail("E702", "", f"读不了文件：{path}（{e.strerror}）") from None
+    try:
+        data = json.loads(text)
+        ver = data["version"]
+        if data["format"] != fmt or type(ver) is not int or ver != VERSION:
+            raise fail("E701", "", f"{path.name} 的格式或版本不符：要 {fmt} 版本 {VERSION}，实际是 {data['format']} 版本 {data['version']}",
+                       "版本 2 起带质量和惯量；用同一版工具重新构建")
+        return build(data)
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError) as e:
+        raise fail("E701", "", f"{path.name} 不是完整的 {fmt} 文件：{e!r}", "删掉 cache/build 后重新构建") from None
+
+
+def save_plan(plan: BuildPlan, path: Path) -> None:
+    _write(path, "furdf.plan", _plan(plan))
+
+
+def load_plan(path: Path) -> BuildPlan:
+    return _read(path, "furdf.plan", _unplan)
+
+
+def save_model(model: RobotModel, path: Path) -> None:
+    _write(path, "furdf.model", {"plan": _plan(model.plan), "ground_height_mm": model.ground_height_mm,
+                                 "links": [_link(k) for k in model.links], "joints": [_joint(j) for j in model.joints], "root": model.root})
+
+
+def load_model(path: Path) -> RobotModel:
+    return _read(path, "furdf.model",
+                 lambda d: RobotModel(_unplan(d["plan"]), d["ground_height_mm"], [_unlink(k) for k in d["links"]],
+                                      [_unjoint(j) for j in d["joints"]], d["root"]))

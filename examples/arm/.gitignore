@@ -1,0 +1,14 @@
+*
+!.gitignore
+!arm.toml
+!structure.json
+!structure.txt
+!reference.urdf
+!SOURCE.md
+!UPSTREAM_LICENSE
+!acceptance.json
+!report.md
+!renders/
+!renders/*.png
+!assets/
+!assets/*.stl

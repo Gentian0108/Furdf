@@ -1,0 +1,118 @@
+# 这是配置模板：复制一份，改个名字（例如 my_robot.toml），再往里填。
+# 填完后检查：运行工作文件夹里的 rerun 文件并加参数 check（Mac 例如 rerun.command check，Windows 例如 rerun.bat check）。
+# 每个键怎么写，见同一个文件夹里的 furdf_format.md。
+
+[robot]
+name = "my_robot"        # 机器人名字，URDF 文件就叫它（必填）
+output = "."             # 成品放哪里；相对配置文件所在的文件夹，"." 就是配置文件所在的文件夹
+front = "+X"             # 车头朝设计坐标的哪个方向：+X -X +Y -Y +Z -Z（必填）
+up = "+Z"                # 上方朝哪个方向（必填，不能和 front 平行）
+mesh_max_dev_mm = 0.1    # 网格减面允许的最大偏差，单位 mm
+mesh_uri = "relative"    # 网格路径写法：relative（相对 URDF）| file | 自定义前缀
+include_hidden = false   # 是否把 Fusion 里隐藏的零件也算进来
+unclaimed = "error"      # 没人认领的零件：error 报错 | nearest 归到最近的 link
+blender = ""             # Blender 的路径；不写就自动找
+# calib = "calib.toml"   # 标定文件路径；不写就找工作文件夹里的 calib.toml
+exclude = []             # 全局排除的零件名（可写通配符）
+# total_mass_kg = 1.05  # 整机称重；只缩放没写规则的那部分
+# collision = true       # 是否写碰撞体（和显示同一个网格）；false 就不写，也不做穿插检查
+# extra_xml = "extra.xml" # 一段原样贴进 URDF 的 XML 文件；路径相对配置所在的文件夹
+
+[base]
+link = "base_link"       # 根 link 的名字（必填）
+footprint = false        # 是否额外生成 base_footprint
+ground = "none"          # 地面怎么取：none 表示不着地
+
+[[link]]
+name = "base_link"       # link 名
+parts = ["*"]            # 认领哪些零件；"*" 是兜底，认领剩下的全部
+
+# ── 下面是注释掉的示例，需要哪个就去掉开头的 # 再改 ──
+
+# 第二个 link：认领名为「大臂」的零件，并上个颜色（红绿蓝，0 到 1）
+# [[link]]
+# name = "arm_link"
+# parts = ["大臂"]
+# color = [0.8, 0.2, 0.2]
+
+# revolute 关节（有限位的转动）：轴取自「轴承座」上最大的圆柱面，限位必填
+# [[joint]]
+# name = "shoulder_joint"
+# type = "revolute"
+# parent = "base_link"
+# child = "arm_link"
+# axis = { feature = "largest_cylinder", part = "轴承座", direction = "up" }
+# limit = { lower_deg = -90, upper_deg = 90, effort = 20, velocity_deg_s = 180 }
+
+# continuous 关节（不限圈数，如轮子），没有限位
+# [[joint]]
+# name = "wheel_joint"
+# type = "continuous"
+# parent = "base_link"
+# child = "wheel_link"
+# axis = { feature = "largest_cylinder", part = "轮子", sense = "outward" }
+
+# prismatic 关节（滑动），限位单位是 mm
+# [[joint]]
+# name = "slide_joint"
+# type = "prismatic"
+# parent = "base_link"
+# child = "slider_link"
+# axis = "+X"
+# limit = { lower_mm = 0, upper_mm = 40, effort = 50, velocity_mm_s = 200 }
+
+# mimic：从动关节跟着主动关节走（乘一个倍数再加偏移）
+# [[joint]]
+# name = "finger_right_joint"
+# type = "prismatic"
+# parent = "palm_link"
+# child = "finger_right_link"
+# axis = "+X"
+# limit = { lower_mm = -40, upper_mm = 0, effort = 20, velocity_mm_s = 50 }
+# mimic = { joint = "finger_left_joint", multiplier = -1, offset_mm = 0 }
+
+# 传感器，用库条目：只要写型号和它所在的零件
+# [[sensor]]
+# name = "lidar_link"
+# parent = "base_link"
+# type = "livox_mid360"
+# part = "LIDAR-X*"
+
+# 传感器，自己写 origin 和 axes（库里没有这个型号时）
+# [[sensor]]
+# name = "camera_link"
+# parent = "base_link"
+# part = "相机"
+# origin = { feature = "bbox_center", part = "相机" }
+# axes = { z = "front", x = "right" }
+
+# ground 的另外三种写法（写在 [base] 里，替换上面的 ground = "none"）
+# ground = "lowest_point"                       # 全机最低点
+# ground = { lowest_of = ["轮*"] }              # 指定零件的最低点
+# ground = { height_mm = -16.9 }                # 直接给高度
+
+# 纯坐标系 link（不带零件）加 fixed 关节
+# [[link]]
+# name = "tool0"
+# [[joint]]
+# name = "tool0_joint"
+# type = "fixed"
+# parent = "arm_link"
+# child = "tool0"
+# origin = { feature = "point", xyz_mm = [0, 0, 300] }
+
+# 质量规则：只写用户给的、或手册上有出处的数；不知道就不写，留 # TODO
+# [[mass]]
+# parts = ["STS3215*"]                   # 每个命中的零件 55 g
+# mass_g = 55
+# source = "飞特 STS3215 规格书"
+# [[mass]]
+# parts = ["*_so101_*"]                  # 体积 × 密度
+# density_g_cm3 = 1.24
+# source = "PLA 实心"
+
+# Gazebo 摩擦等；只写你给的键，作用于所有带碰撞体的 link
+# [gazebo]
+# mu1 = 0.8
+# mu2 = 0.8
+# self_collide = false
