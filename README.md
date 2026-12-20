@@ -70,9 +70,19 @@ Furdf 走另一条路：哪些零件是一个 link、关节在哪，都写在配
 
 ## 🚀 三步上手
 
-1. 在 Fusion 里打开总装，运行 Furdf。弹窗里选「否（只生成填写材料）」，再选一个空文件夹当工作文件夹。几十秒后，文件夹里出现 `structure.txt`（零件树和候选关节轴）、`prompt.md`（提示词包）、`furdf_format.md`（格式说明）和 `config_template.toml`（配置模板）。
-2. 把模板另存成 `<机器人名>.toml`，照 `structure.txt` 填好。然后在工作文件夹里运行 `./rerun.command check`（Windows 是 `rerun.bat check`），按报错改，直到没有错误。
-3. 再次运行 Furdf，弹窗里选「是（导出并构建）」，选工作文件夹和这份配置，等摘要弹出。整机导出约 1 分钟；导出时 Fusion 会临时多一个未命名文档标签，导完自动关。
+```mermaid
+flowchart LR
+    A["① Fusion 里运行 Furdf<br>选「否」"] --> B["工作文件夹里<br>出现 4 份填写材料"]
+    B --> C["② 填配置<br>推荐交给智能体 skill"]
+    C --> D{"check<br>还有错误？"}
+    D -- 有，按报错改 --> C
+    D -- 没有 --> E["③ Fusion 里再运行<br>选「是」"]
+    E --> F["URDF、网格、预览<br>报告、渲染图"]
+```
+
+1. **拿材料**：在 Fusion 里打开总装，运行 Furdf，弹窗里选「否（只生成填写材料）」，再选一个空文件夹当工作文件夹。几十秒后，文件夹里出现 `structure.txt`（零件树和候选关节轴）、`prompt.md`（提示词包）、`furdf_format.md`（格式说明）和 `config_template.toml`（配置模板）。
+2. **填配置**：写一份 `<机器人名>.toml`，说清哪些零件归哪个 link、关节轴在哪。最省事的是交给智能体 skill：它自己读材料、跑检查、按报错改，你只用回答几个问题（分工见下一节）。自己填的话，写完在工作文件夹里运行 `./rerun.command check`（Windows 是 `rerun.bat check`），按报错改到没有错误。
+3. **导出构建**：再次运行 Furdf，弹窗里选「是（导出并构建）」，接着弹出的是「选配置文件」，选这份配置（它所在的文件夹就是工作文件夹），等摘要弹出。整机导出约 1 分钟；导出时 Fusion 会临时多一个未命名文档标签，导完自动关。
 
 成品默认放在配置文件所在的文件夹（配置存在工作文件夹里，就是工作文件夹）：
 
@@ -85,9 +95,25 @@ Furdf 走另一条路：哪些零件是一个 link、关节在哪，都写在配
 
 ## 📝 三种填配置的办法
 
-1. 手填：对照 `structure.txt` 和 `furdf_format.md`（同一份内容也在 [docs/format.md](docs/format.md)）自己写，写完运行 `check`。
-2. 提示词包：把工作文件夹里的 `prompt.md` 整个贴给任意大模型，只把回复里代码块内的 TOML 存成配置，再运行 `check`。
-3. 智能体 skill：让能读写文件、能运行命令的智能体替你起草并调通。安装见 [skill/README.md](skill/README.md)，skill 本体是 `skill/furdf/SKILL.md`。
+| | 智能体 skill（推荐） | 提示词包 | 手填 |
+|---|---|---|---|
+| 要什么 | 能读写文件、能运行命令的编程智能体 | 任意大模型的聊天窗口 | 文本编辑器 |
+| 你做什么 | 回答问题、看图确认 | 把工作文件夹里的 `prompt.md` 整个贴过去，只把回复里代码块内的 TOML 存成配置 | 对照 `structure.txt` 和 `furdf_format.md`（同一份内容也在 [docs/format.md](docs/format.md)）自己写 |
+| 谁跑 `check`、改报错 | 智能体，改到没有错误为止 | 你 | 你 |
+| 质量和传感器数据 | 一次问你一个问题；替你查手册时写明出处，查不到就留 TODO，不编数字 | 你自己核对 | 你自己核对 |
+
+用 skill 时的分工（按 `skill/furdf/SKILL.md` 的九步）：
+
+| 阶段 | 智能体做 | 你做 |
+|---|---|---|
+| 拿材料 | 没有 `structure.txt` 就请你去 Fusion 生成 | 在 Fusion 里运行 Furdf，选「否」 |
+| 起草 | 读 `furdf_format.md` 和 `structure.txt`，零件名照清单抄 | 回答三个问题：哪边是前、哪边是上、哪些部分一起动 |
+| 调通 | 运行 `check`，按报错改到没有错误；同一条错改三次还在，就停下来问你 | 不用管 |
+| 构建 | 运行构建；缺网格缓存时提醒你 | 在 Fusion 里再运行一次，选「是」 |
+| 核对 | 读报告；质量一次问一个问题 | 回答质量问题，看渲染图里每种颜色是不是一起动的零件 |
+| 交付 | 列出改了什么、还剩哪些 TODO 和警告 | 在 Blender 预览里拖动关节，确认方向 |
+
+**装 skill**：skill 只有一个文件 [`skill/furdf/SKILL.md`](skill/furdf/SKILL.md)。新建文件夹 `~/.agents/skills/furdf/`（Claude Code 用 `~/.claude/skills/furdf/`；Windows 上 `~` 就是 `%USERPROFILE%`），把这个文件放进去；各家智能体的位置见下一节，更多说明见 [skill/README.md](skill/README.md)。装好后在工作文件夹里打开智能体，说「用 furdf skill 给这台机器人写配置」。
 
 ## 🧩 skill 装在哪
 

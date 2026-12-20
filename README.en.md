@@ -72,17 +72,43 @@ What each tool does is taken from its own README, checked on 2026-12-18:
 
 ## 🚀 First URDF in three steps
 
-1. Open your assembly in Fusion and run Furdf. In the dialog choose **否（只生成填写材料）** ("No — only generate the fill-in materials") and pick an empty work folder. After a few dozen seconds the folder holds `structure.txt` (part tree and candidate joint axes), `prompt.md` (a prompt pack for language models), `furdf_format.md` (the format reference) and `config_template.toml`.
-2. Save the template as `<robot>.toml` and fill it in using `structure.txt`. Then run `./rerun.command check` in the work folder (`rerun.bat check` on Windows) and fix what it reports until there are no errors.
-3. Run Furdf again, choose **是（导出并构建）** ("Yes — export and build"), pick the work folder and the config, and wait for the summary. Exporting a full robot takes about a minute; Fusion briefly shows an extra untitled document tab while exporting.
+```mermaid
+flowchart LR
+    A["① Run Furdf in Fusion<br>choose No"] --> B["4 fill-in files<br>in the work folder"]
+    B --> C["② Write the config<br>easiest: agent skill"]
+    C --> D{"check<br>any errors?"}
+    D -- yes, fix them --> C
+    D -- no --> E["③ Run Furdf again<br>choose Yes"]
+    E --> F["URDF, meshes, preview<br>report, renders"]
+```
+
+1. **Get the materials.** Open your assembly in Fusion and run Furdf. In the dialog choose **否（只生成填写材料）** ("No — only generate the fill-in materials") and pick an empty work folder. After a few dozen seconds the folder holds `structure.txt` (part tree and candidate joint axes), `prompt.md` (a prompt pack for language models), `furdf_format.md` (the format reference) and `config_template.toml`.
+2. **Write the config.** Write a `<robot>.toml` that says which parts belong to which link and where the joint axes are. The easiest way is the agent skill: it reads the materials, runs the check and fixes what it reports, and you only answer a few questions (who does what is in the next section). If you write it yourself, run `./rerun.command check` in the work folder (`rerun.bat check` on Windows) and fix what it reports until there are no errors.
+3. **Export and build.** Run Furdf again and choose **是（导出并构建）** ("Yes — export and build"). The next dialog asks for the config file: pick yours (the folder it is in becomes the work folder) and wait for the summary. Exporting a full robot takes about a minute; Fusion briefly shows an extra untitled document tab while exporting.
 
 Outputs go next to the config file by default. A complete example is in `examples/arm/` (config, reference URDF, acceptance record, report and renders; download the STEP file as described in its SOURCE.md and open it in Fusion before building).
 
 ## 📝 Three ways to write the config
 
-1. **By hand,** following `structure.txt` and `furdf_format.md` (the same content as [docs/format.md](docs/format.md)), then run `check`.
-2. **With any language model:** paste the whole `prompt.md` from the work folder into a chat, save only the TOML code block from the reply as your config, then run `check`.
-3. **With a coding agent** that can read and write files and run commands: install the Furdf skill (see [skill/README.md](skill/README.md); the skill itself is `skill/furdf/SKILL.md`) and let the agent draft and debug the config. The table of skill folders for each agent is in the Chinese README.
+| | Agent skill (recommended) | Prompt pack | By hand |
+|---|---|---|---|
+| What you need | A coding agent that can read and write files and run commands | A chat window with any language model | A text editor |
+| What you do | Answer questions and look at the renders | Paste the whole `prompt.md` from the work folder, then save only the TOML code block from the reply as your config | Write it from `structure.txt` and `furdf_format.md` (the same content as [docs/format.md](docs/format.md)) |
+| Who runs `check` and fixes errors | The agent, until there are no errors | You | You |
+| Mass and sensor data | Asks you one question at a time; when it looks up a datasheet it records the source, and it leaves a TODO rather than guess a number | You check it | You check it |
+
+Who does what with the skill (following the nine steps in `skill/furdf/SKILL.md`):
+
+| Stage | The agent | You |
+|---|---|---|
+| Materials | Asks you to run Furdf in Fusion if `structure.txt` is missing | Run Furdf in Fusion and choose No |
+| Draft | Reads `furdf_format.md` and `structure.txt`; copies part names exactly | Answer three questions: which way is front, which way is up, which parts move together |
+| Debug | Runs `check` and fixes errors until there are none; stops and asks you if the same error survives three fixes | Nothing |
+| Build | Runs the build; tells you when the mesh cache is missing | Run Furdf in Fusion again and choose Yes |
+| Review | Reads the report; asks about mass one question at a time | Answer the mass questions; check that each color in the renders is exactly a set of parts that move together |
+| Hand-over | Lists what it changed and the TODOs and warnings left | Drag the joints in the Blender preview and confirm their directions |
+
+**Installing the skill:** the skill is a single file, [`skill/furdf/SKILL.md`](skill/furdf/SKILL.md). Create the folder `~/.agents/skills/furdf/` (Claude Code uses `~/.claude/skills/furdf/`; on Windows `~` is `%USERPROFILE%`) and put the file in it. The folders other agents use are in the table in the Chinese README; more notes in [skill/README.md](skill/README.md). Then open your agent in the work folder and ask it to "use the furdf skill to write the config for this robot".
 
 ## 🔁 Rerun after editing the config
 
