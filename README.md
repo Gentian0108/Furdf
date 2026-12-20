@@ -71,7 +71,7 @@ Furdf 走另一条路：哪些零件是一个 link、关节在哪，都写在配
 ## 🚀 三步上手
 
 ```mermaid
-flowchart LR
+flowchart TD
     A["① Fusion 里运行 Furdf<br>选「否」"] --> B["工作文件夹里<br>出现 4 份填写材料"]
     B --> C["② 填配置<br>推荐交给智能体 skill"]
     C --> D{"check<br>还有错误？"}

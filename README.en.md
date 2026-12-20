@@ -73,7 +73,7 @@ What each tool does is taken from its own README, checked on 2026-12-18:
 ## 🚀 First URDF in three steps
 
 ```mermaid
-flowchart LR
+flowchart TD
     A["① Run Furdf in Fusion<br>choose No"] --> B["4 fill-in files<br>in the work folder"]
     B --> C["② Write the config<br>easiest: agent skill"]
     C --> D{"check<br>any errors?"}
