@@ -8,14 +8,14 @@ Furdf 把 Fusion 里的机器人总装变成 URDF（机器人描述文件），�
 
 它做外观、关节、质量和碰撞体：link（连杆）怎么划分、关节的轴和原点、传感器坐标系、视觉和碰撞网格、每个 link 的质量和惯量。它不推算摩擦、阻尼，也不写任何仿真插件；需要时手工补进 URDF，或用附加 XML（extra_xml）贴进去——这一点和 fusion2urdf 一类会生成 Gazebo 插件的工具不同。
 
-## 是什么
+## 🤖 是什么
 
 - 配置驱动：你告诉它「哪些零件归哪个 link、link 之间用什么关节连」，它照着生成，同一份配置可以反复重跑。
 - 不改 CAD：Fusion 里只读，导出在 Furdf 自己建的临时文档里做，导完自动关。
 - 一次得到：`<机器人名>.urdf`、`meshes/`、`<机器人名>_preview.blend`、`report.md`（检查报告）和 `renders/`（渲染图）。
 - 配置怎么写：见 [docs/format.md](docs/format.md)；日常用法和命令：见 [docs/usage.md](docs/usage.md)；想加新写法或新传感器：见 [docs/extending.md](docs/extending.md)。
 
-## 和现有开源工具比
+## ⚖️ 和现有开源工具比
 
 现有的开源 Fusion 导出工具（fusion2urdf 及其分支、ACDC4Robot、ExportURDF、fusion360descriptor、FusionSDF）走的是同一条路：读设计里已经建好的 Fusion 关节。导出前要先把设计整理成工具要的样子：每个 link 做成一个零部件，关节在 Fusion 里一个个建好，底座改名或固定，几个零件算一个 link 就建刚性组。
 
@@ -46,19 +46,21 @@ Furdf 走另一条路：哪些零件是一个 link、关节在哪，都写在配
 | fusion360descriptor | 读 Fusion 关节和刚性组；导出前能预览关节关系；导出设置可以存成 YAML | https://github.com/cadop/fusion360descriptor |
 | FusionSDF | 出 SDF；每个 link 是一个零部件，一个刚性组算一个 link | https://github.com/andreasBihlmaier/FusionSDF |
 
-## 需要什么
+## 🧰 需要什么
 
 - Fusion（Windows 或 Mac 版）。
 - Blender：生成预览和减面网格时在后台用，Furdf 自己找（找法见 `docs/usage.md` 的常见问题）。
 - 不用另装 Python：Fusion 和 Blender 自带。
 
-## 装进 Fusion
+## 📦 装进 Fusion
 
-1. 把仓库取到本机：`git clone https://github.com/Gentian0108/Furdf.git`。
-2. 在 Fusion 里按 `Shift+S`，打开「脚本和附加模块」，点「+」，选「来自我的电脑的脚本」，选仓库里的 `Furdf/` 文件夹。
-3. 以后更新：在仓库文件夹里运行 `git pull`，不用重新添加。
+1. 取得 Furdf，两种方式任选：
+   - 不用 git：到 [Releases](https://github.com/Gentian0108/Furdf/releases/latest) 下载 `Furdf-<版本号>.zip` 并解压。
+   - 用 git：`git clone https://github.com/Gentian0108/Furdf.git`。
+2. 在 Fusion 里按 `Shift+S`，打开「脚本和附加模块」，点「+」，选「来自我的电脑的脚本」，选解压出来或克隆下来的 `Furdf/` 文件夹。
+3. 以后更新：下载包方式就用新解压的文件夹替换原来那个（放在同一个位置）；git 方式在仓库文件夹里运行 `git pull`。两种都不用在 Fusion 里重新添加。
 
-## 三步上手
+## 🚀 三步上手
 
 1. 在 Fusion 里打开总装，运行 Furdf。弹窗里选「否（只生成填写材料）」，再选一个空文件夹当工作文件夹。几十秒后，文件夹里出现 `structure.txt`（零件树和候选关节轴）、`prompt.md`（提示词包）、`furdf_format.md`（格式说明）和 `config_template.toml`（配置模板）。
 2. 把模板另存成 `<机器人名>.toml`，照 `structure.txt` 填好。然后在工作文件夹里运行 `./rerun.command check`（Windows 是 `rerun.bat check`），按报错改，直到没有错误。
@@ -73,13 +75,13 @@ Furdf 走另一条路：哪些零件是一个 link、关节在哪，都写在配
 
 完整的例子见 `examples/arm/`（配置、参考 URDF、验收记录、报告和渲染图；STEP 按其中的 SOURCE.md 自己下载，在 Fusion 里打开后再构建）。
 
-## 三种填配置的办法
+## 📝 三种填配置的办法
 
 1. 手填：对照 `structure.txt` 和 `furdf_format.md`（同一份内容也在 [docs/format.md](docs/format.md)）自己写，写完运行 `check`。
 2. 提示词包：把工作文件夹里的 `prompt.md` 整个贴给任意大模型，只把回复里代码块内的 TOML 存成配置，再运行 `check`。
 3. 智能体 skill：让能读写文件、能运行命令的智能体替你起草并调通。安装见 [skill/README.md](skill/README.md)，skill 本体是 `skill/furdf/SKILL.md`。
 
-## skill 装在哪
+## 🧩 skill 装在哪
 
 下表的目录是用户级（所有项目共用）的位置，按各家官方文档核对。第一行是多家都读的通用位置，优先用它。
 
@@ -96,11 +98,11 @@ Furdf 走另一条路：哪些零件是一个 link、关节在哪，都写在配
 
 各家的目录以它们自己的文档为准，表里的日期是核对当天。
 
-## 改配置后重跑
+## 🔁 改配置后重跑
 
 在工作文件夹里双击 `rerun.command`（Windows 是 `rerun.bat`），或在终端里带上子命令运行，例如 `./rerun.command check`。六个子命令（`build`、`check`、`compare`、`calib-add`、`selftest`、`materials`）和每个参数见 [docs/usage.md](docs/usage.md) 的「命令一览」。改配置不用回 Fusion；设计本身改了才需要再运行 Furdf 导出网格。
 
-## 状态和已知限制
+## 📋 状态和已知限制
 
 当前版本 0.3.0：在 0.2.0 的质量和惯量之上加了碰撞体（`<collision>` 和显示同一个网格、CAD 姿态下的穿插检查、报告「碰撞」一节、可选的 `[gazebo]` 和附加 XML）；0.3.0 之前的配置下次构建会自动带上 `<collision>`，写 `collision = false` 可关掉。
 
@@ -113,13 +115,13 @@ Furdf 走另一条路：哪些零件是一个 link、关节在哪，都写在配
 - 验收 4（开源机械臂的碰撞）：通过（SO-101 每个有网格的 link 都带 `<collision>`；穿插检查 6 对全是相邻的 link，不相邻的 0 对；见 `examples/arm/acceptance.json`）
 - 验收 5（同一台真实机器人的质量自查，数据不公开）：通过（读物理属性用了 0.16 秒，不超过 5 秒）
 
-## 开发
+## 🛠️ 开发
 
 - 跑测试：先装 [uv](https://docs.astral.sh/uv/)（Python 环境管理工具，`tools/t` 用它临时拉起对应版本的 Python 和 pytest），再运行 `tools/t`（默认 Python 3.11）；`PY=3.14 tools/t`（换 3.14）。没装 Blender 或没有本机验收数据的测试会带原因跳过。
 - 自动测试：推到 GitHub 后，`.github/workflows/test.yml` 会在 Windows、Mac、Linux 上用 Python 3.11 和 3.14 各跑一遍。
 - 改了配置写法的说明或传感器库后，运行 `python3 tools/gen_docs.py` 重新生成 `docs/format.md`，再提交它。
 - 想加新的锚点、轴向、关节类型、地面取法、传感器或输出：见 [docs/extending.md](docs/extending.md)。
 
-## 许可证
+## 📄 许可证
 
 [Apache-2.0](LICENSE)。`examples/arm/` 里的 SO-101 参考 URDF 和网格来自上游 SO-ARM100，同样是 Apache-2.0，来源和原许可证见 [examples/arm/SOURCE.md](examples/arm/SOURCE.md) 和 `examples/arm/UPSTREAM_LICENSE`。

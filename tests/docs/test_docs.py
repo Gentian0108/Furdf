@@ -35,8 +35,15 @@ def read(rel):
     return (REPO / rel).read_text(encoding="utf-8")
 
 
+def heading(text, head) -> re.Match:
+    """二级标题所在的行；标题前可以有一个 emoji（「## 📦 装进 Fusion」也算「## 装进 Fusion」）。找不到就报错"""
+    m = re.search(r"^## (?:[^\w\s]+ )?" + re.escape(head.removeprefix("## ")) + r"$", text, re.M)
+    assert m, f"README 里没有标题 {head}"
+    return m
+
+
 def section(text, head):
-    return text.split(head + "\n", 1)[1].split("\n## ", 1)[0]
+    return text[heading(text, head).end() + 1:].split("\n## ", 1)[0]
 
 
 def in_repo(path, files) -> bool:
@@ -105,9 +112,16 @@ def test_commands_skips_launcher_listings():
     assert commands("rerun.command --force") == [("build", ("--force",))]
 
 
+def test_heading_allows_one_leading_emoji():
+    text = "## 📦 装进 Fusion\n安装\n## 🛠️ 开发\n开发\n## 装进 Fusion 的补充\n"
+    assert heading(text, "## 装进 Fusion").start() == 0 and section(text, "## 开发") == "开发"
+    with pytest.raises(AssertionError):
+        heading("## 安装 装进 Fusion\n", "## 装进 Fusion")          # 前面是文字不是 emoji：不算
+
+
 def test_readme_has_the_agreed_sections_and_statements():
     text = read("README.md")
-    pos = [text.index(h + "\n") for h in README_SECTIONS]
+    pos = [heading(text, h).start() for h in README_SECTIONS]
     assert pos == sorted(pos)
     for must in ("git clone", "脚本和附加模块", "Furdf/", "Windows 未实测", "fusion2urdf", "docs/usage.md", "docs/format.md",
                  "skill/README.md", f"提示词包上限 {fill.PROMPT_MAX_CHARS} 字符"):
