@@ -15,6 +15,14 @@ Furdf 把 Fusion 里的机器人总装变成 URDF（机器人描述文件），�
 - 一次得到：`<机器人名>.urdf`、`meshes/`、`<机器人名>_preview.blend`、`report.md`（检查报告）和 `renders/`（渲染图）。
 - 配置怎么写：见 [docs/format.md](docs/format.md)；日常用法和命令：见 [docs/usage.md](docs/usage.md)；想加新写法或新传感器：见 [docs/extending.md](docs/extending.md)。
 
+## 🔍 效果对比
+
+左边是 Fusion 里的原始总装，右边是 Furdf 导出后自动生成的 Blender 预览：它由导出的 URDF 和减面后的网格读回来建成，每个 link 的坐标系和名字都标在上面，关节可以拖动。这台轮式机器人的模型不在仓库里；仓库自带的示例是 SO-101 机械臂（`examples/arm/`）。
+
+| Fusion 里的原始总装 | Furdf 生成的 Blender 预览 |
+| --- | --- |
+| ![Fusion 里的轮式机器人原始总装](docs/media/compare-fusion.jpg) | ![Furdf 导出后在 Blender 里的预览，标着每个 link 的坐标系和名字](docs/media/compare-blender.jpg) |
+
 ## ⚖️ 和现有开源工具比
 
 现有的开源 Fusion 导出工具（fusion2urdf 及其分支、ACDC4Robot、ExportURDF、fusion360descriptor、FusionSDF）走的是同一条路：读设计里已经建好的 Fusion 关节。导出前要先把设计整理成工具要的样子：每个 link 做成一个零部件，关节在 Fusion 里一个个建好，底座改名或固定，几个零件算一个 link 就建刚性组。
