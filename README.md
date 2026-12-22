@@ -43,7 +43,7 @@ Furdf 是 Fusion 的脚本，把机器人总装变成 URDF（机器人描述文�
 - Fusion（Windows 或 Mac 版）。
 - Blender：生成预览和减面网格时在后台用，Furdf 自己找（找不到见[常见问题](#-常见问题)）。
 - 只要 URDF 和预览：不需要额外的 Python，Fusion 和 Blender 自带的就够。
-- 要 MuJoCo 文件（默认就会输出）：还需要一个装了 CoACD 的 Python，在终端里敲一次 `pip install coacd`。Furdf 依次找 Blender 自带的 Python、PATH 上的 `python3` 和 `python`，macOS 上再找 Homebrew 的，装在其中一个里就行；没找到时，屏幕和报告里会给一条点名某个 Python 的安装命令。
+- 要 MuJoCo 文件（默认就会输出）：还需要一个装了 CoACD 的 Python，在终端里敲一次 `pip install coacd`。Furdf 依次找 Blender 自带的 Python、PATH 上的 `python3` 和 `python`，macOS 上再找 Homebrew 的，Windows 上再找从 python.org 安装的（没加进 PATH 也找得到），装在其中一个里就行；没找到时，屏幕和报告里会给一条点名某个 Python 的安装命令。
 
 | 你的情况 | 会怎样、怎么做 |
 |---|---|

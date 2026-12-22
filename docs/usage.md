@@ -153,7 +153,7 @@ MuJoCo 文件默认每次构建都输出，但碰撞体要靠 CoACD（把凹的�
 pip install coacd
 ```
 
-装的是哪个 Python 要紧。从 macOS 上的 Fusion 启动时，Blender 看不到你终端里的 PATH，所以 conda、pyenv、venv 里的 Python 在那里找不到，尽管在终端里运行 `rerun.command` 找得到；这时把 coacd 装进 E904 点名的那个 Python（通常是 Homebrew 的 `/opt/homebrew/bin/python3`）。Furdf 依次找 Blender 自带的 Python、PATH 上的 `python3` 和 `python`，macOS 上再找 Homebrew 的 `/opt/homebrew/bin/python3`、`/usr/local/bin/python3`，用第一个装了 `coacd` 的。不确定时先构建一次：没找到的话报告和屏幕上的 E904 会列出试过的 Python，并给一条点名其中一个的安装命令（Mac 自带的 `/usr/bin/python3` 排在最后，有别的就不点名它；`"<路径>" -m pip install coacd`，路径在你的家目录下时写成 `$HOME`，Windows 上是 `%USERPROFILE%` 且要在命令提示符里运行），照着敲就装在 Furdf 会去找的那个 Python 上。Homebrew 之类系统管着的 Python 会报 `externally-managed-environment`，那就在命令末尾加 `--break-system-packages`，或换一个自己装的 Python。
+装的是哪个 Python 要紧。从 macOS 上的 Fusion 启动时，Blender 看不到你终端里的 PATH，所以 conda、pyenv、venv 里的 Python 在那里找不到，尽管在终端里运行 `rerun.command` 找得到；这时把 coacd 装进 E904 点名的那个 Python（通常是 Homebrew 的 `/opt/homebrew/bin/python3`）。Furdf 依次找 Blender 自带的 Python、PATH 上的 `python3` 和 `python`，macOS 上再找 Homebrew 的 `/opt/homebrew/bin/python3`、`/usr/local/bin/python3`，Windows 上再找从 python.org 安装的（装的时候没勾「Add python.exe to PATH」也找得到），用第一个装了 `coacd` 的。不确定时先构建一次：没找到的话报告和屏幕上的 E904 会列出试过的 Python，并给一条点名其中一个的安装命令（Mac 自带的 `/usr/bin/python3` 排在最后，有别的就不点名它；Windows 上微软商店的占位程序不会列出来；`"<路径>" -m pip install coacd`，路径在你的家目录下时写成 `$HOME`，Windows 上是 `%USERPROFILE%` 且要在命令提示符里运行），照着敲就装在 Furdf 会去找的那个 Python 上。Homebrew 之类系统管着的 Python 会报 `externally-managed-environment`，那就在命令末尾加 `--break-system-packages`，或换一个自己装的 Python。
 
 ### 没装 CoACD 会怎样
 

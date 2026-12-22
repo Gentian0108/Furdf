@@ -517,6 +517,125 @@ def test_i901_names_the_python_that_decompose_used(tmp_path, monkeypatch, fake_c
         assert f'"{second}" -m pip install mujoco' in text and f'"{first}" -m pip' not in text
 
 
+# ---- Windows：微软商店的占位程序，和没勾「加进 PATH」的 Python ----
+
+STORE3 = "C:\\Users\\Ann\\AppData\\Local\\Microsoft\\WindowsApps\\python3.EXE"
+STORE = "C:\\Users\\Ann\\AppData\\Local\\Microsoft\\WindowsApps\\python.EXE"
+PY312 = "C:\\Users\\Ann\\AppData\\Local\\Programs\\Python\\Python312\\python.exe"
+PY314 = "C:\\Users\\Ann\\AppData\\Local\\Programs\\Python\\Python314\\python.exe"
+
+
+def win_find(codes, table, registered=()):
+    """在假的 Windows 上找 coacd：codes 是 {路径: 退出码或异常}，没写的按 1（有 Python、没装 coacd）。返回 (结果, 试过的, 提示)。"""
+    def run(cmd, **kw):
+        got = codes.get(cmd[0], 1)
+        if isinstance(got, Exception):
+            raise got
+        return SimpleNamespace(returncode=got)
+    tried = []
+    py = mjcheck.find_python(which=table.get, run=run, platform="win32", tried=tried, module="coacd", registered=lambda: list(registered))
+    return py, tried, mjcheck.install_hint(tried, platform="win32", home="C:\\Users\\Ann", module="coacd")
+
+
+@pytest.mark.real_mujoco
+@pytest.mark.parametrize("stub", [9009, OSError(1920, "系统无法访问此文件")])
+def test_windows_store_placeholder_is_never_named(stub):
+    """python.org 的安装包默认不加进 PATH：PATH 上的两个都是占位程序，真的 Python 只登记在注册表里。提示要点名真的那个。"""
+    py, tried, hint = win_find({STORE3: stub, STORE: stub}, {"python3": STORE3, "python": STORE}, [PY312])
+    assert py is None and tried == [sys.executable, PY312]
+    assert r'"%USERPROFILE%\AppData\Local\Programs\Python\Python312\python.exe" -m pip install coacd' in hint and "WindowsApps" not in hint
+    py, tried, hint = win_find({STORE3: stub, STORE: stub}, {"python3": STORE3, "python": STORE})      # 一个 Python 都没装：只剩 Blender 自带的
+    assert py is None and tried == [sys.executable] and "WindowsApps" not in hint
+
+
+@pytest.mark.real_mujoco
+def test_windows_store_python_that_is_really_installed_can_be_named():
+    py, tried, hint = win_find({}, {"python3": STORE3})                   # 真的从商店装了 Python：能跑，只是没有 coacd
+    assert py is None and tried == [sys.executable, STORE3]
+    assert r'"%USERPROFILE%\AppData\Local\Microsoft\WindowsApps\python3.EXE" -m pip install coacd' in hint
+
+
+@pytest.mark.real_mujoco
+def test_windows_finds_coacd_in_a_python_that_is_not_on_path():
+    py, tried, _ = win_find({STORE3: 9009, PY312: 0}, {"python3": STORE3}, [PY314, PY312])
+    assert py == [PY312] and tried == [sys.executable, PY314, PY312]
+    py, tried, _ = win_find({}, {"python": PY312}, [PY314, PY312])        # PATH 上的排在注册表里的前面，同一个只试一次
+    assert tried == [sys.executable, PY312, PY314]
+
+
+@pytest.mark.real_mujoco
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_registry_is_only_read_on_windows(platform):
+    def registered():
+        raise AssertionError("只有 Windows 有注册表")
+    run = lambda cmd, **kw: SimpleNamespace(returncode=9009)
+    tried = []
+    mjcheck.find_python(which={"python3": "/b/python3"}.get, run=run, platform=platform, xcode=lambda: True, exists=lambda p: False, tried=tried, registered=registered)
+    assert tried == [sys.executable, "/b/python3"]                        # 别的系统上退出码不影响清单
+
+
+class FakeWinreg:
+    """假的 winreg：keys 是 {(根, 子键): {"values": {名字: 值}, "sub": [子键名]}}。"""
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE = "HKCU", "HKLM"
+
+    def __init__(self, keys):
+        self.keys = keys
+
+    def OpenKey(self, parent, sub):
+        path = (parent, sub) if isinstance(parent, str) else (parent.path[0], parent.path[1] + "\\" + sub)
+        if path not in self.keys:
+            raise FileNotFoundError(2, sub)
+        return FakeKey(path)
+
+    def EnumKey(self, key, i):
+        subs = self.keys[key.path].get("sub", [])
+        if i >= len(subs):
+            raise OSError(259, "没有更多数据")
+        return subs[i]
+
+    def QueryValueEx(self, key, name):
+        values = self.keys[key.path].get("values", {})
+        if name not in values:
+            raise FileNotFoundError(2, name)
+        return values[name], 1
+
+
+class FakeKey:
+    def __init__(self, path):
+        self.path = path
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def test_registered_pythons_newest_first_and_only_those_that_exist(monkeypatch):
+    core = r"Software\Python\PythonCore"
+    exe = lambda n: f"C:\\Py{n}\\python.exe"
+    keys = {("HKCU", core): {"sub": ["3.9", "3.12", "3.15t", "3.14-32", "3.8"]},
+            ("HKCU", core + r"\3.9\InstallPath"): {"values": {"ExecutablePath": exe("39")}},
+            ("HKCU", core + r"\3.12\InstallPath"): {"values": {"": "C:\\Py312\\"}},                 # 没写 ExecutablePath：用文件夹拼
+            ("HKCU", core + r"\3.15t\InstallPath"): {"values": {"ExecutablePath": exe("315t")}},
+            ("HKCU", core + r"\3.14-32\InstallPath"): {"values": {"ExecutablePath": exe("314-32")}},
+            ("HKLM", core): {"sub": ["3.13", "3.11", "3.12"]},                                          # 3.8 没有 InstallPath：跳过
+            ("HKLM", core + r"\3.13\InstallPath"): {"values": {"ExecutablePath": exe("313")}},
+            ("HKLM", core + r"\3.11\InstallPath"): {"values": {"ExecutablePath": exe("311-gone")}},     # 卸载后留下的登记
+            ("HKLM", core + r"\3.12\InstallPath"): {"values": {"ExecutablePath": exe("312-all")}}}
+    monkeypatch.setitem(sys.modules, "winreg", FakeWinreg(keys))
+    got = mjcheck._registered_pythons(exists=lambda p: "gone" not in p)
+    assert got == [exe("313"), exe("312"), exe("312-all"), exe("39"), exe("315t"), exe("314-32")]       # 32 位和无 GIL 版装不上 coacd，排最后
+    monkeypatch.setitem(sys.modules, "winreg", FakeWinreg({}))
+    assert mjcheck._registered_pythons() == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="要真的 Windows 注册表")
+def test_registered_pythons_on_real_windows():
+    got = mjcheck._registered_pythons()
+    assert all(Path(p).is_file() and p.lower().endswith(".exe") for p in got)        # 同一个登记两次也行：candidates() 会去重
+
+
 def test_find_python_module_param(monkeypatch):
     seen = []
 

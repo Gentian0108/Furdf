@@ -45,7 +45,7 @@ Below, left: the original assembly in Fusion. Right: the Blender preview Furdf b
 - Fusion (Windows or Mac).
 - Blender, used in the background for the preview and mesh decimation. Furdf finds it on its own; see the [FAQ](#-faq) if it doesn't.
 - For the URDF and the preview only: no separate Python, the ones inside Fusion and Blender are enough.
-- For the MuJoCo files (written by default): a Python with CoACD installed. Run `pip install coacd` once in a terminal. Furdf tries Blender's own Python, then `python3` and `python` on `PATH`, then Homebrew's Python on macOS; any one of them will do. If none has it, the screen and the report show an install command naming one of these Pythons.
+- For the MuJoCo files (written by default): a Python with CoACD installed. Run `pip install coacd` once in a terminal. Furdf tries Blender's own Python, then `python3` and `python` on `PATH`, then Homebrew's Python on macOS or any Python installed from python.org on Windows (it does not have to be on `PATH`); any one of them will do. If none has it, the screen and the report show an install command naming one of these Pythons.
 
 | Your situation | What happens, what to do |
 |---|---|

@@ -203,13 +203,59 @@ def _xcode_ok() -> bool:
         return False
 
 
-def candidates(which=shutil.which, platform: str | None = None, xcode=_xcode_ok, exists=os.path.exists) -> list[str]:
+def _registered_pythons(exists=os.path.exists) -> list[str]:
+    """Windows：登记在注册表里的 Python（PEP 514 的 PythonCore，python.org 的安装包都会登记），新版本在前。
+    安装包默认不加进 PATH，用户平时用 `py` 启动它，只能这样找到。只读注册表，不运行 `py`。
+    32 位、无 GIL 之类带后缀的版本排最后：coacd 没有给它们的安装包。"""
+    try:
+        import winreg
+    except ImportError:                                               # 不是 Windows
+        return []
+    found: list[tuple[tuple, str]] = []
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(hive, r"Software\Python\PythonCore") as core:
+                tags: list[str] = []
+                try:
+                    while True:
+                        tags.append(winreg.EnumKey(core, len(tags)))
+                except OSError:                                       # 列完了
+                    pass
+                for tag in tags:
+                    exe = _registered_exe(winreg, core, tag)
+                    m = re.match(r"(\d+)\.(\d+)", tag)
+                    if m and exe and exists(exe):
+                        found.append(((m.end() != len(tag), -int(m[1]), -int(m[2])), exe))
+        except OSError:                                               # 这个根下没有登记
+            continue
+    return [exe for _, exe in sorted(found, key=lambda x: x[0])]      # 稳定排序：同一版本时当前用户的在前
+
+
+def _registered_exe(winreg, core, tag: str) -> str | None:
+    try:
+        with winreg.OpenKey(core, tag + r"\InstallPath") as key:
+            try:
+                return str(winreg.QueryValueEx(key, "ExecutablePath")[0])
+            except OSError:
+                return ntpath.join(str(winreg.QueryValueEx(key, "")[0]), "python.exe")
+    except OSError:
+        return None
+
+
+def _store_alias(exe: str) -> bool:
+    """在微软商店的 WindowsApps 文件夹里：没从商店装 Python 时，这里的 python.exe / python3.exe 是占位程序，带参数运行只打印一句「没找到 Python」。"""
+    return "\\microsoft\\windowsapps\\" in ntpath.normcase(exe)
+
+
+def candidates(which=shutil.which, platform: str | None = None, xcode=_xcode_ok, exists=os.path.exists, registered=_registered_pythons) -> list[str]:
     """要试的 Python，按顺序：sys.executable（构建跑在 Blender 里时，这就是 Blender 自带的 Python）、PATH 上的 python3 和 python；
-    macOS 再加 Homebrew 的两个位置（有就加）。按解析后的真实路径去重。macOS 上 /usr/bin 里的桩只在装了命令行工具时才试。"""
+    macOS 再加 Homebrew 的两个位置（有就加），Windows 再加注册表里登记的。按解析后的真实路径去重。macOS 上 /usr/bin 里的桩只在装了命令行工具时才试。"""
     platform = platform or sys.platform
     raw = [sys.executable, which("python3"), which("python")]
     if platform == "darwin":
         raw += [p for p in BREW if exists(p)]
+    if platform == "win32":
+        raw += registered()
     seen: set[str] = set()
     out: list[str] = []
     clt: bool | None = None
@@ -226,19 +272,22 @@ def candidates(which=shutil.which, platform: str | None = None, xcode=_xcode_ok,
 
 
 def find_python(which=shutil.which, run=_run_polled, platform: str | None = None, xcode=_xcode_ok, exists=os.path.exists, tick=None,
-                tried: list[str] | None = None, module: str = "mujoco") -> list[str] | None:
+                tried: list[str] | None = None, module: str = "mujoco", registered=_registered_pythons) -> list[str] | None:
     """依次试 candidates() 里的 Python，能 `import <module>`（默认 mujoco，凸分解找 coacd）的第一个返回。试过的追加进 tried（找到了就到它为止）。
+    微软商店的占位程序不进 tried：它不是 Python，安装提示不能点名它。真的 Python 没装这个包时退出码是 1，占位程序是别的数或者起不来。
     不加 -I / -s：用户 `pip install --user mujoco` 装的也要找得到。"""
     platform = platform or sys.platform
-    for exe in candidates(which, platform, xcode, exists):
+    for exe in candidates(which, platform, xcode, exists, registered):
         if tried is not None:
             tried.append(exe)
         try:
-            r = run([exe, "-c", f"import {module}"], timeout=FIND_TIMEOUT_S, tick=tick, platform=platform)
+            code = run([exe, "-c", f"import {module}"], timeout=FIND_TIMEOUT_S, tick=tick, platform=platform).returncode
         except (OSError, subprocess.SubprocessError):
-            continue
-        if r.returncode == 0:
+            code = None
+        if code == 0:
             return [exe]
+        if tried is not None and platform == "win32" and code != 1 and _store_alias(exe):
+            tried.pop()
     return None
 
 
