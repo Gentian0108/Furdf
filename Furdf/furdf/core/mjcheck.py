@@ -247,26 +247,33 @@ def _store_alias(exe: str) -> bool:
     return "\\microsoft\\windowsapps\\" in ntpath.normcase(exe)
 
 
+def _identity(exe: str) -> tuple[str, str]:
+    """两个路径是不是同一个 Python：真实路径，加上它所在的 venv（不在 venv 里就是空）。
+    venv 里的 python 是指向母体的符号链接，文件相同但装的包不同，不能当成重复的丢掉。"""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(exe)))
+    return os.path.realpath(exe), os.path.realpath(root) if os.path.isfile(os.path.join(root, "pyvenv.cfg")) else ""
+
+
 def candidates(which=shutil.which, platform: str | None = None, xcode=_xcode_ok, exists=os.path.exists, registered=_registered_pythons) -> list[str]:
     """要试的 Python，按顺序：sys.executable（构建跑在 Blender 里时，这就是 Blender 自带的 Python）、PATH 上的 python3 和 python；
-    macOS 再加 Homebrew 的两个位置（有就加），Windows 再加注册表里登记的。按解析后的真实路径去重。macOS 上 /usr/bin 里的桩只在装了命令行工具时才试。"""
+    macOS 再加 Homebrew 的两个位置（有就加），Windows 再加注册表里登记的。同一个 Python 只试一次（见 _identity）。macOS 上 /usr/bin 里的桩只在装了命令行工具时才试。"""
     platform = platform or sys.platform
     raw = [sys.executable, which("python3"), which("python")]
     if platform == "darwin":
         raw += [p for p in BREW if exists(p)]
     if platform == "win32":
         raw += registered()
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
     out: list[str] = []
     clt: bool | None = None
     for exe in raw:
-        if not exe or os.path.realpath(exe) in seen:
+        if not exe or _identity(exe) in seen:
             continue
         if platform == "darwin" and exe in STUBS:
             clt = xcode() if clt is None else clt
             if not clt:
                 continue
-        seen.add(os.path.realpath(exe))
+        seen.add(_identity(exe))
         out.append(exe)
     return out
 

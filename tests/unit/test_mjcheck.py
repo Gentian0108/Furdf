@@ -261,7 +261,8 @@ def found(table, ok, **kw):
 
 
 @pytest.mark.real_mujoco
-def test_candidates_on_darwin_add_homebrew_and_skip_stub_without_clt(tmp_path):
+def test_candidates_on_darwin_add_homebrew_and_skip_stub_without_clt(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "executable", "/Applications/Blender.app/python3.13")    # 跑测试的 Python 自己可能就是 /usr/bin/python3（Linux 上）
     exists = {"/opt/homebrew/bin/python3", "/usr/local/bin/python3"}.__contains__
     table = {"python3": "/usr/bin/python3", "python": None}
     py, tried, seen = found(table, ok={"/opt/homebrew/bin/python3"}, platform="darwin", xcode=lambda: False, exists=exists)
@@ -287,6 +288,26 @@ def test_candidates_dedupe_by_resolved_path_and_other_platforms_skip_homebrew(tm
     py, tried, seen = found({"python3": str(link), "python": str(real)}, ok=set(), platform="linux", exists=lambda p: True)
     assert tried == [sys.executable, str(link)] and py is None               # python 和 python3 指向同一个文件：只试一次
     assert "/opt/homebrew/bin/python3" not in tried
+
+
+@pytest.mark.real_mujoco
+def test_a_venv_does_not_hide_the_python_it_was_made_from(tmp_path):
+    """venv 里的 python3 是指向母体的符号链接：文件相同，装的包不同，两个都要试。"""
+    real, venv = tmp_path / "opt" / "python3", tmp_path / "venv"
+    real.parent.mkdir()
+    real.write_text("")
+    (venv / "bin").mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text("")
+    in_venv = [str(venv / "bin" / n) for n in ("python3", "python")]
+    try:
+        for x in in_venv:
+            Path(x).symlink_to(real)
+    except OSError:
+        pytest.skip("不能建符号链接")
+    py, tried, _ = found({"python3": in_venv[0], "python": str(real)}, ok={str(real)}, platform="linux")
+    assert py == [str(real)] and tried == [sys.executable, in_venv[0], str(real)]
+    _, tried, _ = found({"python3": in_venv[0], "python": in_venv[1]}, ok=set(), platform="linux")
+    assert tried == [sys.executable, in_venv[0]]                             # 同一个 venv 里的两个名字：只试一次
 
 
 def test_i901_hint_lists_tried_and_exact_command(tmp_path):
