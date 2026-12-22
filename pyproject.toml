@@ -1,7 +1,7 @@
 [project]
 name = "furdf"
-version = "0.3.0"
-description = "Turn a robot assembly in Autodesk Fusion into a URDF, driven by a TOML config"
+version = "0.5.0"
+description = "Turn a robot assembly in Autodesk Fusion into a URDF and a MuJoCo model, driven by a TOML config"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -14,4 +14,6 @@ addopts = "-q --import-mode=importlib"
 markers = [
     "blender: 需要本机装有 Blender",
     "acceptance: 需要本机的验收数据",
+    "real_coacd: 不套 conftest 的「默认找不到 coacd」，让 find_coacd 真的去找",
+    "real_mujoco: 不套 conftest 的「默认找不到 mujoco」，让 find_python 真的去找",
 ]

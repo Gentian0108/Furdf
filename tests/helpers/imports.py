@@ -4,7 +4,7 @@ from pathlib import Path
 
 CORE_ORDER: tuple[str, ...] = (
     "vec", "diag", "names", "structure", "schema", "kinds", "config", "model", "frames", "claim",
-    "sensor_lib", "tree", "calib", "mass", "resolve", "meshfmt", "urdf", "meshplan", "fill", "report",
+    "sensor_lib", "tree", "calib", "mass", "resolve", "meshfmt", "urdf", "mjcf", "mjcheck", "decomp", "meshplan", "fill", "report",
     "launcher", "pipeline", "selftest", "cli",
 )
 

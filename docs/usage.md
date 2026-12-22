@@ -15,6 +15,7 @@
   rerun.command  rerun.bat                                          重跑入口
   cache/                 结构清单、网格缓存、构建中间文件，不用手动改
   <机器人名>.urdf  meshes/  <机器人名>_preview.blend  report.md  report.json  renders/    成品
+  <机器人名>.xml  scene.xml                                         成品：MuJoCo 模型（要装 CoACD，见「在 MuJoCo 里打开」）
 ```
 
 成品放哪里由配置里的 `output` 决定，相对配置文件所在的文件夹，默认 `"."`，也就是配置文件所在的文件夹。配置放在工作文件夹里时，成品就和工作文件夹放在一起。
@@ -97,7 +98,8 @@ parts = ["*"]
 - 第 3 节「零件分配」：每个 link 含哪些零件，确认没有漏的、错的。
 - 第 4 节「关节」：每个关节的类型、轴、正方向、限位。
 - 第 10 节「碰撞」：碰撞体是否输出，以及 CAD 姿态下互相穿插的 link 对。
-- 第 11 节「提醒」：需要你知道但不算错的事。
+- 第 11 节「MuJoCo」：底座、执行器表、补了最小质量的 link、每个 link 的碰撞块数和胖度、加载检查的结果。
+- 第 12 节「提醒」：需要你知道但不算错的事。
 
 再打开 `renders/` 里的图：每种颜色应该正好是一起动的那些零件。最后打开 `<机器人名>_preview.blend` 拖动关节，确认方向对。
 
@@ -143,13 +145,81 @@ rerun.command compare 参考.urdf --mode inertia --mass-tol 0.05 --com-tol-mm 2.
 
 三个容差：`--mass-tol` 质量相对差（默认 0.05），`--com-tol-mm` 质心距离，mm（默认 2.0），`--inertia-tol` 主惯量相对差（默认 0.10）。`--anchor` 指定质心取在哪个 link 里，默认各自的根 link。
 
+## 在 MuJoCo 里打开
+
+MuJoCo 文件默认每次构建都输出，但碰撞体要靠 CoACD（把凹的网格分成若干凸块的开源工具）拆开，所以第一次构建前先在终端里装一次：
+
+```
+pip install coacd
+```
+
+装的是哪个 Python 要紧。从 macOS 上的 Fusion 启动时，Blender 看不到你终端里的 PATH，所以 conda、pyenv、venv 里的 Python 在那里找不到，尽管在终端里运行 `rerun.command` 找得到；这时把 coacd 装进 E904 点名的那个 Python（通常是 Homebrew 的 `/opt/homebrew/bin/python3`）。Furdf 依次找 Blender 自带的 Python、PATH 上的 `python3` 和 `python`，macOS 上再找 Homebrew 的 `/opt/homebrew/bin/python3`、`/usr/local/bin/python3`，用第一个装了 `coacd` 的。不确定时先构建一次：没找到的话报告和屏幕上的 E904 会列出试过的 Python，并给一条点名其中一个的安装命令（Mac 自带的 `/usr/bin/python3` 排在最后，有别的就不点名它；`"<路径>" -m pip install coacd`，路径在你的家目录下时写成 `$HOME`，Windows 上是 `%USERPROFILE%` 且要在命令提示符里运行），照着敲就装在 Furdf 会去找的那个 Python 上。Homebrew 之类系统管着的 Python 会报 `externally-managed-environment`，那就在命令末尾加 `--break-system-packages`，或换一个自己装的 Python。
+
+### 没装 CoACD 会怎样
+
+构建在「凸分解」这一步停下，报 E904。URDF、`meshes/`、Blender 预览、`renders/` 和 `report.md` 照常输出；MuJoCo 文件不写，上一次构建留下的 MuJoCo 文件（`<机器人名>.xml`、`scene.xml`、显示用的网格、`meshes/collision/`）也会被删掉，免得你拿着旧模型当新的用。装好以后什么都不用改，再构建一次，凸分解会自动重跑。
+
+不想装的两条路：
+
+- 不要 MuJoCo 文件：`[mujoco]` 里写 `enabled = false`。关掉以后，Furdf 只删上一次自己写出的 MuJoCo 文件；输出文件夹里你自己放的同名文件不会被动。
+- 要 MuJoCo 文件但不要碰撞体（只看或只做运动学）：`[robot]` 里写 `collision = false`。这也会去掉 URDF 里的 `<collision>`，这时不需要 CoACD。
+
+Intel 芯片的 Mac：CoACD 没有现成的安装包，`pip install coacd` 会退到从源码编译，大概率失败。用上面两条路之一，或自己编译 CoACD。
+
+### 输出什么、怎么打开
+
+输出文件夹里除了 URDF，还有：
+
+- `<机器人名>.xml`（MuJoCo 的 MJCF，只描述机器人）和 `scene.xml`（加了地面和光源）；
+- `meshes/*.stl`：每个 link 一份显示用的网格（三角形超过 20 万个的 link 写成 `.obj`，因为 MuJoCo 读 STL 有每个文件 20 万个面的上限）；
+- `meshes/collision/<link>.c0.stl`、`.c1.stl`……：CoACD 分出的碰撞块，每块都是凸的。
+
+MJCF 里每个 link 是一个只显示、不参与碰撞的网格 geom（第 2 组），加上这些碰撞块（第 3 组）。在终端里：
+
+```
+pip install mujoco
+python -m mujoco.viewer --mjcf scene.xml
+```
+
+屏幕上会弹出 MuJoCo 的查看窗口，机器人放在地面上；用鼠标拖动关节滑块（Control 面板里每个执行器一条）就能让关节动。碰撞块默认是隐藏的：在左侧面板的「Group enable」里勾上「Geom 3」（第 3 组），就能看到每个 link 被拆成了哪些块。`scene.xml` 每次构建都重写，想加自己的东西，另建一个文件，见下面。
+
+想加桌子、要抓的方块：在同一个文件夹里新建 `my_scene.xml`，打开的时候把命令里的 `scene.xml` 换成它：
+
+```xml
+<mujoco>
+  <include file="scene.xml"/>
+  <worldbody>
+    <body name="cube" pos="0.3 0 0.1">
+      <freejoint/>
+      <geom type="box" size="0.01 0.01 0.01"/>
+    </body>
+  </worldbody>
+</mujoco>
+```
+
+- include 就是把那份文件的内容贴进来，机器人文件开头的设置对你加的东西也生效：角度用弧度，`euler` 依次绕固定不动的 X、Y、Z 轴转（和 URDF 的 `rpy` 一样，不是跟着物体转的轴），自己的网格文件从 `meshes/` 里找。这几项（`<compiler>`）不要在自己的文件里改，机器人也靠它们；比如 include 后面写 `<compiler angle="degree"/>`，机器人的关节范围会跟着变错。
+- `<option>` 可以改，写在 include 后面，写了哪一项就改哪一项，例如 `<option timestep="0.001"/>`。
+- 用 `<attach>` 或 Python 的 MjSpec 把机器人拼进别的模型时，MuJoCo 不会带上机器人的 `<option>`（会提示 `Attach conflict`）：要在自己的模型里写上 `<option integrator="implicitfast" cone="elliptic" impratio="10"/>`，不然执行器可能振荡，夹住的东西会慢慢滑出去。
+
+- `mujoco` 是可选的，和 `coacd` 分开：它只用来加载检查和打开查看器，没装只在报告里给一条提示 I901，不影响其他输出；`coacd` 没装则 MuJoCo 文件出不来（见上）。
+- 测过的 MuJoCo 版本：4.2.0（Python 3.11 和 3.14）。最低要 3.1.0：Furdf 给位置执行器写的 `kv` 属性是 3.1.0 才有的。
+- 能动的关节默认带执行器，底座、执行器、`response_hz`、`coacd_threshold` 怎么改见 [docs/format.md](format.md) 第 15 节；不想要这项输出就写 `[mujoco]` 的 `enabled = false`。
+- 默认的位置执行器能撑住关节带动的那些零件的自重（机械臂、云台）；腿式机器人站着时腿还要扛机身，默认值不够，要写 `kp`。`continuous` 关节用速度执行器，不算重力，偏心的会被自重带着慢慢转，要更有劲就写 `kv`。默认值也不知道真实电机多大力：配置里写了 `effort` 才会限制最大力，不写的话目标离得越远推得越狠，可能压进别的东西里；要抓重物或要像真电机，用 `[[mujoco.actuator]]` 写 `kp`。
+- 夹东西：MJCF 里的 `cone="elliptic" impratio="10"` 是给夹爪写的。MuJoCo 默认的摩擦算法会让夹住的东西慢慢滑出去：SO-101 夹一个边长 20 mm 的方块，默认算法下 10 g 的也会在 10 秒内滑掉；这样写，200 g 的夹 10 秒只滑约 4 mm。代价是有接触时仿真一般慢一成左右，轮子持续打滑时最多慢三分之一；几个零件一开始就深深嵌在一起时也更容易发散（报 W903，先按报告里的穿插表 W806 处理）。不夹东西、想用回默认的，在自己的场景里 include 后面写 `<option cone="pyramidal" impratio="1"/>`。
+- 轮子的默认值只按轮子自己的惯量算，不知道整车多重，起步偏慢、停在坡上会往下溜（车越重、轮子越轻溜得越快）；要更有劲就给轮子写 `kv`。
+- 装了 `mujoco` 的 Python 时，构建最后会真的加载 `scene.xml`，从 CAD 姿态和从加载状态（关节全 0）各跑 2 秒；没装就在报告里给一条提示。找 Python 的顺序同上；点名的安装命令是 `"<路径>" -m pip install mujoco`，写法和 coacd 那条一样，优先点名已经装了 coacd 的那个 Python。
+- 凸分解的结果按网格内容缓存在工作文件夹的 `cache/coacd/` 里，网格和 `coacd_threshold` 都没变时再构建不会重新分解；SO-101（7 个零件）第一次约 2 到 3 分钟，之后用缓存几秒；大网格更久，请耐心等（终端里每个 link 开始分解时会打印一行「凸分解 <link>（第几个/共几个）…」）。升级了 `coacd` 也会重算。删掉 `cache/coacd/` 只是让下次重算，不会出错。
+- 看碰撞体分得好不好：读报告第 11 节的碰撞块表。「胖度」是碰撞块体积之和 ÷ 网格体积，越接近 1 越贴合；块之间有重叠时重叠部分算两遍，所以会略偏高；超过 2.0 报 W901。网格不封闭时没有体积，胖度写「量不出」，不报错。例如 SO-101 的活动夹爪（jaw）在默认的 `coacd_threshold` 下分成 37 块，胖度 1.06；同一个网格整个包成一个凸包是 2.33，夹爪的缝就被填平了。块太粗或太多时调 `coacd_threshold`，越小块越多、越贴合。
+- 碰撞块是凸的，所以 MuJoCo 里的碰撞只是原网格的近似，凹处是用若干凸块拼出来的，仍会比原网格略粗。URDF 不受影响，它的碰撞网格仍是原网格。网格不是单个干净封闭实体的 link（多个零件拼成的一般都是），碰撞块还会整体向外胖出最长边的 0.5% 左右（150 mm 长的 link 约 0.8 mm），因为 CoACD 会先把网格重新包一层；单个封闭的零件（比如 SO-101 的活动夹爪）没有这个偏差。做很小间隙的配合或夹取时要留意。
+- 凸分解出错：某个 link 分解失败就报 E905，消息里点名是哪个 link 和原因；这时同样不写 MuJoCo 文件，其余输出照常。原因是超时或 CoACD 自己出错时，把 `[mujoco]` 的 `coacd_threshold` 调大一些再试；原因是「读不了 meshes/<link>.dae」或「没有三角形」时，是这个 link 的网格有问题，在 Fusion 里检查它的零件、重新运行 Furdf 导出网格再构建；原因是「分出的块都是体积小于 1 mm³ 的薄片」时，这个 link 太小或太薄，不需要它碰撞的话，可以在配置里把它的零件并进别的 link。
+
 ## 碰撞体
 
 默认每个有网格的 link 都带 `<collision>`，用的网格和显示是同一个（按 `mesh_max_dev_mm` 减过面，默认 0.1 mm）。不想要就在 `[robot]` 里写 `collision = false`，这时不做穿插检查，也不写 `<gazebo>` 块（`[gazebo]` 表被忽略），附加 XML 照旧贴进去。`[gazebo]` 的摩擦系数和 `extra_xml` 的写法见 [docs/format.md](format.md) 第 14 节。
 
 已知限制：
 
-- 碰撞检测库 FCL 和 Gazebo 直接用原网格（凹的也行）。MuJoCo 会把每个网格自动包成凸包，夹缝被填平；要在 MuJoCo 里夹东西，得另外把夹爪的碰撞体拆开，本工具不做。
+- 碰撞检测库 FCL 和 Gazebo 直接用原网格（凹的也行）。MuJoCo 只认凸的碰撞体，所以 MuJoCo 输出里用 CoACD 把每个 link 拆成若干凸块，见上面「在 MuJoCo 里打开」；拆出来的块是近似，不是原网格。
 - 穿插检查只查面和面相交；一个网格整个包在另一个里面时查不出来。
 
 读报告第 10 节「碰撞」：
@@ -228,8 +298,12 @@ rerun.command compare reference.urdf --mode axes --tol-mm 1.0 --tol-deg 0.1 --me
 
 **已有构建在跑（E704）。** 上一次构建还没结束。等它结束；确定没有在跑的话，30 秒后再试。
 
+**没有 MuJoCo 文件，报告里写 E904。** 没找到装了 `coacd` 的 Python，照报告里的命令装一次再构建，或写 `enabled = false`，见「在 MuJoCo 里打开」。
+
+**凸分解某个 link 失败（E905）。** 消息里写了是哪个 link 和原因。超时或 CoACD 出错：把 `[mujoco]` 的 `coacd_threshold` 调大一些再试；「读不了 meshes/<link>.dae」或「没有三角形」：先修这个 link 的网格，再重新构建。
+
 **提示有活动关节需要发送关节值（I702）。** 这是正常提示：活动关节在运行时需要有程序给它们发送关节值。不用改配置。
 
 ## 不做什么
 
-Furdf 不改 CAD，不推算摩擦、阻尼，也不写任何仿真插件。质量、惯量和碰撞体它会做，见上面的「质量和惯量」「碰撞体」。需要别的仿真设置时，手工补进 URDF，或用附加 XML（`extra_xml`）贴进去——这一点和 fusion2urdf 一类会生成 Gazebo 插件的工具不同。
+Furdf 不改 CAD，不推算摩擦、阻尼，也不写任何仿真插件。质量、惯量和碰撞体它会做，见上面的「质量和惯量」「碰撞体」；MuJoCo 的碰撞体是 CoACD 拆出的凸块近似，不会为你手工调每一块。需要别的仿真设置时，手工补进 URDF，或用附加 XML（`extra_xml`）贴进去——这一点和 fusion2urdf 一类会生成 Gazebo 插件的工具不同。

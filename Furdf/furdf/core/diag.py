@@ -17,7 +17,7 @@ class Level(enum.Enum):
 class Diagnostic:
     level: Level
     code: str  # 如 "E201"
-    where: str  # 配置里的位置，如 "joint[big_yaw_joint].axis.part"；和配置无关时为 ""
+    where: str  # 配置里的位置，如 "joint[shoulder_pan].axis.part"；和配置无关时为 ""
     message: str
     hint: str = ""
     candidates: tuple[str, ...] = ()
@@ -111,6 +111,16 @@ CODES: dict[str, str] = {
     "I801": "质量规则落在没有体积或密度的实体上，形状按包围盒估算",
     "I802": "用整机总重配平：材料兜底部分的缩放系数",
     "I803": "CAD 姿态下相邻的 link 网格互相穿插",
+    "E901": "MJCF 和同次构建的 URDF 结构对不上（Furdf 自己的问题）",
+    "E902": "MuJoCo 编译 scene.xml 失败（Furdf 自己的问题）",
+    "E903": "[[mujoco.actuator]] 引用了不存在的关节、写给了不能配执行器的关节，或 kp/kv 和关节类型不配",
+    "E904": "没找到装了 coacd 的 Python（MuJoCo 输出需要它）",
+    "E905": "CoACD 凸分解某个 link 失败",
+    "W901": "凸分解以后胖度仍超过阈值",
+    "W902": "会动的 link 没质量，补了最小质量",
+    "W903": "MuJoCo 2 秒仿真不稳定",
+    "W904": "执行器带动的惯量太小，用了下限",
+    "I901": "没找到 mujoco，`pip install mujoco` 后重新构建就会补做这项检查",
 }
 
 

@@ -109,6 +109,14 @@ def test_sensor_inside_outer_rule_counts_toward_the_total():
     assert sum(b.mass_kg for b in live(out) if b.inst in (1, 2, 3)) == pytest.approx(0.5)
     assert [b.layer for b in live(out) if b.inst == 2] == ["sensor"] and not d.has_errors
 
+def test_each_part_that_matches_nothing_is_reported_even_when_others_match():
+    out, d = run(scene(), [rule("mass[#1]", ["舵机*", "舵基:1"], 0.055)])
+    w = [i for i in d.items if i.code == "W201"]
+    assert [(i.where, "舵基:1" in i.message, "舵机" in i.candidates) for i in w] == [("mass[#1].parts[1]", True, True)]
+    assert [b.mass_kg for b in out if b.rule == "mass[#1]"] == pytest.approx([0.055, 0.055])     # 写对的那条照样生效
+    _out, d = run(scene(), [rule("mass[#1]", ["云台*", "舵机:1"], 0.5)])
+    assert "W201" not in d.codes()                                                                 # 舵机在云台里面：命中了，只是归外层算
+
 def test_same_target_two_rules_is_e206_but_config_beats_sensor():
     _out, d = run(scene(), [rule("mass[#1]", ["舵机:1"], 0.05), rule("mass[#2]", ["舵机:1"], 0.06)])
     assert ("E206", "mass[#2]") in [(i.code, i.where) for i in d.items]
@@ -136,7 +144,7 @@ def test_zero_density_solid_is_estimated_from_its_box():
 def test_rule_on_only_excluded_parts_is_w201_and_partly_hidden_gives_mass_to_the_rest():
     s = scene()
     _out, d = run(s, [rule("mass[#1]", ["壳*"], 0.01)], own(s, drop={(4, 0), (4, 1)}))
-    assert ("W201", "mass[#1]") in [(i.code, i.where) for i in d.items]
+    assert ("W201", "mass[#1].parts[0]") in [(i.code, i.where) for i in d.items]
     out, _d = run(s, [rule("mass[#1]", ["壳*"], 0.01)], own(s, drop={(4, 0)}))     # 实心的那个被排除：总重全给剩下的面实体，按包围盒估形状
     assert [(b.body, b.mass_kg, b.estimated) for b in live(out) if b.inst == 4] == [(1, pytest.approx(0.01), True)]
 

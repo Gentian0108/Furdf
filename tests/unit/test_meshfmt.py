@@ -1,7 +1,7 @@
 import struct
 import xml.etree.ElementTree as ET
 import pytest
-from furdf.core.meshfmt import DaeWriter, dae_text_arrays, read_dae_positions, read_stl, stl_bbox, stl_tri_count, write_stl
+from furdf.core.meshfmt import DaeWriter, dae_text_arrays, read_dae_positions, read_stl, stl_bbox, stl_tri_count, write_obj, write_stl
 from helpers.build import cube_dae
 
 TET = [((0, 0, 0), (0, 1, 0), (1, 0, 0)), ((0, 0, 0), (1, 0, 0), (0, 0, 1)), ((0, 0, 0), (0, 0, 1), (0, 1, 0)), ((1, 0, 0), (0, 1, 0), (0, 0, 1))]
@@ -92,3 +92,29 @@ def test_read_dae_positions_units_and_node_chain(tmp_path):
 def test_read_dae_rejects_what_it_cannot_place(tmp_path, up, xf, url):  # 不支持的变换、别的朝上轴、外部引用：抛 ValueError，compare_meshes 记成跳过
     p = tmp_path / "x.dae"; p.write_text(DAE % ("0.001", up, xf, url), encoding="utf-8")
     with pytest.raises(ValueError, match="x.dae"): read_dae_positions(p)
+
+
+def test_dae_triangles_gives_metres_and_vertex_indices(tmp_path):
+    from furdf.core.meshfmt import dae_triangles
+    verts, tris = dae_triangles(cube_dae(tmp_path / "cube.dae", center=(10, 0, 0), size=10.0))
+    assert len(verts) == 8 and tris == [(0, 1, 3)]                  # 索引文本里法向序号不混进来
+    assert min(v[0] for v in verts) == pytest.approx(0.005) and max(v[0] for v in verts) == pytest.approx(0.015)
+    with pytest.raises(ValueError, match="nope.dae"):
+        dae_triangles(tmp_path / "nope.dae")
+
+
+def test_write_obj_round_trips_vertices_and_triangles(tmp_path):
+    verts = [(0.0, 0.0, 0.0), (0.123456789, 0.0, 0.0), (0.0, 1e-7, 0.0), (0.0, 0.0, -2.5), (9.0, 9.0, 9.0)]     # 最后一个顶点没人用
+    tris = [(0, 1, 2), (0, 3, 1), (1, 3, 2)]
+    p = tmp_path / "x.obj"
+    assert write_obj(p, verts, tris) == 3
+    vs, fs = [], []
+    for line in p.read_text(encoding="utf-8").splitlines():
+        t = line.split()
+        if t and t[0] == "v":
+            vs.append(tuple(float(x) for x in t[1:]))
+        elif t and t[0] == "f":
+            fs.append(tuple(int(x) - 1 for x in t[1:]))
+        else:
+            assert not t or t[0] == "#"
+    assert [tuple(vs[i]) for tri in fs for i in tri] == [verts[i] for tri in tris for i in tri]    # 1 基索引，坐标不缩放、不丢精度

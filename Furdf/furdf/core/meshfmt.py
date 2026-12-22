@@ -76,6 +76,17 @@ def write_stl(path: Path, tris: Iterable[tuple[Vec, Vec, Vec]]) -> int:
     return len(recs)
 
 
+def write_obj(path: Path, verts: Sequence[Vec], tris: Iterable[tuple[int, int, int]]) -> int:
+    """写 OBJ（只有 v 和 f 两种行，索引从 1 起，坐标原样不缩放）；返回三角形数。只写三角形用得到的顶点。"""
+    tris = list(tris)
+    used = sorted({i for t in tris for i in t})
+    new = {old: k + 1 for k, old in enumerate(used)}
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.writelines("v %.9g %.9g %.9g\n" % tuple(verts[i]) for i in used)
+        fh.writelines(f"f {new[a]} {new[b]} {new[c]}\n" for a, b, c in tris)
+    return len(tris)
+
+
 # ---------- DAE 写 ----------
 class DaeWriter:
     """边收边写到临时文件，最后拼成一个 COLLADA 1.4.1 文件（单位米，Z 轴朝上，自带颜色）。"""
@@ -224,6 +235,19 @@ def dae_text_arrays(path: Path) -> tuple[str, str, str, tuple[float, float, floa
     except (OSError, ValueError) as e:
         raise ValueError(f"{path.name}：DAE 读不了或不是 Furdf 写的格式（{e}）") from e
     return pos, nrm, idx, col, unit  # type: ignore[return-value]
+
+
+def dae_triangles(path: Path) -> tuple[list[Vec], list[tuple[int, int, int]]]:
+    """DaeWriter 写出的 DAE 的顶点（米）和三角形（顶点序号）；索引文本是（顶点, 法向）成对的，只取顶点。"""
+    pos, _nrm, idx, _col, unit = dae_text_arrays(Path(path))
+    try:
+        f = [float(x) * unit for x in pos.split()]
+        pairs = [int(x) for x in idx.split()]
+    except ValueError as e:
+        raise ValueError(f"{Path(path).name}：DAE 里的数字读不了（{e}）") from e
+    verts = [(f[i], f[i + 1], f[i + 2]) for i in range(0, len(f) - 2, 3)]
+    vi = pairs[0::2]
+    return verts, [(vi[i], vi[i + 1], vi[i + 2]) for i in range(0, len(vi) - 2, 3)]
 
 
 _I4 = ((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0))

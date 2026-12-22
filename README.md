@@ -6,7 +6,7 @@
 [![最新版本](https://img.shields.io/github/v/release/Gentian0108/Furdf)](https://github.com/Gentian0108/Furdf/releases/latest)
 [![许可证](https://img.shields.io/github/license/Gentian0108/Furdf)](LICENSE)
 
-**在 Fusion 里一个关节都不用建：写一份 TOML 配置（或让 AI 智能体替你写），就能导出 URDF、减面网格、能拖动关节的 Blender 预览和检查报告。**
+**在 Fusion 里一个关节都不用建：写一份 TOML 配置（或让 AI 智能体替你写），就能导出 URDF、MuJoCo 模型、减面网格、能拖动关节的 Blender 预览和检查报告。**
 
 ![Furdf 演示：一份配置点亮每个 link，导出的关节能动](docs/media/furdf-promo.zh.gif)
 
@@ -17,16 +17,19 @@
 3. 把包里的 `skill/furdf/SKILL.md` 放进 `~/.agents/skills/furdf/`（Claude Code 用 `~/.claude/skills/furdf/`），在那个空文件夹里打开智能体，说「用 furdf skill 给这台机器人写配置」，回答它的问题。
 4. 再运行 Furdf，弹窗选「是」，选写好的配置，等摘要弹出：URDF、网格、预览和报告都在那个文件夹里。
 
+想要 MuJoCo（物理仿真器）的模型，先在终端里敲一次 `pip install coacd`（CoACD 是把凹的网格拆成凸块的开源工具，MuJoCo 的碰撞体要靠它）；不装的话构建会报 E904，MuJoCo 文件不写，其余文件照常输出，见[需要什么](#-需要什么)。
+
 [安装](#-装进-fusion) · [三步上手](#-三步上手) · [用 skill 写配置](#-三种填配置的办法) · [文档](docs/usage.md) · [常见问题](#-常见问题) · [反馈](#-反馈和参与)
 
 ## 🤖 是什么
 
-Furdf 是 Fusion 的脚本，把机器人总装变成 URDF（机器人描述文件，仿真和运动规划软件都读它）。
+Furdf 是 Fusion 的脚本，把机器人总装变成 URDF（机器人描述文件，仿真和运动规划软件都读它）和 MuJoCo 的 MJCF 模型。
 
 - 配置驱动：你告诉它「哪些零件归哪个 link、link 之间用什么关节连」，它照着生成，同一份配置可以反复重跑。
 - 不改 CAD：Fusion 里只读，导出在 Furdf 自己建的临时文档里做，导完自动关。
 - 做哪些内容：link（连杆）怎么划分、关节的轴和原点、传感器坐标系、视觉和碰撞网格、每个 link 的质量和惯量。
 - 一次得到：`<机器人名>.urdf`、`meshes/`、`<机器人名>_preview.blend`、`report.md`（检查报告）和 `renders/`（渲染图）。
+- 同时输出 MuJoCo 的 MJCF 模型：`<机器人名>.xml` 和 `scene.xml`。能动的关节默认带执行器，刚度按关节带动的惯量和自重算；碰撞体用 CoACD 拆成若干凸块，夹爪的缝不会被填平；每次构建自动和 URDF 比对结构。用法见 [docs/usage.md](docs/usage.md) 的「在 MuJoCo 里打开」。
 - 配置怎么写：见 [docs/format.md](docs/format.md)；日常用法和命令：见 [docs/usage.md](docs/usage.md)；想加新写法或新传感器：见 [docs/extending.md](docs/extending.md)。
 
 下面左边是 Fusion 里的原始总装，右边是 Furdf 导出后自动生成的 Blender 预览：它由导出的 URDF 和减面后的网格读回来建成，每个 link 的坐标系和名字都标在上面，关节可以拖动。这台轮式机器人的模型不在仓库里；仓库自带的示例是 SO-101 机械臂（`examples/arm/`）。
@@ -39,7 +42,17 @@ Furdf 是 Fusion 的脚本，把机器人总装变成 URDF（机器人描述文�
 
 - Fusion（Windows 或 Mac 版）。
 - Blender：生成预览和减面网格时在后台用，Furdf 自己找（找不到见[常见问题](#-常见问题)）。
-- 不用另装 Python：Fusion 和 Blender 自带。
+- 只要 URDF 和预览：不需要额外的 Python，Fusion 和 Blender 自带的就够。
+- 要 MuJoCo 文件（默认就会输出）：还需要一个装了 CoACD 的 Python，在终端里敲一次 `pip install coacd`。Furdf 依次找 Blender 自带的 Python、PATH 上的 `python3` 和 `python`，macOS 上再找 Homebrew 的，装在其中一个里就行；没找到时，屏幕和报告里会给一条点名某个 Python 的安装命令。
+
+| 你的情况 | 会怎样、怎么做 |
+|---|---|
+| 没装 CoACD 就构建 | 停在「凸分解」这一步，报 E904。URDF、`meshes/`、Blender 预览、渲染图和报告照常输出，只是没有 MuJoCo 文件（上一次构建留下的 MuJoCo 文件也会删掉）。装好后什么都不用改，再构建一次 |
+| 不要 MuJoCo 文件 | 配置里写 `[mujoco]` 的 `enabled = false`，不需要 CoACD |
+| 要 MuJoCo 文件，不要碰撞体 | 配置里写 `[robot]` 的 `collision = false`，不需要 CoACD；URDF 里也不再有 `<collision>` |
+| Intel 芯片的 Mac | CoACD 没有现成的安装包，`pip install coacd` 会退到从源码编译，大概率失败。用上面两种写法之一，或自己编译 CoACD |
+
+- `mujoco`（`pip install mujoco`）可选，和 CoACD 是两个包：装了，构建最后会真的加载一遍模型并仿真 2 秒，也能用它的查看器打开；没装只在报告里给一条提示 I901。
 
 ## 📦 装进 Fusion
 
@@ -58,18 +71,19 @@ flowchart TD
     C --> D{"check<br>还有错误？"}
     D -- 有，按报错改 --> C
     D -- 没有 --> E["③ Fusion 里再运行<br>选「是」"]
-    E --> F["URDF、网格、预览<br>报告、渲染图"]
+    E --> F["URDF、MuJoCo 模型<br>网格、预览、报告、渲染图"]
 ```
 
 1. **拿材料**：在 Fusion 里打开总装，运行 Furdf，弹窗里选「否（只生成填写材料）」，再选一个空文件夹当工作文件夹。几十秒后，文件夹里出现 `structure.txt`（零件树和候选关节轴）、`prompt.md`（提示词包）、`furdf_format.md`（格式说明）和 `config_template.toml`（配置模板）。
 2. **填配置**：写一份 `<机器人名>.toml`，说清哪些零件归哪个 link、关节轴在哪。最省事的是交给智能体 skill：它自己读材料、跑检查、按报错改，你只用回答几个问题（分工见下一节）。自己填的话，写完在工作文件夹里运行 `./rerun.command check`（Windows 是 `rerun.bat check`），按报错改到没有错误。
-3. **导出构建**：再次运行 Furdf，弹窗里选「是（导出并构建）」，接着弹出的是「选配置文件」，选这份配置（它所在的文件夹就是工作文件夹），等摘要弹出。整机导出约 1 分钟；导出时 Fusion 会临时多一个未命名文档标签，导完自动关。
+3. **导出构建**：再次运行 Furdf，弹窗里选「是（导出并构建）」，接着弹出的是「选配置文件」，选这份配置（它所在的文件夹就是工作文件夹），等摘要弹出。整机导出约 1 分钟；导出时 Fusion 会临时多一个未命名文档标签，导完自动关。第一次做凸分解要多等一会儿：SO-101（7 个 link）约 2 到 3 分钟，结果有缓存，网格没变就不重算。
 
 成品默认放在配置文件所在的文件夹（配置存在工作文件夹里，就是工作文件夹）：
 
 - `<机器人名>.urdf` 和 `meshes/`：URDF 和每个 link 的网格。
 - `<机器人名>_preview.blend`：能拖动关节的 Blender 预览。
 - `report.md` 和 `report.json`：检查报告。
+- `<机器人名>.xml` 和 `scene.xml`：MuJoCo 模型和带地面、光源的场景（`meshes/` 里每个 link 另有一份显示用的 STL，`meshes/collision/` 里是 CoACD 拆出的碰撞块）。
 - `renders/`：渲染图，四个固定视角（overview、front、left、top）；有关节能动时再多一张 `moved.png`（关节动过之后的样子）。
 
 完整的例子见 `examples/arm/`（配置、参考 URDF、验收记录、报告和渲染图；STEP 按其中的 SOURCE.md 自己下载，在 Fusion 里打开后再构建）。
@@ -125,7 +139,7 @@ flowchart TD
 这些情况用别的工具更合适：
 
 - 设计里的关节已经建得很规整：直接读关节的工具不用写配置，更省事。
-- 需要 SDF 或 MJCF：ACDC4Robot 和 FusionSDF 直接出，Furdf 只出 URDF。
+- 需要 SDF：ACDC4Robot 和 FusionSDF 直接出；Furdf 只出 URDF 和 MJCF。
 - 想要现成的仿真启动文件：fusion2urdf 一类会一起生成，Furdf 不生成。
 - 不想装 Blender：Furdf 的减面和预览都靠它。
 
@@ -134,7 +148,7 @@ flowchart TD
 
 - **网格按偏差上限减面。** 默认最多偏 0.1 mm（`mesh_max_dev_mm`），不用自己再拿别的软件减面。
 - **质量可以按规则写。** 外购件按规格书的质量、打印件按材料密度，连同出处一起记在配置里；没写规则的零件按 Fusion 的材料算，并在报告里列出来。
-- **只出标准 URDF。** 不绑定某个仿真软件，不生成启动文件和插件。
+- **输出格式：标准 URDF，加上 MuJoCo 的 MJCF。** MJCF 里的碰撞体已经拆成凸块；不生成启动文件和插件。
 
 各工具的做法按它们自己的说明核对，核对日期 2026-12-18：
 
@@ -156,7 +170,11 @@ flowchart TD
 
 **找不到 Blender（E706）怎么办？** Furdf 按这个顺序找：配置 `[robot]` 里的 `blender` → 环境变量 `FURDF_BLENDER` → 生成 rerun 文件时找到的路径 → 各系统的默认安装位置 → `PATH` 里的 `blender`。都没有就装 Blender，或把 `FURDF_BLENDER` 设成它的完整路径。
 
-**Windows 能用吗？** 自动测试在 Windows 上全部通过；装了 Fusion 和 Blender 的 Windows 电脑上完整走一遍还没实测过。遇到问题请到 [Issues](https://github.com/Gentian0108/Furdf/issues) 说一声。
+**构建报 E904，没有 MuJoCo 文件？** 没找到装了 CoACD 的 Python。照屏幕或报告里点名的那条命令装一次，再构建；不需要 MuJoCo 文件就在配置里写 `[mujoco]` 的 `enabled = false`。conda、pyenv、venv 里的 Python，从 macOS 的 Fusion 启动构建时找不到，在终端里运行 `./rerun.command` 时能找到。
+
+**怎么在 MuJoCo 里打开？** `pip install mujoco`，再在输出文件夹里运行 `python -m mujoco.viewer --mjcf scene.xml`。想加桌子、要抓的方块，另建一个引用 `scene.xml` 的文件（`scene.xml` 每次构建都重写），例子见 [docs/usage.md](docs/usage.md) 的「在 MuJoCo 里打开」。
+
+**Windows 能用吗？** 每次推送都会在 Windows 上跑自动测试，结果看页首的「测试」徽章；装了 Fusion 和 Blender 的 Windows 电脑上完整走一遍还没实测过。遇到问题请到 [Issues](https://github.com/Gentian0108/Furdf/issues) 说一声。
 
 **怎么更新？** 下载包方式：用新解压的文件夹替换原来那个，放在同一个位置；git 方式：在仓库文件夹里运行 `git pull`。都不用在 Fusion 里重新添加。
 
@@ -168,13 +186,32 @@ flowchart TD
 
 ## 📋 状态和已知限制
 
-当前版本 0.3.0：0.2.0 起有质量和惯量，0.3.0 起有碰撞体（`<collision>` 和显示同一个网格、CAD 姿态下的穿插检查、报告「碰撞」一节、可选的 `[gazebo]` 和附加 XML）；0.3.0 之前的配置下次构建会自动带上 `<collision>`，写 `collision = false` 可关掉。
+当前版本 0.5.0。各版本加了什么：
 
-- Windows 未实测：自动测试在 Windows、Mac、Linux 上都通过，但装了 Fusion 和 Blender 的 Windows 电脑上完整走一遍还没做过。
-- Blender：只在 5.2.3 上实测过（4.2 按接口文档兼容，未实测）。
+| 版本 | 新增 |
+|---|---|
+| 0.5.0 | MuJoCo 碰撞体从「每个 link 一个凸包」改成用 CoACD 拆成凸块；默认执行器能撑住关节带动的自重；默认摩擦设置让夹爪夹得更稳；候选关节轴里把螺丝误当轴承的少了很多 |
+| 0.4.0 | 在 URDF 旁边输出 MuJoCo 的 MJCF，构建时自动和 URDF 比对结构 |
+| 0.3.0 | 碰撞体（和显示同一个网格）、CAD 姿态下的穿插检查、可选的 `[gazebo]` 和附加 XML |
+| 0.2.0 | 质量和惯量 |
+
+**从 0.3 升级要注意：** 配置一般不用改，但 MuJoCo 输出默认打开，没装 CoACD 时构建会以 E904 结束（URDF、网格、预览和报告照常输出）。装 CoACD，或写 `[mujoco]` 的 `enabled = false`，见[需要什么](#-需要什么)。
+
+还没验证的：
+
+- Windows 未实测：装了 Fusion 和 Blender 的 Windows 电脑上完整走一遍还没做过，只有自动测试。
+- 从 Fusion 弹窗选「是」启动 0.5 的构建：还没实测。0.5 的构建都是在 Mac 的终端里启动的。
+- 凸分解的可复现性：同样的输入分解两次结果逐字节相同，只在 Mac（Apple 芯片）上实测过；Linux 和 Windows 上只有自动测试用一个小零件检查，不同系统之间的结果是否相同没有比较过。
+- Blender：只在 5.2.3 上实测过（4.2 按接口文档兼容，未实测）。MuJoCo 只在 4.2.0 上、CoACD 只在 1.0.14 上实测过。
 - 提示词包上限 60000 字符：默认值，还没有在真实模型上实测。
-- 已经验收通过的：一台真实轮式机器人（坐标系、质量，数据不公开）和开源的 SO-101 机械臂（关节、质量、碰撞，见 `examples/arm/`）。
-- 不做的事：不推算摩擦、阻尼，也不写任何仿真插件；需要时手工补进 URDF，或用附加 XML（extra_xml）贴进去。这一点和 fusion2urdf 一类会生成 Gazebo 插件的工具不同。
+
+已经验收通过的：一台真实轮式机器人（坐标系、质量，数据不公开）和开源的 SO-101 机械臂（关节、质量、碰撞、MuJoCo 模型，见 `examples/arm/`）。
+
+限制和不做的事：
+
+- MuJoCo 的碰撞体是凸块拼出来的近似，由多个零件拼成的 link 会整体胖出最长边的 0.5% 左右；URDF 的碰撞网格仍是原网格。
+- MJCF 里执行器的默认参数只按惯量和自重算，不是真实电机的参数；腿式机器人、装得很重的轮式底盘和抓重物要在 `[[mujoco.actuator]]` 里自己写刚度 `kp` 或速度增益 `kv`，写法见 [docs/format.md](docs/format.md) 第 15 节。
+- 不推算摩擦、阻尼，也不写任何仿真插件；需要时手工补进 URDF，或用附加 XML（extra_xml）贴进去。这一点和 fusion2urdf 一类会生成 Gazebo 插件的工具不同。
 
 <details>
 <summary>验收记录</summary>
@@ -183,6 +220,7 @@ flowchart TD
 - 验收 2（开源机械臂）：通过（11 项差别经人工核对来自上游模型，见 `examples/arm/acceptance.json`）
 - 验收 4（开源机械臂的质量）：通过（7 个 link 的惯量差别经人工核对来自质量假设不同：本工具按实心 PLA，上游按打印设置；见 `examples/arm/acceptance.json`）
 - 验收 4（开源机械臂的碰撞）：通过（SO-101 每个有网格的 link 都带 `<collision>`；穿插检查 6 对全是相邻的 link，不相邻的 0 对；见 `examples/arm/acceptance.json`）
+- MuJoCo 模型（开源机械臂）：和 MuJoCo 官方模型库 Menagerie 里的 SO-101 比对关节个数、轴向、限位和总质量，10 项差别经人工核对来自零位约定、质量假设和 STEP 里的舵机轴线；7 个 link 共拆成 409 个碰撞块；见 `examples/arm/acceptance.json`
 - 验收 5（同一台真实机器人的质量自查，数据不公开）：通过（读物理属性用了 0.16 秒，不超过 5 秒）
 
 </details>
@@ -196,10 +234,11 @@ flowchart TD
 ## 🛠️ 开发
 
 - 跑测试：先装 [uv](https://docs.astral.sh/uv/)（Python 环境管理工具，`tools/t` 用它临时拉起对应版本的 Python 和 pytest），再运行 `tools/t`（默认 Python 3.11）；`PY=3.14 tools/t`（换 3.14）。没装 Blender 或没有本机验收数据的测试会带原因跳过。
-- 自动测试：推到 GitHub 后，`.github/workflows/test.yml` 会在 Windows、Mac、Linux 上用 Python 3.11 和 3.14 各跑一遍。
+- 真的跑 MuJoCo 和 CoACD 的测试要加 `MJ=1 COACD=1 tools/t`，第一次会通过 uv 下载这两个包；装了 Blender 的机器上，`tests/blender` 也要 `COACD=1`。
+- 自动测试：推到 GitHub 后，`.github/workflows/test.yml` 会在 Windows、Mac、Linux 上用 Python 3.11 和 3.14 各跑两种：不装额外的包，以及装上真的 MuJoCo 和 CoACD。
 - 改了配置写法的说明或传感器库后，运行 `python3 tools/gen_docs.py` 重新生成 `docs/format.md`，再提交它。
 - 想加新的锚点、轴向、关节类型、地面取法、传感器或输出：见 [docs/extending.md](docs/extending.md)。
 
 ## 📄 许可证
 
-[Apache-2.0](LICENSE)。`examples/arm/` 里的 SO-101 参考 URDF 和网格来自上游 SO-ARM100，同样是 Apache-2.0，来源和原许可证见 [examples/arm/SOURCE.md](examples/arm/SOURCE.md) 和 `examples/arm/UPSTREAM_LICENSE`。
+[Apache-2.0](LICENSE)。`examples/arm/` 里的 SO-101 参考 URDF 和网格来自上游 SO-ARM100，同样是 Apache-2.0，来源和原许可证见 [examples/arm/SOURCE.md](examples/arm/SOURCE.md) 和 `examples/arm/UPSTREAM_LICENSE`。`examples/arm/reference_menagerie/` 里用来比对的 MuJoCo 模型来自 MuJoCo Menagerie，同样是 Apache-2.0，见 [SOURCE.md](examples/arm/reference_menagerie/SOURCE.md)。

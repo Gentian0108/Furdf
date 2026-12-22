@@ -15,7 +15,7 @@ def test_selftest_command_in_blender(tmp_path):
     assert r.returncode == 0 and "自检通过" in r.stdout, r.stdout[-3000:]
     ((key, run),) = json.loads((tmp_path / "selftest.json").read_text(encoding="utf-8"))["runs"].items()
     assert key.split("|")[0] == furdf.__version__ and key.split("|")[1][0] in "45" and run["ok"] is True and run["errors"] == []
-    assert len(run["steps"]) == 9 and set(run["steps"].values()) == {"ok"}
+    assert len(run["steps"]) == 12 and set(run["steps"].values()) == {"ok"}
     assert run["checks"] == {"urdf_numbers": True, "ground": True, "decimate": True, "fk_check": True, "files": True}
 
 

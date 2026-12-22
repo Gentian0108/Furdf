@@ -36,7 +36,7 @@ def test_context_paths(ctx, tmp_path):
 def test_order_skip_rerun(ctx, monkeypatch):
     log = []; io = {n: fake(n, log, ctx) for n in ("urdf", "plan", "model")}  # 登记顺序是乱的
     assert pipeline.run_pipeline(ctx) and log == ["plan", "model", "urdf"]
-    assert ctx.diags.codes() == ["I703"] * 6 and not (ctx.build_dir / "lock").exists()  # mesh、preview、fk_check、render、overlap、report 没登记
+    assert ctx.diags.codes() == ["I703"] * 9 and not (ctx.build_dir / "lock").exists()  # mesh、mjcf、preview、fk_check、render、overlap、hull、mujoco_check、report 没登记
     assert sorted(stamps(ctx)) == ["model", "plan", "urdf"] and len(stamps(ctx)["plan"]["inputs"]) == 40
     log.clear(); assert pipeline.run_pipeline(ctx) and log == []  # 输入没变：全部跳过
     io["model"][0].write_text("2", encoding="utf-8")
@@ -48,6 +48,24 @@ def test_order_skip_rerun(ctx, monkeypatch):
     log.clear(); assert pipeline.run_pipeline(ctx) and log == []  # 版本号进每一步的指纹：换版本后非 plan 的步骤也要重跑
     monkeypatch.setattr(furdf, "__version__", "0.0.0-other")
     assert pipeline.run_pipeline(ctx) and log == ["plan", "model", "urdf"]
+
+def test_a_skipped_step_says_again_what_it_said_when_it_ran(ctx):
+    log = []; fake("model", log, ctx); src = ctx.work_dir / "plan.in"; src.write_text("1", encoding="utf-8")
+    def run(c):
+        log.append("plan"); c.diags.warn("W201", "mass[#1].parts[0]", "没命中", "检查名字", ["舵机"]); c.diags.info("I704", "", "没有网格")
+    pipeline.register(Step("plan", run, lambda c: [src])); mine = lambda: [i for i in ctx.diags.items if i.code != "I703"]
+    assert pipeline.run_pipeline(ctx) and log == ["plan", "model"]; first = mine()
+    for _ in range(2):                                                                             # 跳过一次、两次都一样
+        ctx.diags = Diagnostics(); log.clear()
+        assert pipeline.run_pipeline(ctx) and log == [] and mine() == first and [i.code for i in first] == ["W201", "I704"]
+    ctx.diags = Diagnostics(); assert pipeline.run_pipeline(ctx, force=True) and mine() == first      # 真跑的步骤不会说两遍
+
+@pytest.mark.parametrize("bad", [None, "x", [{"level": "warning"}], [{"level": "warning", "code": "W9999", "where": "", "message": ""}]])
+def test_a_stamp_without_readable_diagnostics_reruns_the_step(ctx, bad):
+    log = []; fake("plan", log, ctx); assert pipeline.run_pipeline(ctx)
+    old = stamps(ctx); old["plan"].pop("diagnostics"); old["plan"].update({} if bad is None else {"diagnostics": bad})      # None：旧版 Furdf 留下的戳
+    (ctx.build_dir / "stamps.json").write_text(json.dumps(old), encoding="utf-8")
+    assert pipeline.run_pipeline(ctx) and log == ["plan", "plan"]
 
 def test_until_and_blender_rules(ctx):
     log = []; fake("plan", log, ctx)
@@ -194,3 +212,27 @@ def test_overlap_is_a_blender_step_before_report():
     assert "overlap" in pipeline.BLENDER_STEPS
     from furdf.core import report
     assert report.STEP_ORDER == pipeline.STEP_ORDER          # 报告里有自己的一份，两处要一致
+
+
+def test_step_order_lists_match():
+    from furdf.core import report
+    assert report.STEP_ORDER == pipeline.STEP_ORDER
+    assert pipeline.STEP_ORDER == ("plan", "mesh", "model", "urdf", "preview", "fk_check", "render", "overlap", "decompose", "mjcf", "mujoco_check", "report")
+    assert pipeline.STEP_ORDER.index("decompose") + 1 == pipeline.STEP_ORDER.index("mjcf") < pipeline.STEP_ORDER.index("report")
+    assert "mjcf" not in pipeline.BLENDER_STEPS and report.FILE_STEP["mjcf.json"] == "mjcf" and report.FILE_STEP["decompose.json"] == "decompose"
+    pipeline.reset(); pipeline.register_core_steps()
+    assert "mjcf" in pipeline.registered() and pipeline.registered()["mjcf"].outputs is not None
+    assert "decompose" in pipeline.registered() and pipeline.registered()["decompose"].outputs is not None
+    pipeline.reset()
+
+
+def test_decompose_after_every_blender_step():
+    assert all(pipeline.STEP_ORDER.index("decompose") > pipeline.STEP_ORDER.index(b) for b in pipeline.BLENDER_STEPS)
+
+
+def test_hull_step_gone():
+    from furdf.core import report
+    assert "hull" not in pipeline.STEP_ORDER and "hull" not in pipeline.BLENDER_STEPS and "hull" not in report.STEP_ORDER
+    assert "hull.json" not in report.FILE_STEP
+    from pathlib import Path
+    assert not (Path(pipeline.__file__).parents[1] / "blender" / "hull.py").exists()

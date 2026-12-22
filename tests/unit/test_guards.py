@@ -33,7 +33,7 @@ def test_imported_modules_resolves_relative(tmp_path):
 
 def test_core_order_is_the_agreed_one():
     assert CORE_ORDER == ("vec", "diag", "names", "structure", "schema", "kinds", "config", "model", "frames", "claim",
-                          "sensor_lib", "tree", "calib", "mass", "resolve", "meshfmt", "urdf", "meshplan", "fill", "report",
+                          "sensor_lib", "tree", "calib", "mass", "resolve", "meshfmt", "urdf", "mjcf", "mjcheck", "decomp", "meshplan", "fill", "report",
                           "launcher", "pipeline", "selftest", "cli")
 
 
@@ -77,7 +77,7 @@ def layer_violations(root: Path, layer: str, extra_tops: set[str], own_prefixes:
 CORE_RULE = (set(), ("furdf.core",))
 FUSION_RULE = ({"adsk"}, ("furdf.core", "furdf.fusion"))
 NO_CONFIG = ("tomllib", "furdf.core.config")  # Blender 层不读配置文件，只按 plan.json / model.json 干活（计划 0 §2）
-BLENDER_RULE = ({"bpy", "mathutils", "numpy"}, ("furdf.core", "furdf.blender"))
+BLENDER_RULE = ({"bpy", "bmesh", "mathutils", "numpy"}, ("furdf.core", "furdf.blender"))
 
 
 def core_violations(root: Path):
@@ -201,6 +201,23 @@ def test_order_guard_accepts_forward_imports(tmp_path):
     pkg = write_pkg(tmp_path, {"core/__init__.py": "", "core/vec.py": "import json\n",
                                "core/diag.py": "from furdf.core import vec\n", "core/cli.py": "from furdf.core.diag import D\nfrom . import vec\n"})
     assert order_violations(pkg) == []
+
+
+def test_no_mujoco_import_in_package():   # 构建不依赖 mujoco：Furdf/ 下任何文件都不许 import 它
+    bad = [(f.relative_to(PKG).as_posix(), m) for f in py_files(PKG.parent) for m in sorted(all_imports(f)) if top(m) == "mujoco"]
+    assert bad == []
+
+
+def test_no_coacd_or_numpy_import_in_package():   # 构建不依赖 coacd / numpy：Furdf/ 下任何文件都不许 import 它们（Blender 层的 numpy 除外）
+    bad = [(f.relative_to(PKG).as_posix(), m) for f in py_files(PKG.parent) for m in sorted(all_imports(f))
+           if top(m) == "coacd" or (top(m) == "numpy" and "blender" not in f.relative_to(PKG).parts)]
+    assert bad == []
+
+
+def test_mujoco_import_guard_catches_it(tmp_path):
+    f = tmp_path / "x.py"
+    f.write_text("import mujoco\nfrom mujoco import MjModel\nimport importlib\nimportlib.import_module('mujoco')\n", encoding="utf-8")
+    assert {top(m) for m in all_imports(f)} >= {"mujoco"}
 
 
 # ── 不许出现具体机器人的内容（规则见计划 0 §2；Furdf/ 下所有文件，文件名也查）──
@@ -403,6 +420,7 @@ def test_text_files_opened_with_encoding(folder):
 # ── 不出现 Mac 专用路径（设计 §3 反目标；只看字符串常量，注释不算）──
 MAC_PATHS = ("/Applications", "~/Library", "/Users/", "/opt/homebrew")
 LAUNCHER = "Furdf/furdf/core/launcher.py"   # 计划 4：找 Blender 的默认位置只许写在这里
+MJCHECK = "Furdf/furdf/core/mjcheck.py"     # 0.4：找装了 mujoco 的 Python 时，macOS 上多试 Homebrew 的两个位置（只在 darwin 分支里）
 
 
 def str_consts(tree: ast.AST) -> list[str]:
@@ -434,6 +452,9 @@ def test_mac_path_detector(tmp_path):
 
 def test_no_mac_only_paths():
     hits = {f.relative_to(REPO).as_posix(): mac_paths(f) for f in py_files(REPO / "Furdf")}
-    assert [(rel, h) for rel, h in hits.items() if h and rel != LAUNCHER] == []
+    assert [(rel, h) for rel, h in hits.items() if h and rel not in (LAUNCHER, MJCHECK)] == []
+    assert hits.get(MJCHECK) in (None, [], ["/opt/homebrew/bin/python3"], ["/opt/homebrew/bin/python3", "/usr/local/bin/python3"])   # 只许是这两个 Python 位置
+    if (REPO / MJCHECK).exists():
+        assert "darwin" in platform_branches(REPO / MJCHECK)       # Homebrew 位置只在 macOS 分支里用
     if (REPO / LAUNCHER).exists():   # 计划 4 才建；写了 Mac 默认位置的这个文件，必须也管 Windows 和 Linux
         assert platform_branches(REPO / LAUNCHER) == {"win32", "darwin", "PATH"}

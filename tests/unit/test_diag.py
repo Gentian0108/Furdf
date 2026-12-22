@@ -81,3 +81,14 @@ def test_furdf_error_carries_diagnostics():
     d.error("E701", "", "版本不符")
     e = FurdfError(d)
     assert e.diagnostics is d and str(e) == d.format_text()
+
+
+def test_05_codes():
+    assert "E904" in CODES and "E905" in CODES
+    assert "凸分解以后" in CODES["W901"]
+
+
+def test_mujoco_codes_are_registered():
+    for code in ("E901", "E902", "E903", "W901", "W902", "W903", "W904", "I901"):
+        assert code in CODES, code
+    assert "重新构建" in CODES["I901"] and "pip install mujoco" in CODES["I901"]

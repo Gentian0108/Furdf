@@ -13,7 +13,7 @@ from furdf.core.vec import Frame
 
 PLAN_KEYS = {"format", "version", "robot", "front", "up", "mesh_max_dev_mm", "mesh_uri", "base_link", "footprint", "ground", "links", "joints",
              "meshes", "claims", "calib_diffs", "diagnostics", "deferred_calib", "sensor_checks",
-             "inertials", "mass_report", "collision", "gazebo", "extra_xml"}
+             "inertials", "mass_report", "collision", "gazebo", "extra_xml", "mujoco"}
 
 
 def sample_plan():
@@ -107,3 +107,32 @@ def test_old_version_1_plan_and_missing_new_keys_are_e701(tmp_path):
         with pytest.raises(FurdfError) as e:
             model.load_plan(tmp_path / "bad.json")
         assert e.value.diagnostics.codes() == ["E701"]
+
+
+def test_plan_without_mujoco_field_reads_defaults(tmp_path):
+    model.save_plan(sample_plan(), tmp_path / "plan.json")
+    raw = json.loads((tmp_path / "plan.json").read_text(encoding="utf-8"))
+    raw.pop("mujoco", None)
+    (tmp_path / "old.json").write_text(json.dumps(raw), encoding="utf-8")
+    q = model.load_plan(tmp_path / "old.json")
+    assert q.mujoco == {"enabled": True, "base": "auto", "actuators": "auto", "response_hz": 5.0, "coacd_threshold": 0.05, "overrides": {}}
+    assert raw["version"] == model.VERSION
+
+
+def test_plan_without_coacd_threshold_reads_default(tmp_path):
+    p = sample_plan()
+    p.mujoco = {"enabled": False, "base": "free", "actuators": "none", "response_hz": 7.5, "overrides": {}}
+    model.save_plan(p, tmp_path / "plan.json")
+    raw = json.loads((tmp_path / "plan.json").read_text(encoding="utf-8"))
+    raw["mujoco"].pop("coacd_threshold", None)
+    (tmp_path / "old.json").write_text(json.dumps(raw), encoding="utf-8")
+    q = model.load_plan(tmp_path / "old.json")
+    assert q.mujoco["coacd_threshold"] == 0.05 and q.mujoco["base"] == "free" and q.mujoco["response_hz"] == 7.5
+
+
+def test_plan_mujoco_round_trips(tmp_path):
+    p = sample_plan()
+    p.mujoco = {"enabled": False, "base": "free", "actuators": "none", "response_hz": 7.5, "coacd_threshold": 0.2,
+                "overrides": {"j1": {"kp": 3.0}}}
+    model.save_plan(p, tmp_path / "plan.json")
+    assert model.load_plan(tmp_path / "plan.json").mujoco == p.mujoco

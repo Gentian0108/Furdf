@@ -128,6 +128,7 @@ def _cmd_build(argv: Sequence[str]) -> int:
             launcher.write_status(build_dir, step=step, done=done, total=total, message=message, heartbeat=time.time())
 
         ctx.progress = report
+        ctx.say = lambda text: print(text, flush=True)
         ok = pipeline.run_pipeline(ctx, until=args.until, force=args.force)
         code = _finish(ctx.diags)
         code = code if ok else 1

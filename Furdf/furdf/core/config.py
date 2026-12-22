@@ -93,6 +93,16 @@ class MassCfg:
 
 
 @dataclass
+class MujocoCfg:
+    enabled: bool = True
+    base: str = "auto"  # "auto" | "fixed" | "free"
+    actuators: str = "auto"  # "auto" | "none"
+    response_hz: float = 5.0  # > 0
+    coacd_threshold: float = 0.05  # 0.01–1，CoACD 允许的凹陷程度，越小块越多
+    overrides: dict[str, dict] = field(default_factory=dict)  # 关节名 → {"kp": float} 或 {"kv": float}
+
+
+@dataclass
 class Config:
     robot: RobotCfg
     base: BaseCfg
@@ -104,6 +114,7 @@ class Config:
     output_dir: Path
     masses: list[MassCfg] = field(default_factory=list)
     gazebo: dict = field(default_factory=dict)  # 只含写了的键：mu1、mu2（float）、self_collide（bool）
+    mujoco: MujocoCfg = field(default_factory=MujocoCfg)  # 计划 9
 
 
 @dataclass
@@ -123,6 +134,10 @@ ROBOT_KEYS = (Key("name", "str", required=True), Key("output", "str", default=".
               Key("unclaimed", "str", default="error"), Key("blender", "str", default=""), Key("calib", "str"), Key("exclude", "patterns", default=()),
               Key("total_mass", "float", unit="mass"), Key("collision", "bool", default=True), Key("extra_xml", "str"))
 GAZEBO_KEYS = (Key("mu1", "float"), Key("mu2", "float"), Key("self_collide", "bool"))
+MUJOCO_KEYS = (Key("enabled", "bool", default=True), Key("base", "str", default="auto"),
+               Key("actuators", "str", default="auto"), Key("response_hz", "float", default=5.0),
+               Key("coacd_threshold", "float", default=0.05))
+MUJOCO_ACTUATOR_KEYS = (Key("joint", "str", required=True), Key("kp", "float"), Key("kv", "float"))
 BASE_KEYS = (Key("link", "str", required=True), Key("origin", "table"), Key("footprint", "bool", default=False), Key("ground", "any", default="none"))
 LINK_KEYS = (Key("name", "str", required=True), Key("parts", "patterns"), Key("color", "vec3"))
 JOINT_KEYS = (Key("name", "str", required=True), Key("type", "str", required=True), Key("parent", "str", required=True), Key("child", "str", required=True),
@@ -188,16 +203,21 @@ def _axes(table: dict | None, where: str, d: Diagnostics) -> dict | None:
 
 
 class _Names:
-    def __init__(self, d: Diagnostics) -> None:
+    def __init__(self, d: Diagnostics, mujoco_on: bool = False) -> None:
         self.d = d
+        self.mujoco_on = mujoco_on      # MuJoCo 输出开着时，有两个名字不能用
         self.seen: dict[str, dict[str, str]] = {"link": {}, "joint": {}}
 
     def reserve(self, space: str, name: str, owner: str) -> None:
         self.seen[space][name.lower()] = owner
 
-    def check(self, value: str, where: str) -> bool:
+    def check(self, value: str, where: str, space: str | None = None) -> bool:
         if not NAME_RE.fullmatch(value):
             self.d.error("E105", where, f"名字 {value!r} 里有不允许的字符", "只能用英文字母、数字和下划线")
+            return False
+        if self.mujoco_on and ((space == "link" and value == "world") or (space == "robot" and value.lower() == "scene")):
+            what = "link 名 world 和 MuJoCo 的世界 body 重名" if space == "link" else "机器人名 scene 会让 MuJoCo 的 scene.xml 和 <机器人名>.xml 重名（文件名不分大小写）"
+            self.d.error("E105", where, f"名字 {value!r} 不能用：{what}", "换一个名字，或在配置里写 [mujoco] enabled = false 关掉 MuJoCo 输出")
             return False
         return True
 
@@ -227,13 +247,69 @@ def load_config(path: Path, diags: Diagnostics) -> Config | None:
     return None if d.has_errors else cfg
 
 
+def _read_mujoco(m: object, present: bool, d: Diagnostics) -> MujocoCfg:
+    cfg = MujocoCfg()
+    if not present:
+        return cfg
+    if not isinstance(m, dict):
+        d.error("E111", "mujoco", "mujoco 要写成单个表 [mujoco]，不是 [[mujoco]] 数组")
+        return cfg
+    schema.check_keys(m, MUJOCO_KEYS, "mujoco", d, extra=("actuator",))
+    if isinstance(m.get("enabled"), bool):
+        cfg.enabled = m["enabled"]
+    for k, choices in (("base", ("auto", "fixed", "free")), ("actuators", ("auto", "none"))):
+        v = m.get(k)
+        if isinstance(v, str):
+            if v in choices:
+                setattr(cfg, k, v)
+            else:
+                d.error("E111", f"mujoco.{k}", f"{k} 只能写 " + "、".join(f'"{c}"' for c in choices) + f"，现在是 {v!r}")
+    hz = m.get("response_hz")
+    if schema.is_number(hz):
+        if hz <= 0:
+            d.error("E111", "mujoco.response_hz", "response_hz 要大于 0")
+        else:
+            cfg.response_hz = float(hz)
+    ct = m.get("coacd_threshold")
+    if "coacd_threshold" in m and not (schema.is_number(ct) and 0.01 <= ct <= 1):
+        d.error("E111", "mujoco.coacd_threshold", "coacd_threshold 要在 0.01 到 1 之间", "默认 0.05；越小分得越细、碰撞块越多")
+    elif schema.is_number(ct):
+        cfg.coacd_threshold = float(ct)
+    acts = m.get("actuator", [])
+    if not (isinstance(acts, list) and all(isinstance(t, dict) for t in acts)):
+        d.error("E111", "mujoco.actuator", "actuator 要写成 [[mujoco.actuator]] 表数组")
+        return cfg
+    for n, t in enumerate(acts):
+        joint = t.get("joint")
+        w = f"mujoco.actuator[{joint if isinstance(joint, str) else n}]"
+        ok = schema.check_keys(t, MUJOCO_ACTUATOR_KEYS, w, d)
+        if not ok:
+            continue
+        if joint in cfg.overrides:
+            d.error("E111", w, f"关节 {joint} 的执行器写了两次")
+            continue
+        if ("kp" in t) == ("kv" in t):
+            d.error("E111", w, "kp 和 kv 要写且只写一个", "位置执行器写 kp，速度执行器写 kv")
+            continue
+        k = "kp" if "kp" in t else "kv"
+        v = float(t[k])
+        if k == "kp" and v <= 0:
+            d.error("E111", f"{w}.kp", "kp 要大于 0", "位置执行器的刚度必须是正数")
+            continue
+        if k == "kv" and v < 0:
+            d.error("E111", f"{w}.kv", "kv 不能小于 0", "阻尼系数不能是负数（0 可以）")
+            continue
+        cfg.overrides[joint] = {k: v}
+    return cfg
+
+
 def _load(path: Path, d: Diagnostics) -> Config | None:
     data = _read_toml(path, d)
     if data is None:
         return None
     for k in data:
-        if k not in ("robot", "base", "link", "joint", "sensor", "mass", "gazebo"):
-            d.error("E103", k, f"未知的表 {k}", candidates=schema.similar(k, ["robot", "base", "link", "joint", "sensor", "mass", "gazebo"]))
+        if k not in ("robot", "base", "link", "joint", "sensor", "mass", "gazebo", "mujoco"):
+            d.error("E103", k, f"未知的表 {k}", candidates=schema.similar(k, ["robot", "base", "link", "joint", "sensor", "mass", "gazebo", "mujoco"]))
     for k in ("robot", "base"):
         if not isinstance(data.get(k), dict):
             d.error("E110", k, f"缺少 [{k}] 表")
@@ -257,7 +333,8 @@ def _load(path: Path, d: Diagnostics) -> Config | None:
                     gazebo[k] = float(v)
             if isinstance(g.get("self_collide"), bool):
                 gazebo["self_collide"] = g["self_collide"]
-    names = _Names(d)
+    mujoco = _read_mujoco(data.get("mujoco"), "mujoco" in data, d)
+    names = _Names(d, mujoco.enabled)
 
     # robot
     r = data["robot"] if isinstance(data.get("robot"), dict) else {}
@@ -265,7 +342,7 @@ def _load(path: Path, d: Diagnostics) -> Config | None:
     if isinstance(data.get("robot"), dict):
         schema.check_keys(r, ROBOT_KEYS, "robot", d)
         if isinstance(r.get("name"), str):
-            names.check(r["name"], "robot.name")
+            names.check(r["name"], "robot.name", "robot")
         axes: dict[str, Vec] = {}
         for k in ("front", "up"):
             v = r.get(k)
@@ -305,7 +382,7 @@ def _load(path: Path, d: Diagnostics) -> Config | None:
     if isinstance(data.get("base"), dict):
         schema.check_keys(b, BASE_KEYS, "base", d)
         if isinstance(b.get("link"), str):
-            names.check(b["link"], "base.link")
+            names.check(b["link"], "base.link", "link")
         ground = parse_ground(b.get("ground", "none"), "base.ground", d)
         footprint = b.get("footprint", False)
         if footprint is True and ground is not None and ground.kind == "none":
@@ -320,7 +397,7 @@ def _load(path: Path, d: Diagnostics) -> Config | None:
         w = _label("link", n, t)
         schema.check_keys(t, LINK_KEYS, w, d)
         name = t.get("name")
-        if isinstance(name, str) and names.check(name, f"{w}.name"):
+        if isinstance(name, str) and names.check(name, f"{w}.name", "link"):
             names.claim("link", name, f"{w}.name", w)
         parts = [parse_pattern(v, f"{w}.parts[{k}]", d) for k, v in enumerate(t["parts"])] if isinstance(t.get("parts"), list) else []
         color = t.get("color")
@@ -364,7 +441,7 @@ def _load(path: Path, d: Diagnostics) -> Config | None:
         w = _label("sensor", n, t)
         schema.check_keys(t, SENSOR_KEYS, w, d)
         name = t.get("name")
-        if isinstance(name, str) and names.check(name, f"{w}.name"):
+        if isinstance(name, str) and names.check(name, f"{w}.name", "link"):
             names.claim("link", name, f"{w}.name", w)
             names.claim("joint", sensor_joint_name(name), f"{w}.name", f"{w} 自动生成的关节", generated_from=name)
         part = parse_pattern(t["part"], f"{w}.part", d) if "part" in t and isinstance(t["part"], (str, dict)) else None
@@ -412,7 +489,7 @@ def _load(path: Path, d: Diagnostics) -> Config | None:
             d.error("E111", "config", "配置读取失败：[robot] 或 [base] 没有读出来")  # 兜底：返回 None 必须带错误
         return None
     out = Path(robot.output).expanduser()
-    return Config(robot, base, links, joints, sensors, path, path.parent, out if out.is_absolute() else path.parent / out, masses, gazebo)
+    return Config(robot, base, links, joints, sensors, path, path.parent, out if out.is_absolute() else path.parent / out, masses, gazebo, mujoco)
 
 
 def load_calib(path: Path, diags: Diagnostics) -> list[CalibEntry]:

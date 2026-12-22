@@ -1,4 +1,6 @@
-# 推到 GitHub 后自动跑测试：Windows、Mac、Linux 各用 Python 3.11 和 3.14 跑一遍。
+# 推到 GitHub 后自动跑测试：Windows、Mac、Linux 各用 Python 3.11 和 3.14 跑两种。
+# test：什么都不额外装，和只要 URDF 的用户一样。
+# mujoco-coacd：装上真的 MuJoCo 和 CoACD，真的加载写出的模型、真的做凸分解，并查同样输入分解两次结果逐字节相同。
 # 没有 Fusion、Blender 和本机验收数据的测试会带原因跳过（-rs 把原因打出来）。
 name: test
 
@@ -25,3 +27,21 @@ jobs:
         env:
           PY: ${{ matrix.python }}
         run: sh tools/t -rs
+
+  mujoco-coacd:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.11", "3.14"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Run tests with MuJoCo and CoACD
+        shell: bash
+        env:
+          PY: ${{ matrix.python }}
+          MJ: "1"
+          COACD: "1"
+        run: sh tools/t -rs tests/unit tests/acceptance

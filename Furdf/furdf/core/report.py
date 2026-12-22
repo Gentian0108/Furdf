@@ -9,12 +9,12 @@ from datetime import datetime
 from pathlib import Path
 
 import furdf
-from . import model
+from . import decomp, mjcf, mjcheck, model
 from .diag import Diagnostics, FurdfError, Level
 
-STEP_ORDER = ("plan", "mesh", "model", "urdf", "preview", "fk_check", "render", "overlap", "report")  # 和 pipeline.STEP_ORDER 一致（报告在它前面，不能 import）
+STEP_ORDER = ("plan", "mesh", "model", "urdf", "preview", "fk_check", "render", "overlap", "decompose", "mjcf", "mujoco_check", "report")  # 和 pipeline.STEP_ORDER 一致（报告在它前面，不能 import）
 BLENDER_FILES = ("mesh_stats.json", "fk_check.json")
-FILE_STEP = {"plan.json": "plan", "mesh_stats.json": "mesh", "model.json": "model", "fk_check.json": "fk_check", "overlap.json": "overlap"}
+FILE_STEP = {"plan.json": "plan", "mesh_stats.json": "mesh", "model.json": "model", "fk_check.json": "fk_check", "overlap.json": "overlap", "decompose.json": "decompose", "mjcf.json": "mjcf", "mujoco_check.json": "mujoco_check"}
 HINTS = ["URDF 只能表达树，闭环机构要自己断开一个关节"]
 POSITIVE_ROT = "从轴正方向看，逆时针为正"
 POSITIVE_TRANS = "沿轴正方向为正"
@@ -236,6 +236,45 @@ def _collision(plan, ov_raw: dict | None) -> dict | None:
     return out
 
 
+def _mujoco(plan, mj_raw: dict | None, dec_raw: dict | None, chk_raw: dict | None) -> dict | None:
+    """报告里「MuJoCo」一节的数据。关掉输出时只有 enabled = false；三个中间文件的原样内容不进 report.json，只留要显示的字段。"""
+    if plan is None:
+        return None
+    cfg = plan.mujoco if isinstance(plan.mujoco, dict) else {}
+    if not cfg.get("enabled", True):
+        return {"enabled": False}
+    out = {"enabled": True, "actuators_cfg": cfg.get("actuators", "auto"), "collision": bool(plan.collision),
+           "mjcf": None, "decompose": None, "check": None}
+    if mj_raw is not None:
+        out["mjcf"] = {k: mj_raw.get(k) for k in ("base", "base_reason", "floor_z_m", "floor_source")}
+        out["mjcf"]["files"] = [x for x in mj_raw.get("files") or [] if isinstance(x, str)] if isinstance(mj_raw.get("files"), list) else []
+        out["mjcf"]["obj_links"] = [x for x in mj_raw.get("obj_links") or [] if isinstance(x, str)] if isinstance(mj_raw.get("obj_links"), list) else []
+        out["mjcf"]["min_mass_links"] = [x for x in mj_raw.get("min_mass_links") or [] if isinstance(x, str)] if isinstance(mj_raw.get("min_mass_links"), list) else []
+        out["mjcf"]["actuators"] = _dicts(mj_raw.get("actuators"))
+    if dec_raw is not None:
+        rows = [{"link": r["link"], "pieces": _int(r.get("pieces")), "dropped": _int(r.get("dropped")), "ratio": _num(r.get("ratio")), "cached": r.get("cached") is True}
+                for r in _dicts(dec_raw.get("links")) if isinstance(r.get("link"), str)]
+        rows.sort(key=lambda r: (r["ratio"] is None, -(r["ratio"] or 0.0)))        # 胖度从大到小，量不出的排最后
+        py = dec_raw.get("python")
+        out["decompose"] = {"coacd_version": dec_raw.get("coacd_version") if isinstance(dec_raw.get("coacd_version"), str) else None,
+                            "python": _tilde(" ".join(x for x in py if isinstance(x, str))) if isinstance(py, list) and py else None,        # 家目录写成 ~，用户名不进 report.json
+                            "threshold": _num(dec_raw.get("threshold")), "fat_threshold": _num(dec_raw.get("fat_threshold")),
+                            "seconds": _num(dec_raw.get("seconds")), "pieces_total": sum(r["pieces"] for r in rows), "links": rows}
+    if chk_raw is not None:
+        diffs = [v for v in (chk_raw.get("box_diffs_mm") or {}).values() if isinstance(v, (int, float)) and not isinstance(v, bool)] \
+            if isinstance(chk_raw.get("box_diffs_mm"), dict) else []
+        py = chk_raw.get("python")
+        out["check"] = {"status": chk_raw.get("status"), "mujoco_version": chk_raw.get("mujoco_version") if isinstance(chk_raw.get("mujoco_version"), str) else None,
+                        "python": [x for x in py if isinstance(x, str)] if isinstance(py, list) else None,
+                        "messages": [x for x in chk_raw.get("messages") or [] if isinstance(x, str)] if isinstance(chk_raw.get("messages"), list) else [],
+                        "box_diff_max_mm": max(diffs, default=None),
+                        "sim_seconds": _num((chk_raw.get("sim") or {}).get("seconds")) if isinstance(chk_raw.get("sim"), dict) else None,
+                        "has_load": isinstance(chk_raw.get("sim_load"), dict) and bool(chk_raw["sim_load"]),
+                        "tried": [x for x in chk_raw["tried"] if isinstance(x, str)] if isinstance(chk_raw.get("tried"), list) else None,
+                        "prefer": chk_raw.get("prefer") if isinstance(chk_raw.get("prefer"), str) else None}
+    return out
+
+
 def _merge(*groups: list[dict]) -> list[dict]:
     seen, out = set(), []
     for g in groups:
@@ -265,7 +304,16 @@ def build_report(build_dir: Path, output_dir: Path, run_diags: Diagnostics | Non
     want_ov = ok_file["overlap.json"] and not (plan is not None and not plan.collision)      # collision = false：不读，旧文件里的穿插不进诊断
     ov_raw = _read_json(build_dir / "overlap.json", new) if want_ov else None      # 读不了也像别的中间文件一样记 E701
     ov = overlap_diagnostics(ov_raw).to_json() if ov_raw is not None else []      # 只进合并列表：步骤已经把同样的条目记进了本次的 ctx.diags
-    diags = _merge(base, new.to_json(), run_diags.to_json() if run_diags is not None else [], ov)
+    want_mj = plan is not None and bool(plan.mujoco.get("enabled", True))        # enabled = false：三个文件都不读，旧文件里的诊断不进来
+    mj_raw = _read_json(build_dir / "mjcf.json", new) if want_mj and ok_file["mjcf.json"] else None
+    chk_raw = _read_json(build_dir / "mujoco_check.json", new) if want_mj and ok_file["mujoco_check.json"] else None
+    want_dec = want_mj and bool(plan.collision) and ok_file["decompose.json"]        # collision = false：不读，旧文件里的胖度不进诊断
+    dec_raw = _read_json(build_dir / "decompose.json", new) if want_dec else None
+    mj_diags = [*(mj_raw.get("diagnostics") or [] if mj_raw is not None and isinstance(mj_raw.get("diagnostics"), list) else []),
+                *(mjcheck.mujoco_diagnostics(chk_raw).to_json() if chk_raw is not None else []),
+                *(decomp.decompose_diagnostics(dec_raw).to_json() if dec_raw is not None else [])]
+    mj_diags = [x for x in mj_diags if isinstance(x, dict) and all(isinstance(x.get(k), str) for k in ("level", "code", "where", "message"))]
+    diags = _merge(base, new.to_json(), run_diags.to_json() if run_diags is not None else [], ov, mj_diags)
     counts = {lv: sum(1 for x in diags if x["level"] == lv) for lv in ("error", "warning", "info")}
     sensors = None
     if m is not None:
@@ -289,6 +337,7 @@ def build_report(build_dir: Path, output_dir: Path, run_diags: Diagnostics | Non
         "calib": plan.calib_diffs if plan is not None else None,
         "mesh": mesh, "ground": _ground(m, stats),
         "collision": _collision(plan, ov_raw),
+        "mujoco": _mujoco(plan, mj_raw, dec_raw, chk_raw),
         "mirror": _mirror(plan) if plan is not None else None, "mass": (plan.mass_report or None) if plan is not None else None, "hints": list(HINTS),
         "renders": renders,
         "output_dir": str(output_dir),
@@ -519,7 +568,103 @@ def _collision_lines(rep: dict) -> list[str]:
     for adjacent, title in ((True, "相邻 link 的穿插（运动规划软件里可以把这些对设成不查碰撞）："), (False, "不相邻 link 的穿插（请核对）：")):
         rows = [f"- {p.get('a')} — {p.get('b')}：{_int(p.get('tri_pairs'))} 对三角形" for p in c["pairs"] if (p.get("adjacent") is True) == adjacent]
         out += ["", title, *(rows or ["没有。"])]
-    out += ["", "MuJoCo 会把每个网格包成凸包，夹缝会被填平，见使用说明的「碰撞体」一节。"]
+    out += ["", "MuJoCo 里的情况见第 11 节。"]
+    return out
+
+
+ACT_SOURCE = {"inertia": "按惯量算", "gravity": "按重力算", "floor": "惯量太小，用了下限", "config": "配置里指定"}
+
+
+def _k(v) -> str:
+    n = _num(v)
+    return "—" if n is None else f"{n:.4g}"
+
+
+def _tilde(text: str, platform: str | None = None, home: str | None = None) -> str:
+    """显示用：开头是家目录的换成 ~（不让用户名进报告）。"""
+    return mjcheck.tilde(text, platform=platform, home=home)
+
+
+def _faces(n: int) -> str:
+    return f"{n // 10000} 万" if n % 10000 == 0 else str(n)
+
+
+def _mujoco_lines(rep: dict) -> list[str]:
+    mj = rep.get("mujoco")
+    if mj is None:
+        return [_missing(rep)]
+    if not mj.get("enabled"):
+        return ["已关闭（[mujoco] enabled = false）"]
+    if rep.get("failed_step") == "decompose":
+        errs = [x for x in rep["diagnostics"] if x["code"] in ("E904", "E905")] or [x for x in rep["diagnostics"] if x["level"] == "error"]
+        return ["凸分解失败，这次没有输出 MuJoCo 文件（上一次的也删掉了）：",
+                *(f"- {x['message']}{'' if x['message'].endswith('。') else '。'}{x['hint']}" if x.get("hint") else f"- {x['message']}" for x in errs), *(["- 没有记下具体原因，请看构建时屏幕上的输出。"] if not errs else [])]
+    f = mj.get("mjcf")
+    if f is None:
+        out = [_missing(rep)]
+    else:
+        pdir = f"meshes/{mjcf.PIECE_DIR}/"
+        pieces = [x for x in f["files"] if x.startswith(pdir)]        # 碰撞块一个 link 十几二十个，不逐个列
+        out = ["输出的文件（在输出目录里）：", *(f"- {x}" for x in f["files"] if not x.startswith(pdir)),
+               *([f"- {pdir}（{len(pieces)} 个碰撞块，每个 link 几块见下面的表）"] if pieces else []), ""]
+        if f.get("obj_links"):
+            out += [f"这些 link 的网格超过 MuJoCo 读 STL 的上限（{_faces(mjcf.STL_MAX_FACES)}个三角形），写成了 OBJ：" + "、".join(f["obj_links"]), ""]
+        out += [f"底座：{'自由底座（带 freejoint）' if f.get('base') == 'free' else '固定底座'}。原因：{f.get('base_reason') or '没写'}。",
+                f"地面高度：{_g(_num(f.get('floor_z_m')) * 1000, 2) if _num(f.get('floor_z_m')) is not None else '无'} mm（来源：{f.get('floor_source') or '没写'}）。", ""]
+        acts = f["actuators"]
+        if mj.get("actuators_cfg") == "none":
+            out += ["执行器：配置里关掉了（[mujoco] actuators = \"none\"），关节只能被外力推动。"]
+        elif not acts:
+            out += ["执行器：没有执行器（没有能动的关节）。"]
+        else:
+            out += ["执行器：", "", "| 关节 | 类型 | kp | kv | 来源 |", "|---|---|---|---|---|"]
+            out += [f"| {a.get('joint')} | {'速度' if a.get('kind') == 'velocity' else '位置'} | {_k(a.get('kp'))} | {_k(a.get('kv'))} | "
+                    f"{ACT_SOURCE.get(a.get('source'), a.get('source') or '无')} |" for a in acts]
+            arms = [f"{n} {_k(v)}" for a in acts if isinstance(a.get("armature"), dict) for n, v in a["armature"].items()]
+            if arms:
+                out += ["", "这些关节带着 mimic 从动关节。为了仿真不发散，补了和从动部分一样大的附加转子惯量（MJCF 的 armature）：" + "、".join(arms)]
+        mins = f["min_mass_links"]
+        out += ["", "补了最小质量的 link（质量为 0 的关节 body，补 0.001 kg）：" + ("、".join(mins) if mins else "没有需要补最小质量的 link。")]
+    h = mj.get("decompose")
+    if not mj.get("collision"):
+        out += ["", "碰撞关掉了，没有做凸分解。"]
+    elif h is None:
+        out += ["", "凸分解：", _missing(rep, blender=True)]        # 缺文件时留着标题，不然那一句看不出缺的是什么
+    else:
+        out += [""]
+        thr, fat = h.get("threshold"), h.get("fat_threshold")
+        ver = f"CoACD {h['coacd_version']}" if h.get("coacd_version") else "CoACD"
+        py = f"（Python：{h['python']}）" if h.get("python") else ""
+        out += [f"凸分解：{ver}{py}，coacd_threshold = {_g(thr)}。", "",
+                f"胖度 = 碰撞块体积 / 网格体积，超过 {_g(fat)} 的标「⚠」。", "",
+                "| link | 块数 | 胖度 | | 丢掉的薄片 | 来源 |", "|---|---|---|---|---|---|"]
+        out += [f"| {r['link']} | {r['pieces']} | {_f(r['ratio'], 2) if r['ratio'] is not None else '量不出'} | "
+                f"{'⚠' if r['ratio'] is not None and fat is not None and r['ratio'] > fat else ''} | {r['dropped']} | {'缓存' if r['cached'] else '重新算'} |"
+                for r in h["links"]] or ["| （没有 link） | | | | | |"]
+        out += ["", f"合计 {h['pieces_total']} 块，凸分解用了 {_g(h.get('seconds'), 1)} 秒。"]
+    out += ["", "加载检查："]
+    c = mj.get("check")
+    if c is None:
+        return out + [_missing(rep)]
+    where = (f"MuJoCo {c['mujoco_version']}，" if c.get("mujoco_version") else "") + (f"用的 Python：{_tilde(' '.join(c['python']))}" if c.get("python") else "")
+    where = f"（{where}）" if where else ""
+    st, msgs = c.get("status"), c.get("messages") or []
+    if st == "ok":
+        diff = c.get("box_diff_max_mm")
+        diff = f"（最大差 {_g(diff, 4)} mm）" if diff is not None else ""
+        secs = _g(c.get("sim_seconds"), 2) if c.get("sim_seconds") is not None else "2"
+        both = "（从 CAD 姿态和从加载状态各跑一次）" if c.get("has_load") else ""
+        out += [f"通过{where}。网格位置和 URDF 一致{diff}，{secs} 秒仿真稳定{both}。"]
+    elif st == "skipped":
+        out += [f"跳过：{mjcheck.I901_MESSAGE}。", mjcheck.install_hint(c.get("tried"), prefer=c.get("prefer")) + "。"]
+    elif st == "unstable":
+        out += [f"仿真不稳定{where}：", *(f"- {x}" for x in msgs)]
+    elif st == "compile_error":
+        out += [f"MuJoCo 编译失败{where}：", *(f"- {x}" for x in msgs[:3])]
+    elif st == "crashed":
+        out += [f"检查没有跑完{where}：", *(f"- {x}" for x in msgs[:5])]
+    else:
+        out += [f"状态未知（{st}）。"]
     return out
 
 
@@ -536,7 +681,7 @@ def _markdown(rep: dict) -> str:
             f"生成于 {rep['generated']}，furdf {rep['tool_version']}。结论：{'通过' if rep['ok'] else '没通过'}。", ""]
     secs = [("1. 问题汇总", _diag_lines), ("2. FK 自查", _fk_lines), ("3. 零件分配", _claim_lines), ("4. 关节", _joint_lines),
             ("5. 传感器", _sensor_lines), ("6. 网格", _mesh_lines), ("7. 地面", _ground_lines), ("8. 镜像与闭环", _mirror_lines),
-            ("9. 质量", _mass_lines), ("10. 碰撞", _collision_lines), ("11. 提醒", _remind_lines)]
+            ("9. 质量", _mass_lines), ("10. 碰撞", _collision_lines), ("11. MuJoCo", _mujoco_lines), ("12. 提醒", _remind_lines)]
     lines = head
     for title, fn in secs:
         lines += [f"## {title}", "", *fn(rep), ""]

@@ -515,5 +515,145 @@
    "overlap_seconds": 0.25,
    "collision_verdict": "pass"
   }
- ]
+ ],
+ "mujoco": {
+  "date": "2026-12-21",
+  "urdf_0_3_0_sha256": "d4b3b7c0f960699c2e5a397a79acae44df92de799bc8c9369595eae1016a1782",
+  "urdf_hash_rule": "so101.urdf 的字节按 \n 分行，去掉以「<!-- 由 Furdf 」开头的版本注释行，再用 \n 连起来算 sha256",
+  "coacd_version": "1.0.14",
+  "coacd_threshold": 0.05,
+  "fat_threshold": 2.0,
+  "pieces": {
+   "base": 133,
+   "shoulder": 39,
+   "upper_arm": 45,
+   "lower_arm": 32,
+   "wrist": 77,
+   "gripper": 46,
+   "jaw": 37
+  },
+  "ratios": {
+   "base": null,
+   "shoulder": 1.128,
+   "upper_arm": 1.184,
+   "lower_arm": 1.233,
+   "wrist": 1.151,
+   "gripper": 1.119,
+   "jaw": 1.064
+  },
+  "gap_ball": {
+   "link": "jaw",
+   "center_m": [
+    0.00864,
+    -0.14567,
+    0.17306
+   ],
+   "radius_m": 0.01,
+   "frame": "jaw.dae 的设计坐标（米）",
+   "note": "活动夹爪开口深处的一个小球：球心在单个凸包里面约 10 mm，离网格表面约 13.9 mm。0.4 的单个凸包会碰到它（球心就在凸包里），0.5 的碰撞块碰不到（还差约 3.9 mm）"
+  },
+  "piece_box_tol_rel": 0.007,
+  "piece_box_note": "碰撞块可以比显示网格的外框多出多少，按该 link 最长边的比例算。由多个零件拼成的 link，CoACD 会先按最长边 50 格重新包一层，实测均匀胖出 0.53%–0.55%；jaw 是单个封闭零件，为 0。",
+  "decompose_note": "2026-12-21 用 CoACD 1.0.14、种子 1 实测；base 的网格不封闭，量不出胖度。0.4 用单个凸包时 jaw 的胖度是 2.33。",
+  "menagerie_commit": "c78175e250ba36b0c131b8886bdce64eb77bb22a",
+  "axis_tol_deg": 0.1,
+  "limit_tol_deg": 0.01,
+  "mass_tol_rel": 0.01,
+  "scene_settle": {
+   "max_linear_mps": 0.000406,
+   "max_angular_rps": 0.00266,
+   "limit_linear_mps": 0.01,
+   "limit_angular_rps": 0.1
+  },
+  "accepted_menagerie_diffs": [
+   {
+    "item": "total_mass_kg",
+    "ours": 1.1433,
+    "menagerie": 0.632,
+    "reason": "打印件按实心 PLA 1.24 g/cm³ 算（实际打印有填充），螺丝、电路板等约 0.1 kg 按默认材料「钢」计入；和 2026-12-16 已确认的与上游 URDF 的质量差同源。Menagerie 的数按显式 <inertial> 求和，camera_mount 没写 inertial、不计。",
+    "confirmed": "2026-12-21 用户确认"
+   },
+   {
+    "item": "limit_deg:shoulder_lift",
+    "ours": [
+     -190.0,
+     10.0
+    ],
+    "menagerie": [
+     -100.0,
+     100.0
+    ],
+    "reason": "零位约定不同：我们的限位与上游参考 URDF（examples/arm/reference.urdf）一致，Menagerie 用另一套标定零位（范围中点为零）；范围宽度相同（200°）。",
+    "confirmed": "2026-12-21 用户确认"
+   },
+   {
+    "item": "limit_deg:elbow_flex",
+    "ours": [
+     -10.0,
+     180.0
+    ],
+    "menagerie": [
+     -96.83,
+     96.83
+    ],
+    "reason": "同上；宽度 190° 对 193.66°。",
+    "confirmed": "2026-12-21 用户确认"
+   },
+   {
+    "item": "limit_deg:wrist_roll",
+    "ours": [
+     -160.0,
+     160.0
+    ],
+    "menagerie": [
+     -157.21,
+     162.79
+    ],
+    "reason": "同上；宽度都是 320°。",
+    "confirmed": "2026-12-21 用户确认"
+   },
+   {
+    "item": "axis_deg:shoulder_pan",
+    "ours": 0.795,
+    "menagerie": 0.0,
+    "reason": "STEP 里相邻舵机的轴线本身就互相不平行（与 2026-12-09 已确认的与上游 URDF 的轴向差同源），参考模型里是完全平行的。",
+    "confirmed": "2026-12-21 用户确认"
+   },
+   {
+    "item": "axis_deg:shoulder_lift",
+    "ours": 0.814,
+    "menagerie": 0.0,
+    "reason": "STEP 里相邻舵机的轴线本身就互相不平行（与 2026-12-09 已确认的与上游 URDF 的轴向差同源），参考模型里是完全平行的。",
+    "confirmed": "2026-12-21 用户确认"
+   },
+   {
+    "item": "axis_deg:elbow_flex",
+    "ours": 0.395,
+    "menagerie": 0.0,
+    "reason": "STEP 里相邻舵机的轴线本身就互相不平行（与 2026-12-09 已确认的与上游 URDF 的轴向差同源），参考模型里是完全平行的。",
+    "confirmed": "2026-12-21 用户确认"
+   },
+   {
+    "item": "axis_deg:wrist_flex",
+    "ours": 0.785,
+    "menagerie": 0.0,
+    "reason": "STEP 里相邻舵机的轴线本身就互相不平行（与 2026-12-09 已确认的与上游 URDF 的轴向差同源），参考模型里是完全平行的。",
+    "confirmed": "2026-12-21 用户确认"
+   },
+   {
+    "item": "axis_deg:wrist_roll",
+    "ours": 0.326,
+    "menagerie": 0.0,
+    "reason": "STEP 里相邻舵机的轴线本身就互相不平行（与 2026-12-09 已确认的与上游 URDF 的轴向差同源），参考模型里是完全平行的。",
+    "confirmed": "2026-12-21 用户确认"
+   },
+   {
+    "item": "axis_deg:gripper",
+    "ours": 2.538,
+    "menagerie": 0.0,
+    "reason": "STEP 里舵机轴本身互相不平行（与 2026-12-09 已确认的轴向差同源）；另外 Menagerie 的夹爪轴相对它自己的其余轴还带约 2.8° 倾斜。",
+    "confirmed": "2026-12-21 用户确认"
+   }
+  ]
+ }
 }

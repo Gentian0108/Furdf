@@ -11,7 +11,7 @@ Furdf 里每一种「写法」都是一个小模块，加一种新的就是加�
 | 新传感器 | `Furdf/sensors/` | 加一个 TOML 条目，格式照已有的那个；不用写代码 |
 | 新输出（流程里多一个产物） | `Furdf/furdf/core/pipeline.py` | 只在核心层（不用 Blender）里做的步骤：在这里登记一个 `Step`，并把步骤名加进同一个文件里的 `STEP_ORDER`（放在它该跑的位置）；`Furdf/furdf/core/report.py` 里也有一份自己的步骤顺序（`STEP_ORDER`，因为不能 import pipeline），要同步改。`run_pipeline` 和 `--until` 只认 `STEP_ORDER` 里的名字，只登记不加就永远不会运行。要用 Blender 的步骤看下一行 |
 | 新的 Blender 步骤 | `Furdf/furdf/blender/steps.py` | 在这里登记；步骤本身放 `Furdf/furdf/blender/` 下新建一个文件。还要把步骤名加进 `Furdf/furdf/core/pipeline.py` 的 `STEP_ORDER`（放在该跑的位置）和 `BLENDER_STEPS`，并同步改 `Furdf/furdf/core/report.py` 里自己那份 `STEP_ORDER`，否则不会运行 |
-| 新线索词（零件名里出现什么词就列为候选关节轴） | `Furdf/spec/joint_clues.toml` | 往里加一条 `[[clue]]`：`kind`、`suggest`、`words`、`patterns` |
+| 新线索词（零件名里出现什么词就列为候选关节轴） | `Furdf/spec/joint_clues.toml` | 往里加一条 `[[clue]]`：`kind`、`suggest`、`words`、`patterns`。只有数字、最后两位是内径代号的轴承型号（6204）写进 `bore_patterns`：零件上有直径不小于内径的圆柱面才算，免得把 ISO 7045 螺丝当成轴承 |
 
 ## 新写法类要声明什么
 
@@ -32,4 +32,4 @@ Furdf 里每一种「写法」都是一个小模块，加一种新的就是加�
 2. 运行 `tools/gen_docs.py`（用 `python3` 执行），重新生成配置格式说明。
 3. 提交新的 `docs/format.md`；它过期时，测试会直接失败。
 
-跑测试：`tools/t`（Python 3.11），再 `PY=3.14 tools/t`（3.14）。
+跑测试：`tools/t`（Python 3.11），再 `PY=3.14 tools/t`（3.14）。在装了 Blender 的机器上，`tests/blender` 要真的 CoACD：`COACD=1 tools/t`；`MJ=1` 再加上加载 MuJoCo 的测试。两者第一次都会通过 uv 下载对应的包。

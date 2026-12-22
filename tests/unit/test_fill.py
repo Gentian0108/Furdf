@@ -8,7 +8,7 @@ from furdf.core.sensor_lib import SensorEntry, load_library
 from furdf.core.structure import Structure
 from helpers.tools import TOOL, load_tool
 
-CLUES = {"clue": [{"kind": "bearing", "words": ["轴承", "bearing"], "patterns": ["6[0-9]{3}"], "suggest": "revolute"},
+CLUES = {"clue": [{"kind": "bearing", "words": ["轴承", "bearing"], "patterns": [], "bore_patterns": ["6[0-9]{3}"], "suggest": "revolute"},
                   {"kind": "rail", "words": ["导轨"], "patterns": [], "suggest": "prismatic"}]}
 LIDAR = SensorEntry(name="demo_lidar", status="verified", part_hints=("LIDAR-X*",), shell_size_mm=(65.0, 65.0, 60.0), shell_tol_mm=1.0,
                     origin={}, axes={}, offset=None, extra_frames=(), manual="", path=Path("demo_lidar.toml"))
@@ -64,6 +64,24 @@ def test_flags_bodies_and_design_axis_labels():
     assert [l.split(")")[1].strip() for l in lines if l.startswith("  驱动单元:")] == ["+X +Y", "+X -Y", "-X +Y", "-X -Y"]
 
 
+@pytest.mark.parametrize("name, bodies, want", [
+    ("6804ZZ", [cyl(16, 7)], "6804"), ("7005C", [cyl(23.5, 12)], "7005"), ("6000-2RS", [cyl(13, 8)], "6000"), ("6203 内圈", [cyl(8.5, 12)], "6203"),
+    ("RB4010", [cyl(26, 10)], "RB4010"), ("RB7013", [cyl(50, 13)], "RB7013"), ("RB4010 简化", [box((52, 52, 10))], "RB4010"),
+    ("DIN EN ISO 7045 - M3 x 6", [cyl(2.8, 2), cyl(1.5, 6)], None), ("DIN 6912 M6", [cyl(5, 4)], None), ("ISO 7380-1 M5", [cyl(4.75, 3)], None),
+    ("GB_T 6170 M8", [cyl(4, 6)], None), ("C_0603-7177", [cyl(0.14, 1)], None), ("6061 铝板", [box((200, 100, 5)), cyl(3, 5)], None),
+    ("6804 只有方盒", [box((32, 32, 7))], None)])
+def test_number_only_bearing_codes_need_a_cylinder_as_big_as_their_bore(name, bodies, want):
+    b = SceneBuilder("x"); b.place(b.component(name, bodies), index=1)
+    assert [c["word"] for c in fill.joint_candidates(b.build(), fill.load_clues(TOOL))] == ([] if want is None else [want])
+
+
+def test_user_written_bore_patterns_may_include_a_suffix_or_no_code():
+    b = SceneBuilder("x"); b.place(b.component("6000-2RS", [cyl(13, 8)]), index=1); b.place(b.component("螺丝 6045-2RS", [cyl(3, 8)]), index=1)
+    words = lambda pat: [c["word"] for c in fill.joint_candidates(b.build(), {"clue": [{"kind": "bearing", "suggest": "revolute", "bore_patterns": [pat]}]})]
+    assert words("6[0-9]{3}(-2RS)?") == words("6[0-9]{3}-2RS") == ["6000-2RS"]
+    assert words("RS") == []                                              # 里面没有内径代号：没法核对，不列
+
+
 def test_joint_candidates():
     got = fill.joint_candidates(scene(), CLUES)
     assert [(c["path"], c["kind"], c["word"], c["suggest"]) for c in got] == [
@@ -71,7 +89,7 @@ def test_joint_candidates():
     assert got[1]["radius_mm"] == pytest.approx(23.5) and [abs(v) for v in got[1]["axis"]] == pytest.approx([0, 0, 1])
     assert tuple(got[1]["point"][:2]) == pytest.approx((0, 0))
     b = SceneBuilder("x")
-    b.place(b.component("支架16204", [box((1, 1, 1))]), index=1); b.place(b.component("Bearing座", [box((1, 1, 1))]), index=1)
+    b.place(b.component("支架16204", [cyl(23.5, 14)]), index=1); b.place(b.component("Bearing座", [box((1, 1, 1))]), index=1)
     assert [(c["path"], c["word"], c["radius_mm"]) for c in fill.joint_candidates(b.build(), CLUES)] == [(("Bearing座:1",), "bearing", None)]
 
 

@@ -38,8 +38,9 @@ def test_selftest_outside_blender_runs_plan_only():
     r = selftest.run_selftest(TOOL)
     assert r["ok"] is True and r["blender"] is None and r["tool_version"] == furdf.__version__ and r["work_dir"] is None
     assert r["python"] == ".".join(str(n) for n in sys.version_info[:3])
-    assert r["steps"] == {"plan": "ok", "mesh": "skipped", "model": "skipped", "urdf": "skipped", "preview": "skipped",
-                          "fk_check": "skipped", "render": "skipped", "overlap": "skipped", "report": "skipped"}
+    assert r["steps"] == {"plan": "ok", "mesh": "skipped", "model": "skipped", "urdf": "skipped",
+                          "preview": "skipped", "fk_check": "skipped", "render": "skipped", "overlap": "skipped", "decompose": "skipped",
+                          "mjcf": "skipped", "mujoco_check": "skipped", "report": "skipped"}
 
 
 def test_stamp_logic(tmp_path, monkeypatch):
@@ -76,3 +77,18 @@ def test_build_in_blender_stops_when_selftest_fails(tmp_path, monkeypatch):
     assert cli.main(["build", "--config", str(cfg)]) == 1
     st = json.loads((tmp_path / "cache" / "build" / "status.json").read_text(encoding="utf-8"))
     assert st["state"] == "error" and "E709" in st["error"]
+
+
+def test_selftest_steps_include_mjcf():
+    r = selftest.run_selftest(TOOL)
+    assert "mjcf" in r["steps"] and list(r["steps"]).index("mjcf") == list(r["steps"]).index("decompose") + 1
+
+
+def test_selftest_config_needs_no_coacd(tmp_path):   # 自检失败会让整个构建退出，所以自检机器人不能要求装了 CoACD
+    from furdf.core import config
+    p = tmp_path / "selftest.toml"
+    p.write_text(selftest._CONFIG, encoding="utf-8")
+    d = Diagnostics()
+    c = config.load_config(p, d)
+    assert c is not None, d.format_text()
+    assert c.mujoco.enabled is False

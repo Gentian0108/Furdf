@@ -49,9 +49,12 @@ def model_of(tmp_path, s, text, ground_lowest_mm=None, calib_text=None):
     return finish_model(r.plan, ground_lowest_mm, d), d
 
 
-def cube_dae(path, center=(0, 0, 0), size=10.0):  # 设计坐标里以 center 为中心、边长 size mm 的方块，写成 DAE（米）；比较只看顶点，三角形放一个就够
+CUBE_TRIS = [(0, 2, 1), (1, 2, 3), (4, 5, 6), (5, 7, 6), (0, 1, 4), (1, 5, 4), (2, 6, 3), (3, 6, 7), (0, 4, 2), (2, 4, 6), (1, 3, 5), (3, 7, 5)]   # 顶点序号 = x*4 + y*2 + z
+
+
+def cube_dae(path, center=(0, 0, 0), size=10.0, solid=False):  # 设计坐标里以 center 为中心、边长 size mm 的方块，写成 DAE（米）；比较只看顶点，三角形放一个就够；solid=True 写 12 个三角形的封闭方块（凸分解的假探针要量体积）
     path.parent.mkdir(parents=True, exist_ok=True); h = size / 2; w = DaeWriter(path, (1, 1, 1, 1), 0.001)
-    w.add([(center[0] + x, center[1] + y, center[2] + z) for x in (-h, h) for y in (-h, h) for z in (-h, h)], [(0, 0, 1)], [((0, 0), (1, 0), (3, 0))])
+    w.add([(center[0] + x, center[1] + y, center[2] + z) for x in (-h, h) for y in (-h, h) for z in (-h, h)], [(0, 0, 1)], [tuple((v, 0) for v in t) for t in CUBE_TRIS] if solid else [((0, 0), (1, 0), (3, 0))])
     w.close(); return path
 
 

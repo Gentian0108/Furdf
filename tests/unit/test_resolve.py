@@ -247,3 +247,50 @@ def test_plan_carries_collision_and_gazebo(tmp_path):
     s, text, _truth = L.arm3()
     r, d = plan_of(tmp_path, s, text.replace("[robot]\n", "[robot]\ncollision = false\n", 1) + "\n[gazebo]\nmu2 = 0.5\n")
     assert r.plan.collision is False and r.plan.gazebo == {"mu2": 0.5}
+
+
+def _act(*entries):
+    return "\n[mujoco]\n" + "".join(f'[[mujoco.actuator]]\njoint = "{j}"\n{kv}\n' for j, kv in entries)
+
+
+@pytest.mark.parametrize("joint, what", [("nope", "不存在"), ("tool0_joint", "fixed")])
+def test_mujoco_actuator_unknown_or_fixed_is_e903(tmp_path, joint, what):
+    s, text, _ = L.arm3()
+    r, d = plan_of(tmp_path, s, text + _act((joint, "kp = 10")))
+    assert r is None
+    assert [(i.code, i.where) for i in d.items if i.code == "E903"] == [("E903", f"mujoco.actuator[{joint}]")], d.format_text()
+
+
+def test_mujoco_actuator_on_mimic_follower_is_e903(tmp_path):
+    s, text, _ = L.gripper()
+    r, d = plan_of(tmp_path, s, text + _act(("finger_right_joint", "kp = 10")))
+    assert r is None and [(i.code, i.where) for i in d.items if i.code == "E903"] == [("E903", "mujoco.actuator[finger_right_joint]")], d.format_text()
+    r, d = plan_of(tmp_path, s, text + _act(("finger_left_joint", "kp = 10")))   # 主动关节可以
+    assert r is not None and r.plan.mujoco["overrides"] == {"finger_left_joint": {"kp": 10.0}}
+
+
+def test_mujoco_actuator_kind_mismatch_is_e903(tmp_path):
+    s, text, _ = L.arm3()
+    r, d = plan_of(tmp_path, s, text + _act(("joint1", "kv = 1")))              # 转动关节配 kv
+    assert r is None and ("E903", "mujoco.actuator[joint1]") in [(i.code, i.where) for i in d.items]
+    s, text, _ = L.gantry()
+    r, d = plan_of(tmp_path, s, text + _act(("x_joint", "kv = 1")))             # 滑动关节配 kv
+    assert r is None and ("E903", "mujoco.actuator[x_joint]") in [(i.code, i.where) for i in d.items]
+    r, d = plan_of(tmp_path, s, text + _act(("x_joint", "kp = 1")))
+    assert r is not None, d.format_text()
+    s, text, _ = L.arm3()
+    cont = text.replace('type = "revolute"\nparent = "link2"', 'type = "continuous"\nparent = "link2"').replace(
+        'limit = { lower_deg = -180, upper_deg = 180, effort = 20, velocity_deg_s = 360 }', '')
+    assert cont != text
+    r, d = plan_of(tmp_path, s, cont + _act(("joint3", "kp = 1")))              # continuous 配 kp
+    assert r is None and ("E903", "mujoco.actuator[joint3]") in [(i.code, i.where) for i in d.items], d.format_text()
+    r, d = plan_of(tmp_path, s, cont + _act(("joint3", "kv = 1")))
+    assert r is not None, d.format_text()
+
+
+def test_plan_carries_mujoco(tmp_path):
+    s, text, _ = L.arm3()
+    r, d = plan_of(tmp_path, s, text)
+    assert r.plan.mujoco == {"enabled": True, "base": "auto", "actuators": "auto", "response_hz": 5.0, "coacd_threshold": 0.05, "overrides": {}}
+    r, d = plan_of(tmp_path, s, text + '\n[mujoco]\nbase = "free"\nresponse_hz = 3\n' + _act(("joint1", "kp = 7"))[len("\n[mujoco]\n"):])
+    assert r.plan.mujoco["base"] == "free" and r.plan.mujoco["response_hz"] == 3.0 and r.plan.mujoco["overrides"] == {"joint1": {"kp": 7.0}}

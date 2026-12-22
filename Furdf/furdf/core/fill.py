@@ -184,10 +184,29 @@ def tree_lines(structure: Structure, front: Vec | None, up: Vec | None, level: i
     return lines
 
 
+def _bore_mm(code: str) -> float | None:
+    """轴承型号里第一串数字的最后两位是内径代号：00、01、02、03 是 10、12、15、17 mm，04 起乘 5。没有这样一串数字时 None。"""
+    m = re.search(r"[0-9]*([0-9]{2})", code)
+    if m is None:
+        return None
+    n = int(m.group(1))
+    return (10.0, 12.0, 15.0, 17.0)[n] if n < 4 else 5.0 * n
+
+
+def _biggest_cylinder(structure: Structure, inst: int):
+    return max(structure.cylinders(Target(inst, None)), key=lambda c: c.radius, default=None)
+
+
+def _has_bore(structure: Structure, inst: int, code: str) -> bool:
+    bore, big = _bore_mm(code), _biggest_cylinder(structure, inst)
+    return bore is not None and big is not None and 2 * big.radius >= bore - 0.1
+
+
 def joint_candidates(structure: Structure, clues: dict) -> list[dict]:
     compiled = []
     for clue in clues.get("clue", []):
-        pats = [re.compile(r"(?<![0-9])(?:" + p + r")(?![0-9])", re.IGNORECASE) for p in clue.get("patterns", [])]
+        pats = [(re.compile(r"(?<![0-9])(?:" + p + r")(?![0-9])", re.IGNORECASE), key == "bore_patterns")
+                for key in ("patterns", "bore_patterns") for p in clue.get(key, [])]
         compiled.append((clue, pats))
     out = []
     for i in range(1, len(structure.instances)):
@@ -197,18 +216,17 @@ def joint_candidates(structure: Structure, clues: dict) -> list[dict]:
         for clue, pats in compiled:
             word = next((w for w in clue.get("words", []) if w.lower() in low), None)
             if word is None:
-                for p in pats:
-                    m = p.search(name)
-                    if m:
-                        word = m.group(0)
+                for p, has_bore in pats:
+                    # 只有数字的型号容易撞上标准号、铝牌号、电容型号（ISO 7045 螺丝、6061 铝板）：真轴承上一定有不小于内径的圆柱面
+                    word = next((m.group(0) for m in p.finditer(name) if not has_bore or _has_bore(structure, i, m.group(0))), None)
+                    if word is not None:
                         break
             if word is not None:
                 hit = (clue, word)
                 break
         if hit is None:
             continue
-        cyls = structure.cylinders(Target(i, None))
-        big = max(cyls, key=lambda c: c.radius) if cyls else None
+        big = _biggest_cylinder(structure, i)
         out.append({"instance": i, "path": structure.instances[i].path, "kind": hit[0]["kind"], "word": hit[1], "suggest": hit[0]["suggest"],
                     "radius_mm": None if big is None else big.radius, "axis": None if big is None else big.axis,
                     "point": None if big is None else big.origin})
@@ -287,7 +305,7 @@ def load_clues(tool_dir: Path) -> dict:
     if data.get("format") != CLUE_FORMAT or data.get("version") != 1:
         raise ValueError(f"{path.name} 的 format / version 不对：要 {CLUE_FORMAT!r} 版本 1，收到 {data.get('format')!r} 版本 {data.get('version')!r}")
     for clue in data.get("clue", []):
-        for pat in clue.get("patterns", []):
+        for pat in [*clue.get("patterns", []), *clue.get("bore_patterns", [])]:
             try:
                 re.compile(pat)
             except re.error as e:

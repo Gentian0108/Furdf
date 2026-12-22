@@ -107,7 +107,117 @@ child = "tool_link"
     return b, text
 
 
-_SCENES = {"blocks": _blocks, "hinge": _hinge, "brick": _brick, "clash": _clash}
+def _mj_mix():
+    """MuJoCo 输出的测试场景：转动、滑动、continuous、fixed、空 link、相机传感器，以及滑-滑、转-滑、滑-转三种 mimic。"""
+    b = SceneBuilder("mj_mix")
+    b.place(b.component("Base", [box((100, 100, 20), center=(0, 0, 10))]), index=1)
+    b.place(b.component("Shoulder", [box((40, 40, 60))]), xyz=(0, 0, 60), index=1)
+    b.place(b.component("Slider", [box((80, 20, 20))]), xyz=(60, 0, 70), index=1)
+    for n, y in (("F1", 30), ("F2", 50), ("F3", 70)):
+        b.place(b.component(n, [box((10, 10, 10))]), xyz=(60, y, 70), index=1)
+    b.place(b.component("Wheel", [cyl(20, 10, axis="y")]), xyz=(0, 70, 20), index=1)
+    b.place(b.component("Tool", [box((10, 10, 10))]), xyz=(110, 0, 70), index=1)
+    text = """[robot]
+name = "mj_mix"
+front = "+X"
+up = "+Z"
+[base]
+link = "base_link"
+[[link]]
+name = "base_link"
+parts = ["Base"]
+color = [0.9, 0.2, 0.1]
+[[link]]
+name = "shoulder_link"
+parts = ["Shoulder"]
+[[link]]
+name = "slide_link"
+parts = ["Slider"]
+[[link]]
+name = "mimic_ss_link"
+parts = ["F1"]
+[[link]]
+name = "mimic_rs_link"
+parts = ["F2"]
+[[link]]
+name = "mimic_sr_link"
+parts = ["F3"]
+[[link]]
+name = "wheel_link"
+parts = ["Wheel"]
+[[link]]
+name = "tool_link"
+parts = ["Tool"]
+[[link]]
+name = "marker_link"
+[[joint]]
+name = "shoulder_joint"
+type = "revolute"
+parent = "base_link"
+child = "shoulder_link"
+axis = "+Z"
+origin = { feature = "point", xyz_mm = [0, 0, 20] }
+limit = { lower_deg = -90, upper_deg = 90, effort = 10, velocity_deg_s = 90 }
+[[joint]]
+name = "slide_joint"
+type = "prismatic"
+parent = "shoulder_link"
+child = "slide_link"
+axis = "+X"
+limit = { lower_mm = 0, upper_mm = 40 }
+[[joint]]
+name = "mimic_ss_joint"
+type = "prismatic"
+parent = "shoulder_link"
+child = "mimic_ss_link"
+axis = "+X"
+limit = { lower_mm = -80, upper_mm = 0 }
+mimic = { joint = "slide_joint", multiplier = -2, offset_mm = 1.5 }
+[[joint]]
+name = "mimic_rs_joint"
+type = "revolute"
+parent = "shoulder_link"
+child = "mimic_rs_link"
+axis = "+Z"
+origin = { feature = "point", xyz_mm = [60, 50, 70] }
+limit = { lower_deg = -45, upper_deg = 45 }
+mimic = { joint = "slide_joint", multiplier = 0.5, offset_deg = 3 }
+[[joint]]
+name = "mimic_sr_joint"
+type = "prismatic"
+parent = "shoulder_link"
+child = "mimic_sr_link"
+axis = "+X"
+limit = { lower_mm = 0, upper_mm = 20 }
+mimic = { joint = "shoulder_joint", multiplier = 4, offset_mm = 2 }
+[[joint]]
+name = "wheel_joint"
+type = "continuous"
+parent = "base_link"
+child = "wheel_link"
+axis = "+Y"
+origin = { feature = "point", xyz_mm = [0, 70, 20] }
+[[joint]]
+name = "tool_joint"
+type = "fixed"
+parent = "slide_link"
+child = "tool_link"
+[[joint]]
+name = "marker_joint"
+type = "fixed"
+parent = "base_link"
+child = "marker_link"
+origin = { feature = "point", xyz_mm = [0, 0, 100] }
+[[sensor]]
+name = "camera_link"
+parent = "base_link"
+origin = { feature = "point", xyz_mm = [50, 0, 40] }
+axes = { z = "front", x = "right" }
+"""
+    return b, text
+
+
+_SCENES = {"blocks": _blocks, "hinge": _hinge, "brick": _brick, "clash": _clash, "mj_mix": _mj_mix}
 
 
 def write_extra(name: str, work_dir, **kw) -> Path:

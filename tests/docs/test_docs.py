@@ -169,3 +169,21 @@ def test_readme_final_status_matches_the_acceptance_record():
     assert (re.search(r"验收 4（开源机械臂的质量）：(通过|未通过|未做)", text).group(1) == "通过") == mass_passed
     collision_passed = record.is_file() and json.loads(record.read_text(encoding="utf-8"))["rounds"][-1].get("collision_verdict") == "pass"
     assert (re.search(r"验收 4（开源机械臂的碰撞）：(通过|未通过|未做)", text).group(1) == "通过") == collision_passed
+
+
+def test_usage_tells_how_to_open_the_model_in_mujoco():
+    assert "python -m mujoco.viewer" in read("docs/usage.md")
+
+
+def test_docs_tell_how_to_install_coacd_for_the_mujoco_files():
+    readme, usage = read("README.md"), read("docs/usage.md")
+    assert "pip install coacd" in readme and "pip install coacd" in usage
+    assert "Intel" in readme and "enabled = false" in section(readme, "## 需要什么")
+    assert "第 3 组" in usage
+    assert "meshes/collision/" in readme and "E904" in usage
+
+
+def test_docs_no_longer_describe_the_single_hull_collision():
+    for rel in ("README.md", "docs/usage.md", "Furdf/spec/guide.md"):
+        text = read(rel)
+        assert [w for w in ("凸包胖度", "凸包体积", "不用另装 Python", "计划在 0.6", "等 0.6", "没装不影响构建") if w in text] == [], rel

@@ -2,11 +2,11 @@
 import json
 import os
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, TypeVar
 
-from .config import FOOTPRINT_JOINT, FOOTPRINT_LINK  # noqa: F401  (再导出)
+from .config import FOOTPRINT_JOINT, FOOTPRINT_LINK, MujocoCfg  # noqa: F401  (FOOTPRINT_* 再导出)
 from .diag import Diagnostics, fail
 from .kinds.grounds import GroundSpec
 from .kinds.joint_types import Limit, Mimic
@@ -75,6 +75,10 @@ class ClaimReport:
     zero_hit: list[str]
 
 
+def _mujoco_default() -> dict:
+    return asdict(MujocoCfg())
+
+
 @dataclass
 class BuildPlan:
     robot: str
@@ -98,6 +102,7 @@ class BuildPlan:
     collision: bool = True  # 计划 8：[robot].collision
     gazebo: dict = field(default_factory=dict)  # 计划 8：只含配置里写了的键
     extra_xml: str | None = None  # 计划 8：附加 XML 文件的原文
+    mujoco: dict = field(default_factory=_mujoco_default)  # 计划 9：MujocoCfg 的 asdict
 
 
 @dataclass
@@ -160,7 +165,8 @@ def _plan(p: BuildPlan) -> dict:
             "calib_diffs": p.calib_diffs, "diagnostics": p.diagnostics.to_json(), "deferred_calib": p.deferred_calib,
             "sensor_checks": p.sensor_checks,
             "inertials": {k: {"mass_kg": i.mass_kg, "com": list(i.com), "inertia": list(i.inertia)} for k, i in p.inertials.items()},
-            "mass_report": p.mass_report, "collision": p.collision, "gazebo": p.gazebo, "extra_xml": p.extra_xml}
+            "mass_report": p.mass_report, "collision": p.collision, "gazebo": p.gazebo, "extra_xml": p.extra_xml,
+            "mujoco": p.mujoco}
 
 
 def _unplan(d: dict) -> BuildPlan:
@@ -175,7 +181,8 @@ def _unplan(d: dict) -> BuildPlan:
                      ClaimReport(c["per_link"], c["overridden"], c["spatial"], c["excluded"], c["unclaimed"], c["zero_hit"]),
                      d["calib_diffs"], Diagnostics.from_json(d["diagnostics"]), d["deferred_calib"], d["sensor_checks"],
                      {k: Inertial(i["mass_kg"], tuple(i["com"]), tuple(i["inertia"])) for k, i in d["inertials"].items()},
-                     d["mass_report"], d["collision"], d["gazebo"], d["extra_xml"])
+                     d["mass_report"], d["collision"], d["gazebo"], d["extra_xml"],
+                     {**_mujoco_default(), **d["mujoco"]} if "mujoco" in d else _mujoco_default())
 
 
 def _write(path: Path, fmt: str, body: dict) -> None:

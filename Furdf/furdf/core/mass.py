@@ -180,11 +180,14 @@ def body_masses(structure: Structure, owner: dict[tuple[int, int], str], rules: 
     # 1. 每条规则的命中
     found: list[tuple[MassRule, Target]] = []
     for r in rules:
-        targets = list(dict.fromkeys(t for p in r.patterns for t in finder.matches(p)))
-        hits = [t for t in finder.prune(targets) if covered(t)]
-        if not hits:
-            diags.warn("W201", r.where, "规则一个参与计算的零件都没命中", "检查名字拼写；被排除或隐藏的零件不算", finder._suggest(r.patterns))
-        found.extend((r, t) for t in hits)
+        targets: dict[Target, None] = {}
+        for n, p in enumerate(r.patterns):      # 逐个写法查：一条规则里写对几个、写错一个，也要说出写错的是哪个
+            got = finder.matches(p)
+            if not any(covered(t) for t in got):
+                diags.warn("W201", r.where if r.sensor else f"{r.where}.parts[{n}]", f"规则「{p.raw}」一个参与计算的零件都没命中",
+                           "检查名字拼写；被排除或隐藏的零件不算", finder._suggest([p]))
+            targets.update(dict.fromkeys(got))
+        found.extend((r, t) for t in finder.prune(list(targets)) if covered(t))
 
     # 2. 同一个零件被两条规则命中
     kept: dict[Target, tuple[MassRule, Target]] = {}

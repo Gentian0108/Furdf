@@ -1,10 +1,13 @@
-import json, math, re, shutil, subprocess
+import hashlib, json, math, random, re, shutil, subprocess, sys
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from pathlib import Path
 import pytest
-from furdf.core import cli
+from furdf.core import cli, mjcf, mjcheck
+from furdf.core.diag import Diagnostics
+from furdf.core.model import load_model
 from furdf.core.urdf import compare_axes, compare_inertia, compare_meshes, read_urdf
+from helpers.mjcf_fk import axis_angles_deg, read_joints
 from helpers.tools import REPO
 
 pytestmark = pytest.mark.acceptance
@@ -208,3 +211,385 @@ def test_every_visual_has_a_matching_collision():
     assert any(link.findall("visual") for link in root.iter("link"))      # 0 == 0 不算数
     for link in root.iter("link"):
         assert len(link.findall("collision")) == len(link.findall("visual")), link.get("name")
+
+
+# ---- MuJoCo 输出（0.4）：examples/arm/acceptance.json 的 "mujoco" 一节 ----
+MENAGERIE = ARM / "reference_menagerie" / "so101.xml"
+BUILD = ARM / "cache" / "build"
+
+
+def mj_record() -> dict:
+    return record()["mujoco"]
+
+
+def need(path: Path, why: str):
+    if not path.is_file():
+        pytest.skip(f"没有{why}（本机构建的成品不入库）：{path.relative_to(REPO)}")
+
+
+@pytest.fixture(scope="module")
+def built_mjcf(tmp_path_factory) -> Path:
+    """核心层单独构建到 mjcf 步（不要 Blender、没有网格）：CI 上也能比结构和关节。"""
+    work = tmp_path_factory.mktemp("arm_mjcf")
+    shutil.copy2(ARM / "arm.toml", work / "arm.toml")
+    (work / "cache").mkdir()
+    shutil.copy2(ARM / "structure.json", work / "cache" / "structure.json")
+    if (ARM / "sensors").is_dir():
+        shutil.copytree(ARM / "sensors", work / "sensors")
+    assert cli.main(["build", "--config", str(work / "arm.toml"), "--until", "mjcf"]) == 0
+    return work
+
+
+def min_mass_links(build_dir: Path) -> list[str]:
+    f = build_dir / "mjcf.json"
+    return json.loads(f.read_text(encoding="utf-8")).get("min_mass_links", []) if f.is_file() else []
+
+
+@needs_record
+def test_so101_mjcf_structure_matches_urdf(built_mjcf):
+    robot = record()["robot"]
+    fresh = mjcf.structure_diffs(mjcf.read_mjcf(built_mjcf / f"{robot}.xml"), read_urdf(built_mjcf / f"{robot}.urdf"),
+                                 min_mass_links(built_mjcf / "cache" / "build"))
+    assert fresh == []
+    if (ARM / f"{robot}.xml").is_file() and (ARM / f"{robot}.urdf").is_file():       # 本机完整构建（带网格）的成品也比一遍
+        local = mjcf.structure_diffs(mjcf.read_mjcf(ARM / f"{robot}.xml"), read_urdf(ARM / f"{robot}.urdf"), min_mass_links(BUILD))
+        assert local == []
+
+
+def urdf_hash(path: Path) -> str:
+    lines = path.read_bytes().split(b"\n")
+    return hashlib.sha256(b"\n".join(l for l in lines if not l.startswith("<!-- 由 Furdf ".encode()))).hexdigest()
+
+
+@needs_record
+def test_so101_urdf_unchanged():
+    need(LOCAL, "本机构建的 so101.urdf")
+    assert urdf_hash(LOCAL) == mj_record()["urdf_0_3_0_sha256"], "so101.urdf 和 0.3.0 提交的那份不一样（除版本注释行外应逐字节相同）"
+
+
+def decompose_check(data: dict, rec: dict, files: dict[str, int]) -> None:
+    """decompose.json（和碰撞块 STL 的个数）对 acceptance.json 的 "mujoco" 一节。CoACD 版本不同时只查上限，不比块数和胖度。"""
+    rows = {r["link"]: r for r in data["links"]}
+    assert data["threshold"] == rec["coacd_threshold"] and data["fat_threshold"] == rec["fat_threshold"]
+    assert set(rows) == set(rec["pieces"]) == set(rec["ratios"]) == set(files)
+    assert rows["jaw"]["pieces"] > 1 and rec["pieces"]["jaw"] > 1
+    fat = {l: r["ratio"] for l, r in rows.items() if r["ratio"] is not None}
+    assert fat and all(v <= rec["fat_threshold"] for v in fat.values()), fat
+    if data["coacd_version"] != rec["coacd_version"]:
+        assert files == {l: r["pieces"] for l, r in rows.items()}
+        pytest.skip(f"本机 CoACD {data['coacd_version']}，记录里是 {rec['coacd_version']}：另一个版本可能分得不一样，只核对了胖度上限和块数文件个数")
+    assert {l: r["pieces"] for l, r in rows.items()} == rec["pieces"]
+    assert {l: None if r["ratio"] is None else round(r["ratio"], 3) for l, r in rows.items()} == rec["ratios"]
+    assert files == rec["pieces"]
+
+
+@needs_record
+def test_so101_decompose_record():
+    need(BUILD / "decompose.json", "本机构建的 decompose.json")
+    data = json.loads((BUILD / "decompose.json").read_text(encoding="utf-8"))
+    files = {l: len(list((ARM / "meshes" / "collision").glob(f"{l}.c*.stl"))) for l in mj_record()["pieces"]}
+    decompose_check(data, mj_record(), files)
+
+
+def need_mj_build():
+    mujoco = pytest.importorskip("mujoco", reason="没装 mujoco（MJ=1 才跑真实 MuJoCo 的测试）")
+    need(ARM / "so101.xml", "本机构建的 so101.xml")
+    need(ARM / "meshes" / "collision" / "jaw.c0.stl", "本机构建的碰撞块 STL")
+    need(ARM / "meshes" / "jaw.stl", "本机构建的显示网格")
+    return mujoco
+
+
+def world_boxes(mujoco, mdl, data) -> tuple[dict, dict]:
+    """link 名 -> 世界系包围盒 (min, max)：一份是显示网格（group 2），一份是每块碰撞块各自的（group 3）。"""
+    import numpy as np
+    shown, pieces = {}, {}
+    for g in range(mdl.ngeom):
+        if mdl.geom_type[g] != mujoco.mjtGeom.mjGEOM_MESH or int(mdl.geom_group[g]) not in (2, 3):
+            continue
+        m = int(mdl.geom_dataid[g])
+        v = mdl.mesh_vert[mdl.mesh_vertadr[m]:mdl.mesh_vertadr[m] + mdl.mesh_vertnum[m]]
+        w = v @ data.geom_xmat[g].reshape(3, 3).T + data.geom_xpos[g]
+        link = mujoco.mj_id2name(mdl, mujoco.mjtObj.mjOBJ_BODY, int(mdl.geom_bodyid[g]))
+        box = (w.min(axis=0), w.max(axis=0))
+        if mdl.geom_group[g] == 2:
+            lo, hi = shown.get(link, box)
+            shown[link] = (np.minimum(lo, box[0]), np.maximum(hi, box[1]))
+        else:
+            pieces.setdefault(link, []).append(box)
+    return shown, pieces
+
+
+def box_excess_mm(shown: dict, pieces: dict) -> dict[str, tuple[float, float]]:
+    """每个 link：(碰撞块自己的盒超出显示网格盒的最大量（毫米，没超出为负或 0）, 显示网格盒的最长边（毫米）)。"""
+    return {l: (1000.0 * max(max((lo - b[0]).max(), (b[1] - hi).max()) for b in boxes), 1000.0 * float((hi - lo).max()))
+            for l, boxes in pieces.items() for lo, hi in [shown[l]]}
+
+
+@pytest.mark.real_mujoco
+@needs_record
+def test_so101_pieces_inside_display_box():
+    mujoco = need_mj_build()
+    mdl = mujoco.MjModel.from_xml_path(str(ARM / "so101.xml"))
+    data = mujoco.MjData(mdl)
+    mujoco.mj_forward(mdl, data)
+    shown, pieces = world_boxes(mujoco, mdl, data)
+    rec = mj_record()
+    assert set(pieces) == set(rec["pieces"]) == set(shown)
+    # 容差按该 link 显示网格盒最长边的比例：多零件的 link 被 CoACD 重新包了一层，均匀胖出，和尺寸成正比
+    over = {l: f"超出 {ex:.3f} mm = 最长边 {longest:.1f} mm 的 {100 * ex / longest:.3f}%（允许 {100 * rec['piece_box_tol_rel']:.2f}%）"
+            for l, (ex, longest) in box_excess_mm(shown, pieces).items() if ex > rec["piece_box_tol_rel"] * longest}
+    assert over == {}, f"碰撞块自己的盒超出显示网格的盒：{over}"
+
+
+def ball_xml(source: Path, meshdir: Path, center_world, radius: float, old_way: bool) -> str:
+    """复制一份 so101.xml：meshdir 改成绝对路径，世界里加一个小球（独立 body）；old_way 时改回 0.4 的写法。"""
+    text = source.read_text(encoding="utf-8").replace('meshdir="meshes"', f'meshdir="{meshdir}"', 1)
+    root = ET.fromstring(text)
+    if old_way:
+        jaw = next(b for b in root.iter("body") if b.get("name") == "jaw")
+        for g in list(jaw.findall("geom")):
+            if g.get("group") == "3":
+                jaw.remove(g)
+            elif g.get("group") == "2":
+                g.set("contype", "1"); g.set("conaffinity", "1")
+    ball = ET.SubElement(root.find("worldbody"), "body", name="gap_ball", pos=" ".join(f"{x:.9f}" for x in center_world))
+    ET.SubElement(ball, "freejoint")
+    ET.SubElement(ball, "geom", type="sphere", size=f"{radius}", mass="0.001")
+    return ET.tostring(root, encoding="unicode")
+
+
+def jaw_contacts(mujoco, mdl, data) -> list[tuple[str, float]]:
+    ball = mujoco.mj_name2id(mdl, mujoco.mjtObj.mjOBJ_BODY, "gap_ball")
+    jaw = mujoco.mj_name2id(mdl, mujoco.mjtObj.mjOBJ_BODY, "jaw")
+    out = []
+    for i in range(data.ncon):
+        c = data.contact[i]
+        bodies = {int(mdl.geom_bodyid[c.geom1]), int(mdl.geom_bodyid[c.geom2])}
+        if bodies == {ball, jaw}:
+            out.append((f"{mujoco.mj_id2name(mdl, mujoco.mjtObj.mjOBJ_GEOM, c.geom1)}/{mujoco.mj_id2name(mdl, mujoco.mjtObj.mjOBJ_GEOM, c.geom2)}", float(c.dist)))
+    return out
+
+
+def run_gap_ball(mujoco, ball: dict, old_way: bool) -> tuple[list[tuple[str, float]], bool]:
+    """ball 是 acceptance.json 的 gap_ball。返回 (球和 jaw 的接触列表 [(geom 名, 距离)], 球心在 jaw 显示网格设计系的盒里)。姿态：所有关节在零位（qpos0）；球跟着 jaw 的坐标系走，别的姿态结果相同。"""
+    import numpy as np
+    src = ARM / "so101.xml"
+    radius = ball["radius_m"]
+    c = np.array(ball["center_m"])
+    base = mujoco.MjModel.from_xml_string(ball_xml(src, ARM / "meshes", [0, 0, 0], radius, False))
+    d0 = mujoco.MjData(base)
+    mujoco.mj_forward(base, d0)
+    jaw_id = mujoco.mj_name2id(base, mujoco.mjtObj.mjOBJ_BODY, "jaw")
+    disp = next(g for g in range(base.ngeom) if base.geom_bodyid[g] == jaw_id and base.geom_group[g] == 2)
+    # 设计系 -> jaw 的 body 系：取 XML 里显示 geom 的 pos / euler（MuJoCo 编译时会把网格重新居中，geom_xpos 不是设计原点）
+    jaw_xml = next(b for b in ET.fromstring(src.read_text(encoding="utf-8")).iter("body") if b.get("name") == "jaw")
+    g_xml = next(g for g in jaw_xml.findall("geom") if g.get("group") == "2")
+    pos = np.array([float(x) for x in g_xml.get("pos").split()])
+    euler = np.array([float(x) for x in g_xml.get("euler").split()])
+    quat = np.zeros(4)
+    mujoco.mju_euler2Quat(quat, euler, "XYZ")
+    rot = np.zeros(9)
+    mujoco.mju_quat2Mat(rot, quat)
+    in_body = pos + rot.reshape(3, 3) @ c
+    center_world = d0.xpos[jaw_id] + d0.xmat[jaw_id].reshape(3, 3) @ in_body
+    # 球心是否在显示网格的盒里（设计系）：mesh_pos / mesh_quat 把重新居中的顶点还原成设计系
+    m = int(base.geom_dataid[disp])
+    v = base.mesh_vert[base.mesh_vertadr[m]:base.mesh_vertadr[m] + base.mesh_vertnum[m]]
+    mq = base.mesh_quat[m]
+    mr = np.zeros(9)
+    mujoco.mju_quat2Mat(mr, mq)
+    design = v @ mr.reshape(3, 3).T + base.mesh_pos[m]
+    inside = bool((design.min(axis=0) <= c).all() and (c <= design.max(axis=0)).all())
+    mdl = mujoco.MjModel.from_xml_string(ball_xml(src, ARM / "meshes", center_world, radius, old_way))
+    data = mujoco.MjData(mdl)
+    mujoco.mj_forward(mdl, data)
+    return jaw_contacts(mujoco, mdl, data), inside
+
+
+def check_gap_ball(mujoco, ball: dict) -> tuple[list, list]:
+    """球在 jaw 开口里：照原样没有接触；0.4 的写法有接触，而且球心在单个凸包里面（距离 < -半径），擦边的球不算数。"""
+    shipped, inside = run_gap_ball(mujoco, ball, old_way=False)
+    assert inside, "球心不在 jaw 显示网格的包围盒里：记录里的球不在开口内"
+    assert shipped == [], f"现在的碰撞块碰到了开口里的球：{shipped}"
+    old, _ = run_gap_ball(mujoco, ball, old_way=True)
+    assert old, "0.4 的写法（jaw 的显示网格直接当碰撞体）下球应该碰到 jaw，没碰到说明这个球证明不了什么"
+    assert min(d for _, d in old) < -ball["radius_m"], f"0.4 的写法只擦到了球（最深 {min(d for _, d in old):.5f} m），球心不在凸包里面：{old}"
+    return shipped, old
+
+
+@pytest.mark.real_mujoco
+@needs_record
+def test_so101_gap_ball():
+    mujoco = need_mj_build()
+    ball = mj_record()["gap_ball"]
+    assert ball["link"] == "jaw"
+    check_gap_ball(mujoco, ball)      # 姿态：所有关节在零位；球跟着 jaw 的坐标系走，别的姿态结果相同
+
+
+def test_decompose_check_other_coacd_version():
+    """另一个 CoACD 版本的分支：只查胖度上限和块文件个数，然后跳过；不用本机构建，CI 上也跑。"""
+    rec = {"coacd_version": "1.0.14", "coacd_threshold": 0.05, "fat_threshold": 2.0, "pieces": {"base": 3, "jaw": 2},
+           "ratios": {"base": None, "jaw": 1.1}}
+    def data(version="1.0.15", jaw_pieces=3, jaw_ratio=1.2):
+        return {"coacd_version": version, "threshold": 0.05, "fat_threshold": 2.0,
+                "links": [{"link": "base", "pieces": 3, "ratio": None}, {"link": "jaw", "pieces": jaw_pieces, "ratio": jaw_ratio}]}
+    with pytest.raises(pytest.skip.Exception):
+        decompose_check(data(), rec, {"base": 3, "jaw": 3})
+    with pytest.raises(AssertionError):
+        decompose_check(data(), rec, {"base": 3, "jaw": 2})            # 文件个数和 decompose.json 对不上
+    with pytest.raises(AssertionError):
+        decompose_check(data(jaw_ratio=2.5), rec, {"base": 3, "jaw": 3})   # 胖度超限
+    with pytest.raises(AssertionError):
+        decompose_check(data(version="1.0.14"), rec, {"base": 3, "jaw": 3})   # 同版本就要和记录逐项相等
+
+
+@needs_record
+def test_so101_vs_menagerie(built_mjcf):
+    rec = mj_record()
+    ours_path = built_mjcf / f"{record()['robot']}.xml"
+    mine, theirs = read_joints(ours_path), read_joints(MENAGERIE)
+    assert sorted(mine["joints"]) == sorted(theirs["joints"]) and len(mine["joints"]) == 6
+    accepted = {d["item"]: d for d in rec["accepted_menagerie_diffs"]}
+    assert len(accepted) == len(rec["accepted_menagerie_diffs"]), "accepted_menagerie_diffs 里有重复的 item"
+    assert all(d.get("confirmed") for d in accepted.values()), "没有用户确认的条目不能放行"
+    used: set[str] = set()
+    problems = []
+    tol = rec["limit_tol_deg"]
+    for name, j in mine["joints"].items():
+        (lo, hi), (tlo, thi) = j["range_deg"], theirs["joints"][name]["range_deg"]
+        if abs(lo - tlo) > tol or abs(hi - thi) > tol:
+            w = accepted.get(f"limit_deg:{name}")
+            if w and all(abs(a - b) <= tol for a, b in zip(w["ours"] + w["menagerie"], [lo, hi, tlo, thi])):
+                used.add(f"limit_deg:{name}")
+            else:
+                problems.append((f"limit_deg:{name}", [round(lo, 2), round(hi, 2)], [round(tlo, 2), round(thi, 2)]))
+    angles = axis_angles_deg({n: j["axis"] for n, j in mine["joints"].items()}, {n: j["axis"] for n, j in theirs["joints"].items()})
+    for name, ang in angles.items():
+        if ang > rec["axis_tol_deg"]:
+            w = accepted.get(f"axis_deg:{name}")
+            if w and abs(w["ours"] - ang) <= 0.05 and w["menagerie"] == 0.0:
+                used.add(f"axis_deg:{name}")
+            else:
+                problems.append((f"axis_deg:{name}", round(ang, 3), 0.0))
+    m_ours, m_theirs = mine["mass_kg"], theirs["mass_kg"]
+    if abs(m_ours - m_theirs) / m_theirs > rec["mass_tol_rel"]:
+        w = accepted.get("total_mass_kg")
+        if w and abs(w["ours"] - m_ours) <= 0.001 and abs(w["menagerie"] - m_theirs) <= 0.001:
+            used.add("total_mass_kg")
+        else:
+            problems.append(("total_mass_kg", round(m_ours, 4), round(m_theirs, 4)))
+    assert problems == [], f"和 Menagerie 有没记录的差别 {problems}：逐项列给用户确认后才写进 acceptance.json 的 accepted_menagerie_diffs"
+    assert used == set(accepted), f"acceptance.json 里有已经用不上的条目 {sorted(set(accepted) - used)}"
+
+
+def hold_errors(mujoco, m, poses) -> list[float]:
+    """每个位姿从静止起保持 1.5 秒；返回每个执行器的最大偏差（度）。"""
+    d, worst = mujoco.MjData(m), [0.0] * m.nu
+    joints = [int(m.actuator_trnid[a, 0]) for a in range(m.nu)]
+    for pose in poses:
+        mujoco.mj_resetData(m, d)
+        for a, j in enumerate(joints):
+            d.qpos[m.jnt_qposadr[j]] = d.ctrl[a] = pose[a]
+        while d.time < 1.5:
+            mujoco.mj_step(m, d)
+        worst = [max(w, math.degrees(abs(d.qpos[m.jnt_qposadr[j]] - pose[a]))) for a, (w, j) in enumerate(zip(worst, joints))]
+    return worst
+
+
+@pytest.mark.real_mujoco
+@needs_record
+def test_so101_actuators_hold_any_pose(built_mjcf):
+    mujoco = pytest.importorskip("mujoco", reason="没装 mujoco（MJ=1 才跑真实 MuJoCo 的测试）")
+    import numpy as np  # mujoco 自带 numpy
+    root = ET.parse(built_mjcf / f"{record()['robot']}.xml").getroot()
+    for parent in root.iter():
+        for e in list(parent):
+            if e.tag == "asset" or (e.tag == "geom" and e.get("type") == "mesh"):
+                parent.remove(e)
+    m = mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
+    joints = [int(m.actuator_trnid[a, 0]) for a in range(m.nu)]
+    assert m.nu == 6
+    rng = random.Random(0)
+    poses = [[rng.uniform(*m.jnt_range[j]) for j in joints] for _ in range(20)]
+    errors = hold_errors(mujoco, m, poses)
+    assert max(errors) < 1.05, errors
+    # 旧规则（只按 CAD 姿态的惯量配刚度）在同样的位姿上撑不住
+    model = load_model(built_mjcf / "cache" / "build" / "model.json")
+    zero = {j.name: j.zero_offset for j in model.joints}
+    d = mujoco.MjData(m)
+    for j in joints:
+        d.qpos[m.jnt_qposadr[j]] = zero[mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j)]
+    mujoco.mj_forward(m, d)
+    omega = 2 * math.pi * 5.0
+    for a, j in enumerate(joints):
+        e, out = np.zeros(m.nv), np.zeros(m.nv)
+        e[m.jnt_dofadr[j]] = 1.0
+        mujoco.mj_mulM(m, d, out, e)
+        inertia = out[m.jnt_dofadr[j]]
+        m.actuator_gainprm[a, 0] = inertia * omega ** 2
+        m.actuator_biasprm[a, 1:3] = -inertia * omega ** 2, -2 * inertia * omega
+    old = hold_errors(mujoco, m, poses)
+    assert max(old) > 5.0, old
+
+
+GRIP_POSE_DEG = (0.0, -60.0, 60.0, 20.0, 0.0, 5.0)      # 6 个关节；最后一个是夹爪，张开 5° 时两指之间有 26.9 mm
+CUBE_IN_GRIPPER = ((-0.001602, -0.045661, 0.0028), (0.703903, 0.026864, 0.709725, 0.009454))      # 边长 20 mm 的方块在 gripper 坐标系里的位置（m）和朝向（wxyz）
+
+
+def cube_slip_mm(mujoco, mass_kg: float, seconds: float, mujoco_defaults: bool = False) -> list[float]:
+    """合上夹爪夹住方块（先托住 1 秒），松手后每过一秒记一次方块相对 gripper 移动了多少毫米。"""
+    import numpy as np
+    meshes = ARM / "meshes"
+    root = ET.fromstring((ARM / "so101.xml").read_text(encoding="utf-8").replace('meshdir="meshes"', f'meshdir="{meshes}"', 1))
+    cube = ET.SubElement(root.find("worldbody"), "body", name="cube")
+    ET.SubElement(cube, "freejoint")
+    ET.SubElement(cube, "geom", type="box", size="0.01 0.01 0.01", mass=f"{mass_kg}", condim="4")
+    m = mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
+    if mujoco_defaults:
+        m.opt.cone, m.opt.impratio = mujoco.mjtCone.mjCONE_PYRAMIDAL, 1
+    d, arm = mujoco.MjData(m), np.radians(GRIP_POSE_DEG)
+    grip, box = m.body("gripper").id, m.body("cube").id
+    d.qpos[:6] = d.ctrl[:] = arm
+    mujoco.mj_forward(m, d)
+    d.qpos[6:9] = d.xpos[grip] + d.xmat[grip].reshape(3, 3) @ np.array(CUBE_IN_GRIPPER[0])
+    mujoco.mju_mulQuat(d.qpos[9:13], d.xquat[grip], np.array(CUBE_IN_GRIPPER[1]))
+    d.ctrl[5] = math.radians(-10)
+    d.xfrc_applied[box, 2] = 9.81 * mass_kg
+    while d.time < 1.0:
+        mujoco.mj_step(m, d)
+        d.qvel[6:] *= 0.98
+    d.xfrc_applied[:] = 0
+    start, out = d.xpos[box] - d.xpos[grip], []
+    for k in range(int(seconds)):
+        while d.time < 2.0 + k:
+            mujoco.mj_step(m, d)
+        out.append(1000 * float(np.linalg.norm(d.xpos[box] - d.xpos[grip] - start)))
+    return out
+
+
+@pytest.mark.real_mujoco
+@needs_record
+def test_so101_holds_a_200_g_cube_for_ten_seconds():
+    mujoco = need_mj_build()
+    slip = cube_slip_mm(mujoco, 0.2, 10)
+    assert slip[-1] < 6 and slip[-1] - slip[4] < 2, slip                  # 夹稳了：后 5 秒几乎不再动
+    old = cube_slip_mm(mujoco, 0.2, 10, mujoco_defaults=True)
+    assert old[-1] > 20, old                                              # MuJoCo 默认的摩擦设置下会慢慢滑出去：上面那条不是白测的
+
+
+@pytest.mark.real_mujoco
+@needs_record
+def test_so101_scene_stable(tmp_path):
+    pytest.importorskip("mujoco", reason="没装 mujoco（MJ=1 才跑真实 MuJoCo 的测试）")
+    need(BUILD / "model.json", "本机构建的 model.json")
+    need(ARM / "scene.xml", "本机构建的 scene.xml")
+    rec = mj_record()["scene_settle"]
+    diags = Diagnostics()
+    got = mjcheck.run_check(load_model(BUILD / "model.json"), ARM, tmp_path, diags, find=lambda tried=None, tick=None: [sys.executable])
+    assert got["status"] == "ok" and got["messages"] == []
+    assert max(v for v in got["box_diffs_mm"].values() if v is not None) < 0.01
+    assert got["sim"]["max_linear_mps"] < rec["limit_linear_mps"]
+    assert got["sim"]["max_angular_rps"] < rec["limit_angular_rps"]
+    assert "sim_load" in got, "mujoco_check 没有 sim_load：本机的构建早于 0.4.0 的积分器修正，重新构建后再跑"     # 本机成品还是旧 XML 时，这条（和下面两条）预期失败；控制者重建后重跑，不要放宽
+    assert got["sim_load"]["max_linear_mps"] < rec["limit_linear_mps"]
+    assert got["sim_load"]["max_angular_rps"] < rec["limit_angular_rps"]

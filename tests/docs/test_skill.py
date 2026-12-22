@@ -94,3 +94,8 @@ def test_body_uses_only_work_folder_materials_in_the_agreed_order():
     assert not re.search(r"(?<![\w/])(Furdf|tools|tests|docs|examples|skill)/", body)      # 不指向仓库里的东西
     pos = [body.index(s + "\n") for s in STEPS]
     assert pos == sorted(pos)
+
+
+def test_skill_tells_the_agent_about_coacd():
+    _meta, body = load()
+    assert "pip install coacd" in body and "coacd_threshold" in body and "enabled = false" in body

@@ -1,6 +1,6 @@
 ---
 name: furdf
-description: 为 Fusion 里的机器人总装起草并调通 Furdf 配置文件（TOML），最终得到 URDF、网格和能转动关节的预览。用户要把 Fusion 或 STEP 总装导出成 URDF、要填写或修改 Furdf 配置、或 Furdf 的检查报错需要修正时使用。
+description: 为 Fusion 里的机器人总装起草并调通 Furdf 配置文件（TOML），最终得到 URDF、MuJoCo 模型（MJCF）、网格和能转动关节的预览。用户要把 Fusion 或 STEP 总装导出成 URDF 或 MuJoCo 模型、要填写或修改 Furdf 配置、或 Furdf 的检查报错需要修正时使用。
 ---
 
 # 起草并调通 Furdf 配置
@@ -45,7 +45,9 @@ description: 为 Fusion 里的机器人总装起草并调通 Furdf 配置文件�
 
 ### 4. 构建
 
-运行 `./rerun.command`。提示没有网格缓存时，请用户在 Fusion 里再运行 Furdf，弹窗选「是」（导出网格）。
+第一次构建前先问用户要不要 MuJoCo 文件（默认会输出）。要的话，MuJoCo 输出需要一个装了 CoACD 的 Python：先问用户，同意了再运行 `pip install coacd`（不要自己决定安装）；不确定装在哪个 Python 上，就先构建一次，报错 E904 时照它给的那条命令装。用户不想装，或在 Intel 芯片的 Mac 上（没有现成的安装包），就在配置里写 `[mujoco]` 的 `enabled = false`。
+
+运行 `./rerun.command`。提示没有网格缓存时，请用户在 Fusion 里再运行 Furdf，弹窗选「是」（导出网格）。没装 CoACD 时构建在「凸分解」这一步报 E904，URDF 和报告照常输出，只是没有 MuJoCo 文件；装好后直接再构建一次。
 
 ### 5. 看渲染图和报告
 
@@ -86,3 +88,4 @@ description: 为 Fusion 里的机器人总装起草并调通 Furdf 配置文件�
 - 不改 CAD，不写 `cache/` 下的任何文件。
 - link 和关节的名字只用英文字母、数字、下划线。
 - 长度单位毫米，角度单位度。
+- `[mujoco]` 默认不写；只有用户明确要改底座、执行器、碰撞块的粗细（`coacd_threshold`，默认不写，用户嫌碰撞块太粗或太多时才写）或关掉 MuJoCo 输出时才写。

@@ -61,4 +61,10 @@ def test_prompt_rules_and_clues():
     clues = fill.load_clues(TOOL)
     assert [c["kind"] for c in clues["clue"]] == ["bearing", "motor", "reducer", "rail", "screw"]
     assert [c["suggest"] for c in clues["clue"]] == ["revolute", "revolute", "revolute", "prismatic", "prismatic"]
-    assert all(c["words"] for c in clues["clue"]) and "6[0-9]{3}" in clues["clue"][0]["patterns"]
+    assert all(c["words"] for c in clues["clue"]) and "6[0-9]{3}" in clues["clue"][0]["bore_patterns"]
+
+
+def test_guide_documents_every_mujoco_key():
+    g = read("guide.md")
+    names = [k.name for k in config.MUJOCO_KEYS + config.MUJOCO_ACTUATOR_KEYS]
+    assert [n for n in names if f"`{n}`" not in g] == []

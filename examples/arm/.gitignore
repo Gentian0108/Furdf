@@ -12,3 +12,7 @@
 !renders/*.png
 !assets/
 !assets/*.stl
+!reference_menagerie/
+!reference_menagerie/*.xml
+!reference_menagerie/*.md
+!reference_menagerie/LICENSE

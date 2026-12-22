@@ -1,5 +1,7 @@
 # 关节线索词：零件名里出现这些词或型号，就列为「候选关节轴」。
 # words 是不分大小写的子串；patterns 是正则（前后不能紧挨数字）。
+# bore_patterns 也是正则，给「只有数字、最后两位是内径代号」的轴承型号用（6204：04 × 5 = 20 mm）：
+# 零件上还要有直径不小于内径的圆柱面才算，免得把 ISO 7045 螺丝、6061 铝板、7177 电容当成轴承。
 format = "furdf.joint_clues"
 version = 1
 
@@ -7,7 +9,8 @@ version = 1
 kind = "bearing"
 suggest = "revolute"
 words = ["轴承", "bearing", "交叉滚子", "crossed roller", "滚针"]
-patterns = ['6[0-9]{3}', '7[0-9]{3}', '(RAU?|RB|RE|RU|CRBH?|SX)[0-9]{4,6}']
+patterns = ['(RAU?|RB|RE|RU|CRBH?|SX)[0-9]{4,6}']
+bore_patterns = ['6[0-9]{3}', '7[0-9]{3}']
 
 [[clue]]
 kind = "motor"

@@ -460,7 +460,7 @@ Furdf 做外观、关节、质量和碰撞体：link 的划分、关节的轴和
 | `density_g_cm3` / `density_kg_m3` | 密度；质量 = Fusion 量的体积 × 密度 |
 | `source` | 数从哪来（称重、手册名、版本、页码），报告照抄；可选 |
 
-质量和密度必须写且只能写一种（E110、E111）。同一深度被两条质量规则命中报 E206；一条规则一个零件都没命中是 W201。
+质量和密度必须写且只能写一种（E110、E111）。同一深度被两条质量规则命中报 E206；`parts` 里哪一条一个零件都没命中，就对哪一条报 W201。
 
 - 按每个命中的零件计：`mass_g = 55` 命中 6 个舵机，就是每个 55 g、共 330 g。同一条规则同时命中一个零件和它里面的子零件时，只算最外层。
 - 嵌套时外层写的是总重：它是整棵子树的总质量，里面另有规则或传感器库质量的零件先各自算好，剩下的分给其余实体。例：整个云台写 1500 g，里面的 Mid-360 是 265 g，则雷达 265 g，其余零件分 1235 g，云台合计 1500 g。外层剩下的质量按其余实体的 Fusion 质量比例分（它们的 Fusion 质量都是 0 时按包围盒体积比例分）。剩下的是负数，或有剩余却没有实体可分，报 E803。
@@ -511,7 +511,7 @@ source = "PLA 实心"
 
 `[gazebo]` 只写给了的键：`mu1`、`mu2`（摩擦系数，不小于 0）、`self_collide`（true 或 false，写成 `selfCollide`）；值不对报 E111。它给每个带碰撞体的 link 各写一个 `<gazebo reference="…">` 块；附加 XML 里再写同一个 link 的 `<gazebo reference="X">`，会紧挨着贴在后面，URDF 里就有两个 X 的块。某个 link 要不同的值时，别用 `[gazebo]`，把每个 link 的值都写在附加 XML 里。
 
-`extra_xml`：一个文件的路径，相对配置所在的文件夹。里面写一段或几段 XML 元素，可以有注释，不能带开头的 `<?xml …?>` 声明。Furdf 只检查能解析，内容不管，原样贴在 `</robot>` 前（头尾的空行不贴）。文件读不了给 E702；解析不了、带 `<?xml …?>` 声明、或整个包在一层 `<robot>` 里（只放 `<robot>` 里面的元素）都给 E802。`<link>`、`<joint>` 可以写。
+`extra_xml`：一个文件的路径，相对配置所在的文件夹。里面写一段或几段 XML 元素，可以有注释，不能带开头的 `<?xml …?>` 声明。Furdf 只检查能解析，内容不管，原样贴在 `</robot>` 前（头尾的空行不贴）。文件读不了给 E702；解析不了、带 `<?xml …?>` 声明、或整个包在一层 `<robot>` 里（只放 `<robot>` 里面的元素）都给 E802。`<link>`、`<joint>` 可以写。附加 XML 只进 URDF，不会进 MuJoCo 的文件（`<name>.xml`、`scene.xml`），构建时 MJCF 和 URDF 的结构比对也不看它。
 
 ```toml
 [robot]
@@ -536,6 +536,68 @@ self_collide = false
   <static>false</static>
 </gazebo>
 ```
+
+## 15 MuJoCo 输出
+
+每次构建，除了 URDF，还会在输出文件夹里多写 MuJoCo（物理仿真器）的模型：`<name>.xml`（MJCF，只描述机器人）、`scene.xml`（引用上面那份，再加地面、光源和默认视角）和 `meshes/<link>.stl`（每个有网格的 link 一份，内容和同名 DAE 的三角形完全相同；三角形超过 20 万个的 link 写成 `meshes/<link>.obj`，因为 MuJoCo 读 STL 有每个文件 20 万个面的上限，OBJ 没有）。`scene.xml` 每次构建都重写，开头第一行注释就是这么说的；想加东西，另建一个文件 include 它。MJCF 就是同一次构建的 URDF 换一种写法：固定底座时，直接挂在底座（或焊在底座上的 link）上的那几节，MJCF 里用 `<contact><exclude>` 让它们不和底座互碰，因为 MuJoCo 只对不挂在世界上的父子 body 自动这样做；MJCF 开头写 `<option integrator="implicitfast" cone="elliptic" impratio="10"/>`（前一项：默认的 Euler 积分会让位置执行器从加载状态——关节全 0、控制量 0——起振荡；后两项：默认的摩擦算法会让夹住的东西慢慢滑出去）；每个 body 的坐标系等于同名 link 的坐标系，构建时会自动把两边的结构比一遍（对不上报 E901）。
+
+`[mujoco]` 表可以整个不写，默认就是开着、按下面的规则配。只有想改底座、执行器，或者关掉这项输出时才写：
+
+| 键 | 含义 | 默认 | 例子 |
+|---|---|---|---|
+| `enabled` | 是否输出 MuJoCo 文件并做凸分解、加载检查；写 `false` 时只删 Furdf 上次自己写出的 MuJoCo 文件（你放的同名文件不动），报告第 11 节只写「已关闭」 | true | `enabled = false` |
+| `base` | 底座：`"auto"`、`"fixed"`（根 body 固定在世界里）、`"free"`（根 body 带自由关节，会受重力落下） | `"auto"` | `base = "fixed"` |
+| `actuators` | `"auto"` 按下面的规则给能动的关节配执行器；`"none"` 一个都不配 | `"auto"` | `actuators = "none"` |
+| `response_hz` | 想让关节多快跟上目标，Hz，要大于 0；刚度最低是撑住自重（来源「按重力算」的要调得够大才有变化） | 5.0 | `response_hz = 8.0` |
+| `coacd_threshold` | 碰撞体凸分解允许的凹陷程度，0.01 到 1；越小分得越细、块越多 | 0.05 | `coacd_threshold = 0.03` |
+
+`base = "auto"` 时，`[base]` 里写了 `footprint = true`（带轮底盘）就当自由底座，否则固定（机械臂）。根 body 就是 URDF 的根 link：有 footprint 时是 footprint（保留成不带 geom 的空 body），否则是 base link。MJCF 的世界坐标系和 URDF 根 link 在 CAD 姿态下的坐标系重合；`scene.xml` 里的地面放在算出来的地面高度，`ground = "none"` 时放在 CAD 姿态下全部网格的最低点，报告里会注明。
+
+**执行器**：revolute 和 prismatic 配位置执行器（给目标位置），continuous 配速度执行器（给目标转速）；fixed 和 mimic 的从动关节不配（mimic 用等式约束跟着主动关节走）。默认参数按这个关节带动的东西在最不利姿态下算（含 mimic 从动关节）：I = 绕轴转动惯量（滑动关节用质量 m），G = 自重力矩（滑动关节是重力），都取上界；ω = 2π × `response_hz`。刚度取两个里大的那个：跟得上（`kp = I·ω²`）和撑得住（关节带动的零件的自重压偏不超过 1° 或 1 mm；腿还要扛机身，要写 `kp`）；阻尼 `kv = 2·sqrt(kp·I)`；目标一下跳很远、或几个关节一起大动时会冲过头，要平顺就让目标慢慢变；`response_hz` 调小不会比撑得住更软，想更软就写 `kp`。速度执行器 `kv = I·ω`，不算重力（偏心的会慢慢转）。带 mimic 从动的关节补 `armature`（和从动部分的惯量一样大），免得仿真发散。I 低于 1e-6 kg·m² 或 m 低于 0.001 kg 时用下限并报 W904。控制量范围 `ctrlrange` 是关节限位；配置里写了 `effort` 才会写 `forcerange = ±effort`，没写就不限（URDF 里那个占位的 effort 不算写了）。
+
+要逐个关节改，写 `[[mujoco.actuator]]`：
+
+| 键 | 含义 | 默认 | 例子 |
+|---|---|---|---|
+| `joint` | 关节名；必填 | 无 | `joint = "shoulder_pan"` |
+| `kp` | 位置执行器的刚度；写了就用它（可比撑住自重软），阻尼 `kv = 2·sqrt(kp·I)` | 不写 | `kp = 12.0` |
+| `kv` | 速度执行器的阻尼系数 | 不写 | `kv = 0.5` |
+
+`kp` 和 `kv` 要写且只写一个（否则 E111）。给 continuous 关节写 `kp`、给 revolute 或 prismatic 关节写 `kv`、给 fixed 关节或 mimic 的从动关节写执行器、关节名不存在，都报 E903。
+
+```toml
+[mujoco]
+enabled = true
+base = "auto"
+actuators = "auto"
+response_hz = 5.0
+
+[[mujoco.actuator]]
+joint = "shoulder_pan"
+kp = 12.0
+```
+
+其余的对应关系：
+
+- link 变成按父子关系嵌套的 `<body>`；revolute 写成 hinge 关节、prismatic 写成 slide 关节、continuous 是不带范围的 hinge；fixed 关节不写 joint 元素（子 body 焊在父 body 上，名字和坐标系照样保留）。
+- 质量、质心、惯量写成 `<inertial>`，和 URDF 同一套换算。会动的 body（自己带关节，或在会动的关节下面）质量为零时 MuJoCo 会拒绝编译，所以补 0.001 kg 的最小质量并报 W902；焊在带关节的 body 下面的 link 一起算。
+- `[[joint]]` 的 `mimic` 写成等式约束，倍数和偏移的换算和 URDF 的 mimic 相同。
+- `[robot]` 的 `collision = false` 时，geom 只显示不碰撞（`contype="0" conaffinity="0"`），也不做凸分解（不需要 coacd）；这时 `meshes/collision/` 里旧的碰撞块会被删掉。有碰撞时，每个 link 的 geom 是一个只显示的网格（`group="2"`）加若干碰撞块（`group="3"`，每块一个 `<geom>`）。
+- 传感器坐标系、没有零件的纯坐标系 link，以及名字里带 `camera` 的 link，各写一个 `<site name="<link>_site">`。名字或传感器类型里带 `camera` 的再写一个 `<camera name="<link>_cam">`，按 link 的坐标轴就是相机光学约定（z 向前、x 向右、y 向下）来写，和第 7 节相机例子的写法一致；你的 link 轴不是这样时，相机方向会不对。
+
+**凸分解和胖度**：MuJoCo 只认凸的碰撞体，所以每个有网格的 link 的网格交给 CoACD（把凹网格拆成凸块的开源工具，PyPI 包名 `coacd`）拆开。
+
+- 写出什么：`meshes/collision/<link>.c<i>.stl`（体积小于 1 mm³ 的薄片丢掉后重新编号）。`coacd_threshold` 越小，块越多、越贴合。URDF 不受影响。
+- CoACD 是必需的：找装了 `coacd` 的 Python，找法同下面的加载检查。找不到报 E904，这一步停下：URDF、预览、渲染图和报告照常输出，MuJoCo 文件不写，上一次的也删掉。E904 的提示里有一条点名那个 Python 的安装命令，装好再构建一次。
+- 不装的两条路：`[mujoco]` 的 `enabled = false`（不要 MuJoCo 文件），或 `[robot]` 的 `collision = false`（要文件、不要碰撞体）。Intel 芯片的 Mac 没有现成的安装包，只能用这两条之一。
+- 某个 link 分解失败报 E905，点名是哪个 link。结果按网格内容缓存在 `cache/coacd/`。
+- 胖度 = 碰撞块体积之和 ÷ 网格体积，超过 2.0 报 W901，说明分得还不够细，块之间的重叠算两遍，所以略偏高。
+
+**加载检查**：构建最后会依次试 `sys.executable`（构建跑在 Blender 里时就是 Blender 自带的 Python）、PATH 上的 `python3` 和 `python`，macOS 上再试 `/opt/homebrew/bin/python3` 和 `/usr/local/bin/python3`（有才试，按真实路径去重；没装命令行工具时 `/usr/bin` 里的 python3 是个会弹安装窗口的桩，跳过它），找第一个装了 `mujoco` 的。找不到报 I901，跳过这项检查，其他输出不受影响；I901 的提示和报告里会列出试过的 Python，并给一条点名那个 Python 的安装命令（`"<路径>" -m pip install mujoco`；路径在家目录下时写成 `$HOME`，Windows 上是 `%USERPROFILE%` 且要在命令提示符里运行；系统管着的 Python 报 `externally-managed-environment` 时在末尾加 `--break-system-packages`）。找到了就编译 `scene.xml`（失败报 E902，附 MuJoCo 的原话），把网格的位置和 URDF 在 CAD 姿态下的位置对一遍（对不上报 E901），再不给控制量仿真两次、每次 2.0 秒：一次从 CAD 姿态起，一次从加载状态（关节全 0，也就是 `python -m mujoco.viewer --mjcf scene.xml` 打开时的样子）起。任何一次出现 NaN、MuJoCo 自己的不稳定警告、body 速度大得离谱，或自由底座掉到地面以下，报 W903（消息里说明是哪次起跑）。
+
+**名字**：MuJoCo 输出开着时，link 不能叫 `world`（和 MuJoCo 的世界 body 重名），机器人不能叫 `scene`（`scene.xml` 会和 `<机器人名>.xml` 重名）；都报 E105，改名字，或写 `[mujoco]` 的 `enabled = false`。
+
+相关的码：E901 MJCF 和 URDF 结构对不上；E902 MuJoCo 编译 `scene.xml` 失败；E903 执行器配置和关节不配；E904 没找到装了 coacd 的 Python（MuJoCo 输出需要它）；E905 CoACD 凸分解某个 link 失败；W901 凸分解以后胖度仍超过阈值；W902 会动的 link 没质量，补了最小质量；W903 2 秒仿真不稳定（检查脚本崩溃或超时也报它）；W904 执行器带动的惯量太小，用了下限；I901 没找到 mujoco。
 
 # 配置写法一览
 

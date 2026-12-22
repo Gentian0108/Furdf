@@ -168,6 +168,22 @@ def _color(c: tuple[float, float, float] | None) -> tuple[float, float, float, f
     return None if c is None else (c[0], c[1], c[2], 1.0)
 
 
+def _check_mujoco_overrides(overrides: dict[str, dict], joints: dict[str, JointModel], diags: Diagnostics) -> None:
+    """[[mujoco.actuator]] 的语义检查（语法部分在 config）：关节要存在、能配执行器、kp/kv 和关节类型相配。"""
+    for name, ov in overrides.items():
+        where, j = f"mujoco.actuator[{name}]", joints.get(name)
+        if j is None:
+            diags.error("E903", where, f"[[mujoco.actuator]] 引用了不存在的关节 {name}", "joint 要写 [[joint]] 里的名字", candidates=list(joints)[:10])
+        elif j.type == "fixed":
+            diags.error("E903", where, f"关节 {name} 是 fixed，不能配执行器")
+        elif j.mimic is not None:
+            diags.error("E903", where, f"关节 {name} 是 mimic 从动，不能配执行器", f"给它的主动关节 {j.mimic.joint} 配")
+        elif j.type == "continuous" and "kp" in ov:
+            diags.error("E903", where, f"关节 {name} 是 continuous，没有位置范围，不能写 kp", "连续转动的关节配 kv（速度执行器）")
+        elif j.type in ("revolute", "prismatic") and "kv" in ov:
+            diags.error("E903", where, f"关节 {name} 是 {j.type}，要写 kp（位置执行器），不能写 kv")
+
+
 def _resolve_joint(e: _Edge, P: Frame, ctx: _Ctx, owner: dict, diags: Diagnostics) -> tuple[JointModel, Frame] | None:
     j, st = e.joint, ctx.structure
     where = j.where
@@ -396,6 +412,7 @@ def resolve_plan(config: Config, structure: Structure, library: dict[str, Sensor
             leaves = {(t.instance, t.body) for t0 in found for t in (structure.leaves(t0.instance) if t0.body is None else [t0])}
             gt = leaves & set(cres.owner)
 
+    _check_mujoco_overrides(config.mujoco.overrides, joint_models, diags)
     inertials, mass_report = {}, {}
     if not diags.has_errors:
         inertials, mass_report = mass.compute(config, structure, cres.owner, links, library, finder, diags)
@@ -403,7 +420,7 @@ def resolve_plan(config: Config, structure: Structure, library: dict[str, Sensor
         return None
     plan = BuildPlan(config.robot.name, front, up, config.robot.mesh_max_dev_mm, config.robot.mesh_uri, base.link, base.footprint, spec,
                      links, joints, {n.name: [] for n in links}, cres.report, [], diags, [], sens.checks,
-                     inertials=inertials, mass_report=mass_report, collision=config.robot.collision, gazebo=dict(config.gazebo))
+                     inertials=inertials, mass_report=mass_report, collision=config.robot.collision, gazebo=dict(config.gazebo), mujoco=dataclasses.asdict(config.mujoco))
     _calibrate(joints, base.link, [n.name for n in links], base.footprint, calib, diags, plan)
     if diags.has_errors:
         return None

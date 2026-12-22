@@ -116,3 +116,14 @@ parts = ["*"]            # 认领哪些零件；"*" 是兜底，认领剩下的�
 # mu1 = 0.8
 # mu2 = 0.8
 # self_collide = false
+
+# MuJoCo 输出：默认开着，不用写；只有要改底座、执行器或关掉时才写（括号里是默认值）
+# [mujoco]
+# enabled = true                         # false：不输出 MuJoCo 文件
+# base = "auto"                          # "auto"（footprint = true 就是自由底座）| "fixed" | "free"
+# actuators = "auto"                     # "auto" | "none"
+# response_hz = 5.0                      # 关节跟上目标的快慢，Hz
+# coacd_threshold = 0.05                 # 碰撞体凸分解允许的凹陷程度（0.01 到 1），越小块越多
+# [[mujoco.actuator]]                    # 逐个关节改；kp（位置执行器）和 kv（速度执行器）只写一个
+# joint = "shoulder_pan"
+# kp = 12.0

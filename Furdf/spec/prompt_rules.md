@@ -22,3 +22,4 @@
 9. 先定 `[base]` 和 link 的划分，再逐个写关节；关节的 `parent`、`child` 必须是已经写出的 link 名，所有 link 要连成一棵树。
 10. 质量：`[[mass]]` 和 `total_mass_kg` 只写用户给的、或手册上有出处的数，出处写进 `source`；不知道就不写这条，在后面列 `# TODO: 某零件多重`。不许编造。
 11. `[gazebo]` 和 `extra_xml` 只在用户要求时写，不编摩擦系数。
+12. `[mujoco]` 默认不写；只有用户明确要改底座、执行器、碰撞块的粗细（`coacd_threshold`，嫌碰撞块太粗或太多时才写）或关掉 MuJoCo 输出时才写。MuJoCo 输出需要装了 `coacd` 的 Python；用户不想装就写 `enabled = false`。

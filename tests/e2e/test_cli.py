@@ -25,6 +25,14 @@ def test_build_end_to_end(tmp_path, name, capsys):
     assert doc.visuals and all(v.filename == f"meshes/{v.link}.dae" for v in doc.visuals) and "tool0" not in {v.link for v in doc.visuals}
     assert "I703" in capsys.readouterr().out
 
+def test_second_build_prints_the_same_problems_as_the_first(tmp_path, capsys):
+    cfgp = L.write_work("arm3", tmp_path)
+    cfgp.write_text(cfgp.read_text(encoding="utf-8") + '\n[[mass]]\nparts = ["没有这个零件"]\nmass_g = 5\n', encoding="utf-8")
+    assert cli.main(["build", "--config", str(cfgp)]) == 0; first = capsys.readouterr().out
+    assert cli.main(["build", "--config", str(cfgp)]) == 0; second = capsys.readouterr().out
+    assert "W201" in first and "没有这个零件" in first and " 0 个警告" not in first.splitlines()[-1]
+    assert sorted(second.splitlines()) == sorted(first.splitlines())
+
 def test_grounded_robot_needs_the_mesh_step(tmp_path, capsys):
     cfgp = L.write_work("wheeled", tmp_path)
     assert cli.main(["check", "--config", str(cfgp)]) == 0 and "I701" in capsys.readouterr().out

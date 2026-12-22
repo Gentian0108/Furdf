@@ -323,3 +323,111 @@ def test_collision_gazebo_extra_xml(tmp_path):
 def test_bad_gazebo(tmp_path, text, code, where):
     _c, d = cfg(tmp_path, MINI + LINK + text)
     assert (code, where) in [(i.code, i.where) for i in d.items], d.format_text()
+
+
+def test_mujoco_defaults_when_table_absent(tmp_path):
+    c, d = cfg(tmp_path, MINI + LINK)
+    assert not d.has_errors
+    m = c.mujoco
+    assert (m.enabled, m.base, m.actuators, m.response_hz, m.overrides) == (True, "auto", "auto", 5.0, {})
+
+
+def test_coacd_threshold_default_when_absent(tmp_path):
+    c, d = cfg(tmp_path, MINI + LINK)
+    assert not d.has_errors and c.mujoco.coacd_threshold == 0.05
+    c, d = cfg(tmp_path, MINI + LINK + '[mujoco]\ncoacd_threshold = 0.2\n')
+    assert not d.has_errors and c.mujoco.coacd_threshold == 0.2
+
+
+@pytest.mark.parametrize("value", ["0.005", "1.5", '"fine"', "true"])
+def test_coacd_threshold_bad_is_e111(tmp_path, value):
+    c, d = cfg(tmp_path, MINI + LINK + f'[mujoco]\ncoacd_threshold = {value}\n')
+    got = [(i.code, i.where) for i in d.items]
+    assert ("E111", "mujoco.coacd_threshold") in got, d.format_text()
+
+
+def test_mujoco_table_is_read(tmp_path):
+    text = (MINI + LINK + '[mujoco]\nenabled = false\nbase = "free"\nactuators = "none"\nresponse_hz = 8\n'
+            '[[mujoco.actuator]]\njoint = "a"\nkp = 40\n[[mujoco.actuator]]\njoint = "b"\nkv = 2.5\n')
+    c, d = cfg(tmp_path, text)
+    assert not d.has_errors, d.format_text()
+    m = c.mujoco
+    assert (m.enabled, m.base, m.actuators, m.response_hz) == (False, "free", "none", 8.0)
+    assert m.overrides == {"a": {"kp": 40.0}, "b": {"kv": 2.5}}
+
+
+@pytest.mark.parametrize("text, where", [
+    ('[mujoco]\nbase = "floating"\n', "mujoco.base"),
+    ('[mujoco]\nactuators = "all"\n', "mujoco.actuators"),
+    ('[mujoco]\nresponse_hz = 0\n', "mujoco.response_hz"),
+    ('[mujoco]\nresponse_hz = -2\n', "mujoco.response_hz"),
+    ('[mujoco]\nenabled = "yes"\n', "mujoco.enabled"),
+    ('[[mujoco]]\nenabled = true\n', "mujoco"),
+    ('[mujoco]\nactuator = { joint = "a", kp = 1 }\n', "mujoco.actuator"),
+    ('[[mujoco.actuator]]\njoint = "a"\nkp = 1\n[[mujoco.actuator]]\njoint = "a"\nkv = 1\n', "mujoco.actuator[a]"),
+])
+def test_mujoco_bad_values_are_e111(tmp_path, text, where):
+    _c, d = cfg(tmp_path, MINI + LINK + text)
+    assert ("E111", where) in [(i.code, i.where) for i in d.items], d.format_text()
+
+
+@pytest.mark.parametrize("body", ['kp = 1\nkv = 1\n', ''])
+def test_mujoco_actuator_kp_and_kv_both_is_e111(tmp_path, body):
+    _c, d = cfg(tmp_path, MINI + LINK + '[[mujoco.actuator]]\njoint = "a"\n' + body)
+    assert ("E111", "mujoco.actuator[a]") in [(i.code, i.where) for i in d.items], d.format_text()
+
+
+def test_mujoco_unknown_keys_are_e103(tmp_path):
+    _c, d = cfg(tmp_path, MINI + LINK + '[mujoco]\ngain = 1\n[[mujoco.actuator]]\njoint = "a"\nkp = 1\nkq = 2\n')
+    got = [(i.code, i.where) for i in d.items]
+    assert ("E103", "mujoco.gain") in got and ("E103", "mujoco.actuator[a].kq") in got, d.format_text()
+
+
+@pytest.mark.parametrize("text, where", [
+    ('[mujoco]\nresponse_hz = nan\n', "mujoco.response_hz"),
+    ('[mujoco]\nresponse_hz = inf\n', "mujoco.response_hz"),
+    ('[mujoco]\nresponse_hz = -inf\n', "mujoco.response_hz"),
+    ('[[mujoco.actuator]]\njoint = "a"\nkp = nan\n', "mujoco.actuator[a].kp"),
+    ('[[mujoco.actuator]]\njoint = "a"\nkp = inf\n', "mujoco.actuator[a].kp"),
+    ('[[mujoco.actuator]]\njoint = "a"\nkv = nan\n', "mujoco.actuator[a].kv"),
+    ('[[mujoco.actuator]]\njoint = "a"\nkv = -inf\n', "mujoco.actuator[a].kv"),
+    ('[[mujoco.actuator]]\njoint = "a"\nkp = 0\n', "mujoco.actuator[a].kp"),
+    ('[[mujoco.actuator]]\njoint = "a"\nkp = -3\n', "mujoco.actuator[a].kp"),
+    ('[[mujoco.actuator]]\njoint = "a"\nkv = -0.5\n', "mujoco.actuator[a].kv"),
+])
+def test_mujoco_actuator_numbers_must_be_finite_and_positive(tmp_path, text, where):
+    c, d = cfg(tmp_path, MINI + LINK + text)
+    assert c is None and ("E111", where) in [(i.code, i.where) for i in d.items], d.format_text()
+
+
+def test_mujoco_kv_zero_is_allowed(tmp_path):
+    c, d = cfg(tmp_path, MINI + LINK + '[[mujoco.actuator]]\njoint = "a"\nkv = 0\n')
+    assert not d.has_errors and c.mujoco.overrides == {"a": {"kv": 0.0}}
+
+
+def test_check_reports_bad_actuator_numbers_without_build(tmp_path, capsys):
+    from furdf.core import cli
+    p = tmp_path / "robot.toml"
+    p.write_text(MINI + LINK + '[[mujoco.actuator]]\njoint = "a"\nkp = -1\n', encoding="utf-8")
+    assert cli.main(["check", "--config", str(p)]) != 0
+    assert "E111" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("text, where", [
+    (MINI.replace('"t"', '"scene"') + '[base]\nlink = "b"\n[[link]]\nname = "b"\nparts = ["*"]\n', "robot.name"),
+    (MINI + '[base]\nlink = "world"\n[[link]]\nname = "world"\nparts = ["*"]\n', "link[world].name"),
+    (MINI + LINK + '[[link]]\nname = "world"\n', "link[world].name"),
+])
+def test_mujoco_reserved_names_are_e105_only_when_output_enabled(tmp_path, text, where):
+    c, d = cfg(tmp_path, text)
+    assert ("E105", where) in [(i.code, i.where) for i in d.items], d.format_text()
+    msg = next(i for i in d.items if i.code == "E105" and i.where == where)
+    assert "enabled = false" in msg.hint + msg.message and "MuJoCo" in msg.message
+    c, d = cfg(tmp_path, text + "[mujoco]\nenabled = false\n")
+    assert not d.has_errors, d.format_text()
+
+
+def test_mujoco_reserved_sensor_name_world_is_e105(tmp_path):
+    c, d = cfg(tmp_path, MINI + LINK + '[[sensor]]\nname = "world"\ntype = "imu"\npart = "x"\n')
+    assert ("E105", "sensor[world].name") in [(i.code, i.where) for i in d.items], d.format_text()
+

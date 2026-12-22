@@ -131,6 +131,8 @@ parent = "arm_link"
 child = "slider_link"
 axis = "+X"
 limit = {{ lower_mm = 0, upper_mm = 50, effort = 10, velocity_mm_s = 50 }}
+[mujoco]
+enabled = false
 '''
 
 

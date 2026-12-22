@@ -217,7 +217,15 @@ def _xyz_rpy(o) -> tuple[Vec, Vec]:
 
 
 def read_urdf(path: Path) -> UrdfDoc:
-    root = ET.parse(Path(path)).getroot()
+    return _doc(ET.parse(Path(path)).getroot())
+
+
+def read_urdf_text(text: str) -> UrdfDoc:
+    """和 read_urdf 一样，但读的是内存里的文本（比如不带附加 XML 的那份 URDF）。"""
+    return _doc(ET.fromstring(text.encode("utf-8")))
+
+
+def _doc(root: ET.Element) -> UrdfDoc:
     links = [l.get("name") or "" for l in root.findall("link")]
     joints: list[UrdfJoint] = []
     for j in root.findall("joint"):

@@ -1,6 +1,6 @@
 # 检查报告：so101
 
-生成于 2026-12-16T07:01:01，furdf 0.3.0。结论：通过。
+生成于 2026-12-22T03:35:56，furdf 0.5.0。结论：通过。
 
 ## 1. 问题汇总
 
@@ -329,7 +329,7 @@
 
 ## 10. 碰撞
 
-7 个 link 带碰撞体，和显示用同一个网格。CAD 姿态下的穿插检查用了 0.32 秒。
+7 个 link 带碰撞体，和显示用同一个网格。CAD 姿态下的穿插检查用了 0.24 秒。
 
 相邻 link 的穿插（运动规划软件里可以把这些对设成不查碰撞）：
 - base — shoulder：3128 对三角形
@@ -342,8 +342,57 @@
 不相邻 link 的穿插（请核对）：
 没有。
 
-MuJoCo 会把每个网格包成凸包，夹缝会被填平，见使用说明的「碰撞体」一节。
+MuJoCo 里的情况见第 11 节。
 
-## 11. 提醒
+## 11. MuJoCo
+
+输出的文件（在输出目录里）：
+- so101.xml
+- scene.xml
+- meshes/base.stl
+- meshes/gripper.stl
+- meshes/jaw.stl
+- meshes/lower_arm.stl
+- meshes/shoulder.stl
+- meshes/upper_arm.stl
+- meshes/wrist.stl
+- meshes/collision/（409 个碰撞块，每个 link 几块见下面的表）
+
+底座：固定底座。原因：没有 footprint，按机械臂当固定底座。
+地面高度：30.09 mm（来源：网格最低点（ground = "none"，没有地面高度））。
+
+执行器：
+
+| 关节 | 类型 | kp | kv | 来源 |
+|---|---|---|---|---|
+| shoulder_pan | 位置 | 97.68 | 4.57 | 按重力算 |
+| shoulder_lift | 位置 | 83.12 | 3.798 | 按重力算 |
+| elbow_flex | 位置 | 44 | 1.747 | 按重力算 |
+| wrist_flex | 位置 | 15.06 | 0.4697 | 按重力算 |
+| wrist_roll | 位置 | 0.9877 | 0.0237 | 按重力算 |
+| gripper | 位置 | 0.4336 | 0.007735 | 按重力算 |
+
+补了最小质量的 link（质量为 0 的关节 body，补 0.001 kg）：没有需要补最小质量的 link。
+
+凸分解：CoACD 1.0.14（Python：~/.cache/furdf-coacd-venv/bin/python3），coacd_threshold = 0.05。
+
+胖度 = 碰撞块体积 / 网格体积，超过 2 的标「⚠」。
+
+| link | 块数 | 胖度 | | 丢掉的薄片 | 来源 |
+|---|---|---|---|---|---|
+| lower_arm | 32 | 1.23 |  | 0 | 缓存 |
+| upper_arm | 45 | 1.18 |  | 0 | 缓存 |
+| wrist | 77 | 1.15 |  | 0 | 缓存 |
+| shoulder | 39 | 1.13 |  | 0 | 缓存 |
+| gripper | 46 | 1.12 |  | 0 | 缓存 |
+| jaw | 37 | 1.06 |  | 0 | 缓存 |
+| base | 133 | 量不出 |  | 0 | 缓存 |
+
+合计 409 块，凸分解用了 0 秒。
+
+加载检查：
+通过（MuJoCo 4.2.0，用的 Python：~/.cache/furdf-coacd-venv/bin/python3）。网格位置和 URDF 一致（最大差 0.002 mm），2 秒仿真稳定（从 CAD 姿态和从加载状态各跑一次）。
+
+## 12. 提醒
 
 - 有 6 个活动关节，需要有人发布关节状态（I702）

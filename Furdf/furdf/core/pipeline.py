@@ -10,15 +10,15 @@ import time
 import tomllib
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import furdf
-from . import config, launcher, meshplan, model, report, resolve, sensor_lib, structure, urdf
+from . import config, decomp, launcher, meshfmt, meshplan, mjcf, mjcheck, model, report, resolve, sensor_lib, structure, urdf
 from .diag import Diagnostics, FurdfError, Level, fail
 
-STEP_ORDER = ("plan", "mesh", "model", "urdf", "preview", "fk_check", "render", "overlap", "report")
+STEP_ORDER = ("plan", "mesh", "model", "urdf", "preview", "fk_check", "render", "overlap", "decompose", "mjcf", "mujoco_check", "report")
 BLENDER_STEPS = ("mesh", "preview", "fk_check", "render", "overlap")
 LOCK_FRESH_S = 30.0
 
@@ -38,6 +38,7 @@ class BuildContext:
     diags: Diagnostics
     in_blender: bool
     progress: Callable[[str, int, int, str], None] = field(default=_noop)
+    say: Callable[[str], None] = field(default=_noop)      # 终端构建时由 cli 设成 print：只在 decompose 起一个新的子进程时说一句，别的步骤不打印
     failed_step: str | None = None
 
 
@@ -132,6 +133,14 @@ def _count_errors(diags: Diagnostics) -> int:
     return sum(1 for i in diags.items if i.level is Level.ERROR)
 
 
+def _said_before(stamp) -> Diagnostics | None:
+    """这一步上次跑时报的提示和警告：跳过时照样再说一遍，不然第二次构建看着像没有问题。戳里没有（旧版留下的）或读不了就是 None，让这一步重跑。"""
+    try:
+        return Diagnostics.from_json(stamp["diagnostics"])
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
 def _run_step(step: Step, ctx: BuildContext) -> None:
     try:
         step.run(ctx)
@@ -194,7 +203,9 @@ def run_pipeline(ctx: BuildContext, until: str | None = None, force: bool = Fals
                 break
             fp = _fingerprint([*step.inputs(ctx), furdf.__version__])  # 版本号进每一步的指纹：升级工具后全部重跑
             outs = step.outputs(ctx) if step.outputs is not None else []
-            if not force and stamps.get(name, {}).get("inputs") == fp and all(Path(p).exists() for p in outs):
+            said = _said_before(stamps.get(name))
+            if not force and said is not None and stamps[name].get("inputs") == fp and all(Path(p).exists() for p in outs):
+                ctx.diags.extend(said)
                 outer(name, i, n, "跳过：输入没变")
                 if name == "report":
                     _report_skipped(ctx)
@@ -204,7 +215,7 @@ def run_pipeline(ctx: BuildContext, until: str | None = None, force: bool = Fals
                 _outer(_name, _i - 1, n, msg)
                 _touch(lock)
 
-            before = _count_errors(ctx.diags)
+            before, told = _count_errors(ctx.diags), len(ctx.diags.items)
             ctx.progress = wrapped
             try:
                 _run_step(step, ctx)
@@ -215,11 +226,13 @@ def run_pipeline(ctx: BuildContext, until: str | None = None, force: bool = Fals
                 stamps.pop(name, None)  # 失败的步骤不留旧戳，下次一定重跑
                 _write_stamps(stamps_path, stamps)
                 break
-            stamps[name] = {"inputs": fp, "at": datetime.now().isoformat(timespec="seconds")}
+            stamps[name] = {"inputs": fp, "at": datetime.now().isoformat(timespec="seconds"), "diagnostics": ctx.diags.to_json()[told:]}
             _write_stamps(stamps_path, stamps)
             outer(name, i, n, "完成")
         if failed is None:
             return True
+        if STEP_ORDER.index("urdf") < STEP_ORDER.index(failed) < STEP_ORDER.index("mjcf"):
+            _remove_stale_mujoco(ctx)      # 兜底：URDF 步骤被跳过、后面的 Blender 步骤失败时，旧模型也不能留（URDF 重写时和凸分解开跑时已经各删过一次）
         report = _STEPS.get("report")
         if report is not None and until in (None, "report") and failed != "report":
             ctx.failed_step = failed
@@ -368,6 +381,7 @@ def _model_run(ctx: BuildContext) -> None:
 
 def _urdf_run(ctx: BuildContext) -> None:
     urdf.write_urdf(model.load_model(ctx.build_dir / "model.json"), ctx.output_dir)
+    _remove_stale_mujoco(ctx)      # URDF 刚变，MuJoCo 文件还没跟上：马上删旧的（之后被中断、被杀掉也不会留下和新 URDF 对不上的旧模型）
 
 
 def _urdf_outputs(ctx: BuildContext) -> list[Path]:
@@ -378,10 +392,258 @@ def _urdf_outputs(ctx: BuildContext) -> list[Path]:
     return [ctx.output_dir / f"{robot}.urdf"] if isinstance(robot, str) else []
 
 
+def _model_mujoco(ctx: BuildContext) -> tuple[str, bool] | None:
+    """从 model.json 里只读机器人名和 [mujoco] enabled；读不了就 None（输出表当空表，错误留给 mjcf 步骤自己报）。"""
+    try:
+        plan = json.loads((ctx.build_dir / "model.json").read_text(encoding="utf-8"))["plan"]
+        robot, mj = plan["robot"], plan.get("mujoco", {})
+        return (robot, mj.get("enabled", True) is not False) if isinstance(robot, str) and isinstance(mj, dict) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _mjcf_daes(ctx: BuildContext) -> list[Path]:
+    d = ctx.output_dir / "meshes"
+    return sorted(d.glob("*.dae")) if d.is_dir() else []
+
+
+def _mjcf_inputs(ctx: BuildContext) -> list[Path | str]:
+    return [ctx.build_dir / "model.json", ctx.build_dir / decomp.FILE_NAME, *_mjcf_daes(ctx), str(ctx.output_dir), f"stl_max_faces={mjcf.STL_MAX_FACES}",
+            f"actuator_rule={mjcf.G},{mjcf.SAG_ANGLE},{mjcf.SAG_SLIDE}", mjcf.COMPILER, mjcf.OPTION]
+
+
+def _piece_links(ctx: BuildContext, m: model.RobotModel) -> list[str]:
+    """带碰撞体的 link：配了网格的全部 link。一个 DAE 都没有（没有 Blender 的核心层构建）时是空表；只缺一部分，decompose 会对缺的那个报 E905。"""
+    names = [k.name for k in m.links if m.plan.meshes.get(k.name)]
+    return names if any((ctx.output_dir / "meshes" / f"{n}.dae").is_file() for n in names) else []
+
+
+def _decompose_links(ctx: BuildContext) -> list[str] | None:
+    """要做凸分解的 link（带碰撞体的）；MuJoCo 输出关掉、collision = false、或没有这样的 link 时返回 None；model.json 读不了也 None。"""
+    try:
+        m = model.load_model(ctx.build_dir / "model.json")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    if not m.plan.mujoco.get("enabled", True) or not m.plan.collision:
+        return None
+    names = _piece_links(ctx, m)
+    return names or None
+
+
+def _decompose_inputs(ctx: BuildContext) -> list[Path | str]:
+    names = _decompose_links(ctx)
+    base: list[Path | str] = [ctx.build_dir / "model.json"]
+    if names is None:
+        return [*base, "off"]      # 不需要凸分解：不去找 Python
+    return [*base, *(ctx.output_dir / "meshes" / f"{n}.dae" for n in names), f"coacd={decomp.find_coacd()}",
+            f"seed={decomp.SEED}", f"sliver={decomp.SLIVER_M3}", f"omp={decomp.OMP_THREADS}"]
+
+
+def _decompose_outputs(ctx: BuildContext) -> list[Path]:
+    if _decompose_links(ctx) is None:
+        return []
+    target = ctx.build_dir / decomp.FILE_NAME
+    outs = [target]
+    try:        # 缓存条目被删了就要重跑
+        rows = json.loads(target.read_text(encoding="utf-8"))["links"]
+        outs += [ctx.cache_dir / decomp.CACHE_SUBDIR / f"{r['key']}.json" for r in rows]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return outs
+
+
+def _remove_mujoco_outputs(ctx: BuildContext, m: model.RobotModel) -> None:
+    """删上次的 MuJoCo 输出。MuJoCo 输出开着：上次 mjcf.json 里列的文件，加本机器人的 <robot>.xml、scene.xml 和每个 link 的显示网格、碰撞块（它们马上要重写）；
+    用户放在同一个文件夹里的别的网格不动。关着：只删上次 mjcf.json 里列的（Furdf 自己写过的），没有 mjcf.json 就不碰输出文件夹——用户可能留着同名的自己的文件。"""
+    robot, out = m.plan.robot, ctx.output_dir
+    meshes = out / "meshes"
+    if not m.plan.mujoco.get("enabled", True):
+        for p in [*_old_mjcf_files(ctx), ctx.build_dir / "mjcf.json", ctx.build_dir / mjcheck.FILE_NAME]:
+            p.unlink(missing_ok=True)
+        try:
+            (meshes / mjcf.PIECE_DIR).rmdir()      # 空了才删
+        except OSError:
+            pass
+        return
+    stale = [out / f"{robot}.xml", out / "scene.xml", ctx.build_dir / "mjcf.json", ctx.build_dir / mjcheck.FILE_NAME, *_old_mjcf_files(ctx),
+             *(meshes / f"{k.name}.{ext}" for k in m.links for ext in ("stl", "obj"))]
+    for k in m.links:
+        stale += (meshes / mjcf.PIECE_DIR).glob(f"{k.name}.c*.stl") if (meshes / mjcf.PIECE_DIR).is_dir() else []
+    for p in stale:
+        p.unlink(missing_ok=True)
+    try:
+        (meshes / mjcf.PIECE_DIR).rmdir()      # 空了才删
+    except OSError:
+        pass
+
+
+def _remove_stale_mujoco(ctx: BuildContext) -> None:
+    try:
+        m = model.load_model(ctx.build_dir / "model.json")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return      # model.json 读不了：不知道删什么，什么都不动
+    try:
+        _remove_mujoco_outputs(ctx, m)
+    except OSError as e:
+        _report_os_error(ctx, e)
+
+
+def _decompose_run(ctx: BuildContext) -> None:
+    m = model.load_model(ctx.build_dir / "model.json")
+    if _decompose_links(ctx) is None:
+        (ctx.build_dir / decomp.FILE_NAME).unlink(missing_ok=True)
+        return
+    _remove_stale_mujoco(ctx)      # 凸分解真要跑了（网格或阈值变了），mjcf 也跟着重跑：先删旧的 MuJoCo 文件，中断后不留
+    ctx.progress("decompose", 0, 1, "凸分解碰撞体")
+    now = [""]      # 正在分的 link，「还在跑」要带上它的名字
+
+    def starting(k: int, total: int, link: str) -> None:
+        now[0] = f"凸分解 {link}（{k}/{total}）"
+        ctx.say(now[0] + "…")      # 一个 link 要跑几十秒到几分钟：终端上先说一句，不然像卡住了；走缓存的 link 不会来这里
+
+    decomp.decompose(m, ctx.output_dir, ctx.cache_dir, ctx.build_dir, ctx.diags, find=decomp.find_coacd, run=decomp.run_probe,
+                     tick=lambda: ctx.progress("decompose", 0, 1, f"{now[0]}，还在跑" if now[0] else "凸分解还在跑"),
+                     progress=lambda k, total, msg: ctx.progress("decompose", k, total, msg), starting=starting)
+    # 失败时错误已经在 diags 里
+
+
+def _mjcf_outputs(ctx: BuildContext) -> list[Path]:
+    got = _model_mujoco(ctx)
+    if got is None or not got[1]:
+        return []
+    robot = got[0]
+    default = [ctx.output_dir / f"{robot}.xml", ctx.output_dir / "scene.xml", *(p.with_suffix(".stl") for p in _mjcf_daes(ctx)), ctx.build_dir / "mjcf.json"]
+    try:        # 网格是 .stl 还是 .obj 由上次的结果决定：读 mjcf.json 里实际写出的文件；读不了就用默认清单（含 mjcf.json，于是步骤重跑）
+        files = json.loads((ctx.build_dir / "mjcf.json").read_text(encoding="utf-8"))["files"]
+        if isinstance(files, list) and files and all(isinstance(f, str) for f in files):
+            return [*(ctx.output_dir / f for f in files), ctx.build_dir / "mjcf.json"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return default
+
+
+def _old_mjcf_files(ctx: BuildContext) -> list[Path]:
+    """上次 mjcf 步骤写出的文件（读 mjcf.json 的 files）。只认输出文件夹里的相对路径：绝对路径和带 .. 的条目一律忽略。"""
+    try:
+        files = json.loads((ctx.build_dir / "mjcf.json").read_text(encoding="utf-8"))["files"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    out: list[Path] = []
+    for f in files if isinstance(files, list) else []:
+        if not isinstance(f, str) or not f or PurePosixPath(f).is_absolute() or PureWindowsPath(f).is_absolute() or ".." in PurePosixPath(f.replace("\\", "/")).parts:
+            continue
+        out.append(ctx.output_dir / f)
+    return out
+
+
+def _mjcf_run(ctx: BuildContext) -> None:
+    m = model.load_model(ctx.build_dir / "model.json")
+    robot, out = m.plan.robot, ctx.output_dir
+    _remove_mujoco_outputs(ctx, m)      # 先删旧输出（关掉 MuJoCo 输出后，旧文件不留）
+    if not m.plan.mujoco.get("enabled", True):
+        return
+    ctx.progress("mjcf", 0, 1, "写 MuJoCo 模型")
+    d = Diagnostics()
+    obj_set: set[str] = set()
+    daes = _mjcf_daes(ctx)
+    for k, p in enumerate(daes, 1):      # 一次只读一个网格（大网格有上百万个三角形）：读完立刻写，写完就丢
+        ctx.progress("mjcf", k, len(daes), f"写网格 {p.stem}（{k}/{len(daes)}）")      # 每个网格一次：刷新构建锁和心跳
+        verts, tris = meshfmt.dae_triangles(p)
+        if len(tris) > mjcf.STL_MAX_FACES:      # MuJoCo 的 STL 读取器有面数上限，超过的写 OBJ
+            obj_set.add(p.stem)
+            meshfmt.write_obj(p.with_suffix(".obj"), verts, tris)
+        else:
+            meshfmt.write_stl(p.with_suffix(".stl"), ((verts[a], verts[b], verts[c]) for a, b, c in tris))
+        del verts, tris
+    obj_links = sorted(obj_set)
+    piece_files, counts = _write_pieces(ctx, m, d) if m.plan.collision else ([], None)
+    if d.has_errors:      # 缺块（缓存条目读不了、link 没有块）：不写缺了碰撞体的模型
+        _remove_mujoco_outputs(ctx, m)
+        ctx.diags.extend(d)
+        return
+    text = mjcf.mjcf_text(m, d, obj_links=obj_links, pieces=counts)       # W902 / W904 在这里报，只此一次
+    rows = mjcf.actuator_table(m, Diagnostics())    # 同一张表再要一份，诊断丢掉
+    mins = mjcf.min_mass_links(m)
+    boxes = mjcf.link_boxes(m, out, progress=lambda name: ctx.progress("mjcf", 0, 1, f"量网格 {name}"))
+    floor_z, floor_src = mjcf.floor_height_m(m, boxes)
+    (out / f"{robot}.xml").write_text(text, encoding="utf-8")
+    (out / "scene.xml").write_text(mjcf.scene_text(m, floor_z, boxes), encoding="utf-8")
+    kind, why = mjcf.base_kind(m)
+    # 和「不带附加 XML 的 URDF」比：用户的 extra_xml 里可能写了 <link> / <joint>，那些只进 URDF，不进 MuJoCo 文件；磁盘上的 URDF 不变
+    plain = urdf.read_urdf_text(urdf.urdf_text(replace(m, plan=replace(m.plan, extra_xml=None)), out))
+    for line in mjcf.structure_diffs(mjcf.read_mjcf(out / f"{robot}.xml"), plain, mins):
+        d.error("E901", "", f"MuJoCo 模型和同次构建的 URDF 对不上：{line}", "这是 Furdf 自己的问题：把 cache/build/mjcf.json 连同这条消息一起反馈")
+    files = [f"{robot}.xml", "scene.xml", *(f"meshes/{p.stem}.{'obj' if p.stem in obj_links else 'stl'}" for p in daes), *piece_files]
+    data = {"format": "furdf.mjcf", "version": 1, "enabled": True, "base": kind, "base_reason": why, "floor_z_m": floor_z, "floor_source": floor_src,
+            "actuators": rows, "min_mass_links": mins, "files": files, "obj_links": obj_links, "diagnostics": d.to_json()}
+    ctx.build_dir.mkdir(parents=True, exist_ok=True)
+    (ctx.build_dir / "mjcf.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    ctx.diags.extend(d)
+
+
+def _write_pieces(ctx: BuildContext, m: model.RobotModel, d: Diagnostics) -> tuple[list[str], dict[str, int]]:
+    """按 decompose.json 把每个 link 的碰撞块写成 meshes/collision/<link>.c<i>.stl；返回 (文件清单（相对输出文件夹）, link -> 块数)。"""
+    try:
+        rows = {r["link"]: r["key"] for r in json.loads((ctx.build_dir / decomp.FILE_NAME).read_text(encoding="utf-8"))["links"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        rows = {}
+    files: list[str] = []
+    counts: dict[str, int] = {}
+    for name in _piece_links(ctx, m):
+        pieces = []
+        if name in rows:
+            try:
+                pieces = decomp.load_pieces(ctx.cache_dir, rows[name])
+            except ValueError as e:      # 缓存条目坏了：报出来，并删掉它，下次构建 decompose 会重算
+                d.error("E701", "", str(e), "重新构建一次")
+                (ctx.cache_dir / decomp.CACHE_SUBDIR / f"{rows[name]}.json").unlink(missing_ok=True)
+                continue
+        counts[name] = len(pieces)
+        if not pieces:
+            d.error("E901", "", f"MuJoCo 模型和同次构建的 URDF 对不上：{name} 没有碰撞块", "这是 Furdf 自己的问题：把 cache/build/decompose.json 连同这条消息一起反馈")
+        for i, (verts, tris) in enumerate(pieces):
+            rel = mjcf.piece_file(name, i)
+            path = ctx.output_dir / "meshes" / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            meshfmt.write_stl(path, ((verts[a], verts[b], verts[c]) for a, b, c in tris))
+            files.append(f"meshes/{rel}")
+    return files, counts
+
+
+def _mc_inputs(ctx: BuildContext) -> list[Path | str]:
+    got = _model_mujoco(ctx)
+    base: list[Path | str] = [ctx.build_dir / "model.json"]
+    if got is None or not got[1]:
+        return [*base, "disabled"]      # 关掉 MuJoCo 输出：不去找 Python
+    meshes = ctx.output_dir / "meshes"
+    grids = sorted([*meshes.glob("*.stl"), *meshes.glob("*.obj"), *meshes.glob(f"{mjcf.PIECE_DIR}/*.stl")]) if meshes.is_dir() else []
+    return [*base, ctx.output_dir / f"{got[0]}.xml", ctx.output_dir / "scene.xml", *grids, f"python={mjcheck.find_python()}"]   # 装上 mujoco 后指纹变，自动补做
+
+
+def _mc_outputs(ctx: BuildContext) -> list[Path]:
+    got = _model_mujoco(ctx)
+    return [] if got is None or not got[1] else [ctx.build_dir / mjcheck.FILE_NAME]
+
+
+def _mc_run(ctx: BuildContext) -> None:
+    (ctx.build_dir / mjcheck.FILE_NAME).unlink(missing_ok=True)     # 先删旧结果：关掉 MuJoCo 输出后不留
+    m = model.load_model(ctx.build_dir / "model.json")
+    if not m.plan.mujoco.get("enabled", True):
+        return
+    try:      # 凸分解用的那个 Python：没找到 mujoco 时，安装命令点名它
+        prefer = json.loads((ctx.build_dir / decomp.FILE_NAME).read_text(encoding="utf-8"))["python"][0]
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        prefer = None      # collision = false 时没有这个文件
+    ctx.progress("mujoco_check", 0, 1, "用 MuJoCo 加载检查")
+    mjcheck.run_check(m, ctx.output_dir, ctx.build_dir, ctx.diags, find=mjcheck.find_python, prefer=prefer,
+                      tick=lambda: ctx.progress("mujoco_check", 0, 1, "MuJoCo 检查还在跑"))      # 子进程跑几十秒时，靠它刷新构建锁和心跳
+
+
 def _report_inputs(ctx: BuildContext) -> list[Path | str]:
     renders = ctx.output_dir / "renders"
     names = sorted(p.name for p in renders.glob("*.png")) if renders.is_dir() else []
-    return [ctx.build_dir / "model.json", ctx.build_dir / "mesh_stats.json", ctx.build_dir / "fk_check.json", ctx.build_dir / "overlap.json", "\n".join(names)]
+    return [ctx.build_dir / "model.json", ctx.build_dir / "mesh_stats.json", ctx.build_dir / "fk_check.json", ctx.build_dir / "overlap.json",
+            ctx.build_dir / "mjcf.json", ctx.build_dir / decomp.FILE_NAME, ctx.build_dir / mjcheck.FILE_NAME, "\n".join(names)]
 
 
 def _report_run(ctx: BuildContext) -> None:
@@ -417,5 +679,8 @@ def register_core_steps() -> None:
     register(Step("model", _model_run, lambda c: [c.build_dir / "plan.json", c.build_dir / "mesh_stats.json"], False,
                   lambda c: [c.build_dir / "model.json"]))
     register(Step("urdf", _urdf_run, lambda c: [c.build_dir / "model.json", str(c.output_dir)], False, _urdf_outputs))
+    register(Step("decompose", _decompose_run, _decompose_inputs, False, _decompose_outputs))
+    register(Step("mjcf", _mjcf_run, _mjcf_inputs, False, _mjcf_outputs))
+    register(Step("mujoco_check", _mc_run, _mc_inputs, False, _mc_outputs))
 
     register(Step("report", _report_run, _report_inputs, False, lambda c: [c.output_dir / "report.md", c.output_dir / "report.json"]))
