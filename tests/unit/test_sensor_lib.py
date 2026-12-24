@@ -2,14 +2,15 @@ import dataclasses
 import math
 import re
 import pytest
-from fakes.scenes.builder import SceneBuilder, box
+from fakes.scenes.builder import SceneBuilder, box, cyl
 from fakes.scenes.library import add_lidar
-from furdf.core import sensor_lib
+from furdf.core import fill, sensor_lib
 from furdf.core.diag import Diagnostics
 from furdf.core.sensor_lib import ExtraFrame, check_entry_use, check_orientation, check_shell, expand_extra_frames, load_library
 from furdf.core.structure import Target
 from furdf.core.vec import Frame
-from helpers.build import BUILTIN
+from helpers.build import BUILTIN, MINI, plan_of
+from helpers.geom import near
 
 def entry(): return load_library(BUILTIN, None, Diagnostics())["livox_mid360"]
 
@@ -19,7 +20,7 @@ def test_builtin_entry_matches_the_manual():
     assert e.offset == ((0.0, 0.0, 47.0), (0.0, 0.0, 0.0)) and e.extra_frames == (ExtraFrame("imu", (11.0, 23.29, -44.12), (0.0, 0.0, 0.0)),)
     assert e.origin == {"feature": "bbox_center", "bbox_face": "-y", "bbox_about": "largest_cylinder"} and e.shell_about == "largest_cylinder" and e.axes["keep"] == "z" and "v1.2" in e.manual
     assert e.path == BUILTIN / "livox_mid360.toml" and e.part_hints[0] == "MID-360*" and e.z_along_origin_face is True
-    assert sorted(p.name for p in BUILTIN.iterdir()) == ["livox_mid360.toml"], "内置库第一版只放 Mid-360；要加先问用户"
+    assert sorted(p.name for p in BUILTIN.iterdir()) == ["livox_avia.toml", "livox_mid360.toml", "livox_mid360s.toml"]
 
 def test_local_overrides_builtin_and_bad_files_are_E604(tmp_path):
     loc = tmp_path / "sensors"; loc.mkdir(); src = (BUILTIN / "livox_mid360.toml").read_text(encoding="utf-8")
@@ -28,12 +29,12 @@ def test_local_overrides_builtin_and_bad_files_are_E604(tmp_path):
     (loc / "broken.toml").write_text('name = "broken"\nstatus = "verified"\n', encoding="utf-8")  # 缺 origin、axes
     (loc / "wrong_name.toml").write_text(src, encoding="utf-8")  # name 和文件名不一致
     d = Diagnostics(); lib = load_library(BUILTIN, loc, d)
-    assert sorted(lib) == ["livox_mid360", "my_cam"] and lib["livox_mid360"].path.parent == loc and lib["livox_mid360"].status == "unverified"
+    assert sorted(lib) == ["livox_avia", "livox_mid360", "livox_mid360s", "my_cam"] and lib["livox_mid360"].path.parent == loc and lib["livox_mid360"].status == "unverified"
     assert d.codes() == ["E604", "E604"] and all(".toml" in x.message for x in d.items)
     (loc / "gbk.toml").write_bytes(b'name = "gbk"\nmanual = "\xff\xfe\x80"\n')  # 非 UTF-8
     (loc / "syntax.toml").write_text("name = = 1", encoding="utf-8"); (loc / "dir.toml").mkdir()  # 语法错、读不了
     d = Diagnostics(); lib = load_library(BUILTIN, loc, d)
-    assert sorted(lib) == ["livox_mid360", "my_cam"] and d.codes() == ["E604"] * 5
+    assert sorted(lib) == ["livox_avia", "livox_mid360", "livox_mid360s", "my_cam"] and d.codes() == ["E604"] * 5
     assert {x.where for x in d.items} == {"broken.toml", "wrong_name.toml", "gbk.toml", "syntax.toml", "dir.toml"}
     (loc / "no_about.toml").write_text(src.replace('name = "livox_mid360"', 'name = "no_about"').replace('about = "largest_cylinder"', "", 1), encoding="utf-8")
     (loc / "bad_about.toml").write_text(src.replace('name = "livox_mid360"', 'name = "bad_about"').replace('about = "largest_cylinder"', 'about = "bbox"', 1), encoding="utf-8")
@@ -79,3 +80,76 @@ def test_bad_mass_fields_skip_the_entry(tmp_path, extra):
     (local / "livox_mid360.toml").write_text(extra + base, encoding="utf-8")
     d = Diagnostics(); lib = sensor_lib.load_library(BUILTIN, local, d)
     assert "E604" in d.codes() and lib["livox_mid360"].mass_g == 265.0     # 坏的本地条目被跳过，留下内置的
+
+
+def test_builtin_mid360s_and_avia_resolve_to_manual_frames(tmp_path):
+    lib = load_library(BUILTIN, None, Diagnostics())
+    assert lib["livox_mid360s"].status == "verified" and lib["livox_mid360s"].mass_g == 265.0
+    assert isinstance(lib["livox_mid360s"].mass_source, str) and "265 g" in lib["livox_mid360s"].mass_source
+    assert lib["livox_avia"].status == "verified" and lib["livox_avia"].mass_g == 498.0
+    assert isinstance(lib["livox_avia"].mass_source, str) and "498 g" in lib["livox_avia"].mass_source
+
+    # 按官方 STEP 真实包围盒、最大圆柱与接插件子零件构造 MID-360S_ASM
+    b_s = SceneBuilder("mid360s_scene")
+    b_s.place(b_s.component("Deck", [box((300, 300, 10))]))
+    asm_s = b_s.place(b_s.component("MID-360S_ASM"))
+    b_s.place(b_s.component("OUT_SHELL", [
+        box((64.886, 60.0, 64.886), center=(0.0, 4.083, 0.0), name="外壳"),
+        cyl(25.5, 4.49, axis="y", center=(0.0, 10.341, 0.0), name="顶盖"),
+    ]), parent=asm_s)
+    b_s.place(b_s.component("HANGCHA_ASM_15_ASM", [
+        box((11.8, 12.309, 20.0), center=(5.9, 0.0, 0.0), name="航插"),
+    ]), parent=asm_s, xyz=(26.5, -8.667, 0.0))
+    s_mid = b_s.build()
+    assert near(s_mid.local_bbox(Target(asm_s, None))[0], (-32.443, -25.917, -32.443), 1e-6)
+    assert near(s_mid.local_bbox(Target(asm_s, None))[1], (38.3, 34.083, 32.443), 1e-6)
+
+    cfg_s = MINI + (
+        '[base]\nlink = "base_link"\n[[link]]\nname = "base_link"\nparts = ["Deck"]\n'
+        '[[sensor]]\nname = "lidar_link"\nparent = "base_link"\npart = "MID-360S_ASM"\ntype = "livox_mid360s"\n'
+    )
+    dir_s = tmp_path / "mid360s"; dir_s.mkdir()
+    r_s, d_s = plan_of(dir_s, s_mid, cfg_s)
+    assert r_s is not None and not [c for c in d_s.codes() if c[0] in "EW" and c != "W803"]
+    links_s = {l.name: l for l in r_s.plan.links}
+    f_s = links_s["lidar_link"].cad_frame
+    assert near(f_s.origin, (0.0, 21.083, 0.0), 1e-6)
+    assert near(f_s.x, (-1.0, 0.0, 0.0), 1e-12) and near(f_s.y, (0.0, 0.0, 1.0), 1e-12) and near(f_s.z, (0.0, 1.0, 0.0), 1e-12)
+    assert near(links_s["lidar_imu_link"].cad_frame.origin, (-11.0, -23.037, 23.29), 1e-6)
+    cands_s = fill.sensor_candidates(s_mid, lib)
+    assert [(c["path"][-1], c["type"], c["size_ok"]) for c in cands_s] == [
+        ("MID-360S_ASM:1", "livox_mid360", True),
+        ("MID-360S_ASM:1", "livox_mid360s", True),
+    ]
+
+    # 按官方 STEP 真实包围盒、侧面圆柱与外层/FOV 结构构造 LIVOX_AVIA
+    b_a = SceneBuilder("avia_scene")
+    b_a.place(b_a.component("Deck", [box((300, 300, 10))]))
+    asm_a = b_a.place(b_a.component("LIVOX_AVIA_ASM"))
+    avia = b_a.place(b_a.component("LIVOX_AVIA", [
+        box((91.0, 64.8, 75.55), center=(65.3, 48.3, -31.325), name="机身"),
+        cyl(13.5, 2.1, axis="z", center=(97.3, 47.8, -5.10), name="接插件"),  # STEP 圆柱起点 -6.21、t=[0.06, 2.16] 的中点
+    ]), parent=asm_a)
+    b_a.place(b_a.component("LIVOX_AVIA_FOV", [
+        box((1316.937, 0.001, 1123.13), center=(0.0005, 0.0, -555.235), name="视场"),
+    ]), parent=asm_a)
+    s_avia = b_a.build()
+    assert near(s_avia.local_bbox(Target(avia, None))[0], (19.8, 15.9, -69.1), 1e-6)
+    assert near(s_avia.local_bbox(Target(avia, None))[1], (110.8, 80.7, 6.45), 1e-6)
+
+    cfg_a = MINI + (
+        'exclude = ["LIVOX_AVIA_FOV"]\n'
+        '[base]\nlink = "base_link"\n[[link]]\nname = "base_link"\nparts = ["Deck"]\n'
+        '[[sensor]]\nname = "lidar_link"\nparent = "base_link"\npart = "LIVOX_AVIA"\ntype = "livox_avia"\n'
+    )
+    dir_a = tmp_path / "avia"; dir_a.mkdir()
+    r_a, d_a = plan_of(dir_a, s_avia, cfg_a)
+    assert r_a is not None and not [c for c in d_a.codes() if c[0] in "EW" and c != "W803"]
+    links_a = {l.name: l for l in r_a.plan.links}
+    f_a = links_a["lidar_link"].cad_frame
+    assert near(f_a.origin, (19.8, 48.3, -38.5), 1e-6)
+    assert near(f_a.x, (-1.0, 0.0, 0.0), 1e-12) and near(f_a.y, (0.0, 0.0, 1.0), 1e-12) and near(f_a.z, (0.0, 1.0, 0.0), 1e-12)
+    assert near(links_a["lidar_imu_link"].cad_frame.origin, (61.45, 76.7, -61.76), 1e-6)
+    cands_a = fill.sensor_candidates(s_avia, lib)
+    assert [(c["path"][-1], c["type"], c["size_ok"]) for c in cands_a] == [("LIVOX_AVIA:1", "livox_avia", True)]
+    assert {c["path"][-1] for c in cands_a}.isdisjoint({"LIVOX_AVIA_ASM:1", "LIVOX_AVIA_FOV:1"})

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import re
 import xml.etree.ElementTree as ET
 from collections.abc import Collection, Mapping
 from dataclasses import replace
@@ -308,14 +309,26 @@ def _actuator_xml(rows: list[dict]) -> str:
     return out + "  </actuator>\n"
 
 
-def _is_camera(k: LinkModel) -> bool:
-    return "camera" in k.name.lower() or "camera" in (k.sensor_type or "").lower()
+_MOUNT_TOKENS = frozenset({"mount", "bracket", "holder", "plate", "stand", "support"})
 
 
-def _is_site(k: LinkModel) -> bool:
-    """写 site 的 link：有 sensor_type 的传感器、纯坐标系 link（frame_only，footprint 除外；传感器的附加坐标系也是这种）、名字含 camera 的。
+def _is_camera(k: LinkModel, joint: JointModel | None = None) -> bool:
+    low = k.name.lower()
+    tokens = set(re.split(r"[^a-z]+", low))
+    if "camera" not in (k.sensor_type or "").lower() and "imu" in tokens:
+        return False
+    if k.sensor_type is None:
+        if tokens & _MOUNT_TOKENS:
+            return False
+        if joint is not None and joint.type != "fixed" and not k.frame_only:
+            return False
+    return "camera" in low or "camera" in (k.sensor_type or "").lower()
+
+
+def _is_site(k: LinkModel, joint: JointModel | None = None) -> bool:
+    """写 site 的 link：有 sensor_type 的传感器、纯坐标系 link（frame_only，footprint 除外；传感器的附加坐标系也是这种）、通过 _is_camera 的相机 link。
     留下的缺口：有零件、没写 type、名字里也没有 camera 的自写传感器，模型里和普通 link 分不开，得不到 site。"""
-    return k.sensor_type is not None or (k.frame_only and k.name != FOOTPRINT_LINK) or "camera" in k.name.lower()
+    return k.sensor_type is not None or (k.frame_only and k.name != FOOTPRINT_LINK) or _is_camera(k, joint)
 
 
 def _joint_xml(j: JointModel, armature: float | None = None) -> str:
@@ -357,9 +370,9 @@ def _body(model: RobotModel, k: LinkModel, joint: JointModel | None, kids: dict,
         if split:
             for i in range(pieces.get(k.name, 0)):
                 out += f'{ind}  <geom type="mesh" mesh={_q(piece_name(k.name, i))} rgba="{rgba}" {pose} group="3"{massless}/>\n'
-    if _is_site(k):
+    if _is_site(k, joint):
         out += f'{ind}  <site name={_q(k.name + "_site")} pos="0 0 0"/>\n'
-        if _is_camera(k):   # 光学系（Z 朝前、Y 朝下）→ MuJoCo 相机（看 −Z、上 +Y）：绕 X 转 π
+        if _is_camera(k, joint):   # 光学系（Z 朝前、Y 朝下）→ MuJoCo 相机（看 −Z、上 +Y）：绕 X 转 π
             out += f'{ind}  <camera name={_q(k.name + "_cam")} pos="0 0 0" euler="{_ang(math.pi)} 0 0"/>\n'
     for j in kids.get(k.name, ()):
         out += _body(model, links[j.child], j, kids, links, mins, free, diags, depth + 1, pieces, arms)

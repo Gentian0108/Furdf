@@ -63,8 +63,8 @@ class JointType(Kind):
         if lower > upper:
             diags.error("E111", where, "下限比上限大")
             return None
-        if (effort is not None and effort < 0) or (velocity is not None and velocity < 0):
-            diags.error("E111", where, "最大力和最大速度不能是负数")
+        if (effort is not None and effort <= 0) or (velocity is not None and velocity <= 0):
+            diags.error("E111", where, "最大力和最大速度必须大于 0")
             return None
         placeholder = effort is None or velocity is None
         if placeholder and not motor:     # 写了 motor 的关节缺的值由型号补

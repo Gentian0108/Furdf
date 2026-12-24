@@ -9,13 +9,13 @@ import os
 import time
 import tomllib
 import xml.etree.ElementTree as ET
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import furdf
-from . import config, decomp, launcher, meshfmt, meshplan, mjcf, mjcheck, model, motor_lib, names, report, resolve, sensor_lib, structure, urdf
+from . import config, decomp, launcher, meshfmt, meshplan, mjcf, mjcheck, model, motor_lib, names, report, resolve, sensor_lib, structure, tree, urdf
 from .diag import Diagnostics, FurdfError, Level, fail
 
 STEP_ORDER = ("plan", "mesh", "model", "urdf", "preview", "fk_check", "render", "overlap", "decompose", "mjcf", "mujoco_check", "report")
@@ -297,22 +297,79 @@ def read_extra_xml(path: Path, diags: Diagnostics) -> str | None:
     return text
 
 
-def check_extra_joints(text: str, links: Collection[str], diags: Diagnostics) -> bool:
-    """附加 XML 最外层的 <joint>，两端必须是机器人的 link 或附加 XML 自己带的 <link>；写错了报 E802 返回 False。
+def check_extra_joints(text: str, links: Collection[str], diags: Diagnostics, *, joints: Collection[str] = (),
+                       edges: Sequence[tuple[str, str]] = ()) -> bool:
+    """检查附加 XML 最外层的 <link> 和 <joint>：名称缺失或重名、端点不存在、自环、双父关节或成环都报 E802 并返回 False。
     更里层的同名标签（插件参数之类）不是关节定义，不看。text 是 read_extra_xml 读过的原文。"""
     root = _wrap_extra(text)
-    known = list(dict.fromkeys([*links, *(x.get("name") for x in root.findall("link") if x.get("name"))]))
+    known = list(dict.fromkeys(links))
+    seen_links = set(known)
+    extra_links: set[str] = set()
     ok = True
+    for link_el in root.findall("link"):
+        name = link_el.get("name")
+        if not name or not name.strip():
+            diags.error("E802", "robot.extra_xml", "附加 XML 里的 <link> 缺 name 属性", "给这个 <link> 写一个唯一的 name")
+            ok = False
+        elif name in seen_links:
+            who = "附加 XML 前面的 <link>" if name in extra_links else "机器人的 link"
+            diags.error("E802", "robot.extra_xml", f"附加 XML 里的 <link name=\"{name}\"/> 与{who}重名", "换一个不重名的 link 名")
+            ok = False
+        else:
+            seen_links.add(name)
+            extra_links.add(name)
+            known.append(name)
+    seen_joints = set(joints)
+    extra_joints: set[str] = set()
+    robot_children = {child for _, child in edges}
+    extra_parents: dict[str, str] = {}
+    extra_edges: list[tuple[str, str]] = []
     for joint in root.findall("joint"):
+        jname = joint.get("name")
+        jlabel = jname or ""
+        if not jname or not jname.strip():
+            diags.error("E802", "robot.extra_xml", "附加 XML 里的 <joint> 缺 name 属性", "给这个 <joint> 写一个唯一的 name")
+            ok = False
+        elif jname in seen_joints:
+            who = "附加 XML 前面的 <joint>" if jname in extra_joints else "机器人的关节"
+            diags.error("E802", "robot.extra_xml", f"附加 XML 里的关节「{jname}」与{who}重名", "换一个不重名的关节名")
+            ok = False
+        else:
+            seen_joints.add(jname)
+            extra_joints.add(jname)
+        ends: dict[str, str] = {}
+        ends_ok = True
         for tag in ("parent", "child"):
             end = joint.find(tag)
             link = None if end is None else end.get("link")
-            if link in known:
+            if link in seen_links:
+                ends[tag] = link
                 continue
             what = f"没写 <{tag} link=\"…\"/>" if link is None else f"的 <{tag}> 写的 link「{link}」不存在"
             near = names.similar(link, known) if link else []
             hint = f"是不是想写：{'、'.join(near)}" if near else f"可以用的 link：{'、'.join(known[:10])}" + (f" 等 {len(known)} 个" if len(known) > 10 else "")
-            diags.error("E802", "robot.extra_xml", f"附加 XML 里的关节「{joint.get('name', '')}」{what}", hint)
+            diags.error("E802", "robot.extra_xml", f"附加 XML 里的关节「{jlabel}」{what}", hint)
+            ok = False
+            ends_ok = False
+        if not ends_ok:
+            continue
+        parent, child = ends["parent"], ends["child"]
+        if parent == child:
+            diags.error("E802", "robot.extra_xml", f"附加 XML 里的关节「{jlabel}」是自环：parent 和 child 都是「{parent}」", "把 parent 和 child 改成两个不同的 link")
+            ok = False
+        elif child in robot_children:
+            diags.error("E802", "robot.extra_xml", f"附加 XML 里的关节「{jlabel}」把已有父关节的 link「{child}」又设为 child", "URDF 只能表达树：每个 link 只能有一个父关节")
+            ok = False
+        elif child in extra_parents:
+            diags.error("E802", "robot.extra_xml", f"附加 XML 里的关节「{jlabel}」和「{extra_parents[child]}」的 child 都是「{child}」", "URDF 只能表达树：每个 link 只能有一个父关节")
+            ok = False
+        else:
+            extra_parents[child] = jlabel
+            extra_edges.append((parent, child))
+    if extra_edges:
+        cycle = tree.find_cycle([*edges, *extra_edges])
+        if cycle:
+            diags.error("E802", "robot.extra_xml", f"附加 XML 的关节形成了环：{' → '.join(cycle)}", "URDF 只能表达树：去掉成环的那个关节")
             ok = False
     return ok
 
@@ -354,7 +411,13 @@ def _plan_body(ctx: BuildContext, d: Diagnostics) -> None:
         plan.extra_xml = read_extra_xml(Path(cfg.robot.extra_xml), d)
         if plan.extra_xml is None:
             return
-        if not check_extra_joints(plan.extra_xml, [x.name for x in plan.links] + (["base_footprint"] if plan.footprint else []), d):
+        if not check_extra_joints(
+            plan.extra_xml,
+            [x.name for x in plan.links] + ([config.FOOTPRINT_LINK] if plan.footprint else []),
+            d,
+            joints=[j.name for j in plan.joints] + ([config.FOOTPRINT_JOINT] if plan.footprint else []),
+            edges=([(config.FOOTPRINT_LINK, plan.base_link)] if plan.footprint else []) + [(j.parent, j.child) for j in plan.joints],
+        ):
             return
     meshes_dir = ctx.cache_dir / "meshes"
     if (meshes_dir / "manifest.jsonl").exists() or (meshes_dir / "export.json").exists():
@@ -523,7 +586,7 @@ def _decompose_run(ctx: BuildContext) -> None:
         return
     _remove_stale_mujoco(ctx)      # 凸分解真要跑了（网格或阈值变了），mjcf 也跟着重跑：先删旧的 MuJoCo 文件，中断后不留
     ctx.progress("decompose", 0, 1, "凸分解碰撞体")
-    now = [""]      # 正在分的 link，「还在跑」要带上它的名字
+    now = [""]      # 最近启动的 link，「还在跑」要带上它的名字；starting 和 tick 由 decomp 的锁串行调用
 
     def starting(k: int, total: int, link: str) -> None:
         now[0] = f"凸分解 {link}（{k}/{total}）"

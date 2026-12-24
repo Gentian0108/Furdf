@@ -191,3 +191,52 @@ def test_fingerprint_ignores_phys():
     b, c = _one_box_scene(); d = b.to_dict(); before = structure.fingerprint(d)
     d["components"][c]["bodies"][0]["phys"]["mass_kg"] = 99.0
     assert structure.fingerprint(d) == before
+
+
+def test_largest_cylinders_prefilter_matches_full_merge(monkeypatch):
+    sb = SceneBuilder("筛")
+    small = [cyl(1.5 + 1.5 * k / 199, 10, center=(k * 5.0, 0, 0), name=f"s{k}") for k in range(200)]
+    big_bodies = [
+        *small[:100],
+        cyl(20.004, 10, axis="z", center=(0, 0, 5), name="half_a"),
+        cyl(19.997, 10, axis="z", center=(0, 0, -5), name="half_b"),
+        cyl(19.996, 10, axis="z", center=(100, 0, 0), name="tie"),
+        *small[100:],
+    ]
+    stair_bodies = [
+        *small[:100],
+        cyl(19.991, 10, axis="z", center=(0, 0, 5), name="w"),
+        cyl(20.000, 10, axis="z", center=(0, 0, -5), name="c_top"),
+        cyl(19.969, 10, axis="z", center=(100, 0, 0), name="z"),
+        cyl(19.978, 10, axis="z", center=(100, 0, 10), name="x"),
+        cyl(19.982, 10, axis="z", center=(100, 0, 20), name="y"),
+        *small[100:],
+    ]
+    sb.place(sb.component("大件", big_bodies))
+    sb.place(sb.component("无圆柱", [box((10, 10, 10))]))
+    sb.place(sb.component("阶梯", stair_bodies))
+    s = sb.build()
+
+    def full_ref(target):
+        full = sorted(structure.merge_cylinders(s.cylinders(target, merged=False)), key=lambda c: -c.radius)
+        return [c for c in full if full[0].radius - c.radius < structure.TIE_TOL]
+
+    ref = full_ref(Target(1, None))
+    stair_ref = full_ref(Target(3, None))
+    assert len(ref) == 2
+    assert [c.radius for c in stair_ref] == [19.991, 19.982]
+
+    real = structure.merge_cylinders
+    seen = []
+
+    def spy(cyls):
+        seen.append(len(cyls))
+        return real(cyls)
+
+    monkeypatch.setattr(structure, "merge_cylinders", spy)
+    assert s.largest_cylinders(Target(1, None)) == ref
+    assert len(seen) == 1 and seen[0] <= 4
+    assert s.largest_cylinders(Target(2, None)) == []
+    assert len(seen) == 1
+    assert s.largest_cylinders(Target(3, None)) == stair_ref
+    assert seen == [3, 5]

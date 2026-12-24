@@ -896,10 +896,7 @@ kp = 12.0
 
 ## 传感器库
 
-`[[sensor]]` 里 `type` 可以写下面这些名字（工作文件夹的 `sensors/` 里的本地条目也算）。写了 `type` 就必须写 `part`，指到传感器零件。
-
-- `livox_mid360`（verified）：零件名形如 MID-360*、Mid-360*、mid-360*，外壳 65.0 × 65.0 × 60.0 mm（±3.0）
-  - 依据：Livox Mid-360 用户手册 v1.0 / v1.2：印刷页 9、19（点云原点 O 在底面上方 47.0 mm），第 15 页（IMU 在 O 系的位置）
+`[[sensor]]` 的 `type` 可以写（本地 `sensors/` 里的条目也算；写了 `type` 必填 `part`）：`livox_avia`、`livox_mid360`、`livox_mid360s`
 
 ## 电机库
 

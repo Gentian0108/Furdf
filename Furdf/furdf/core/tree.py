@@ -156,3 +156,44 @@ def adjacent_pairs(joints: Sequence[JointModel], meshed_links: Collection[str]) 
             seen.add(up)
             up = parent.get(up)
     return out
+
+
+def find_cycle(edges: Sequence[tuple[str, str]]) -> list[str]:
+    """在有向边 (parent, child) 里找环；有环按输入顺序确定性返回首条闭环如 ["a", "b", "a"]，无环返回 []。"""
+    children: dict[str, list[str]] = {}
+    nodes: list[str] = []
+    seen_nodes: set[str] = set()
+    for parent, child in edges:
+        children.setdefault(parent, []).append(child)
+        for node in (parent, child):
+            if node not in seen_nodes:
+                seen_nodes.add(node)
+                nodes.append(node)
+    color: dict[str, int] = {}  # 未访=absent，1=栈中，2=已完成
+    for start in nodes:
+        if color.get(start, 0) != 0:
+            continue
+        color[start] = 1
+        path = [start]
+        pos = {start: 0}
+        frames = [(start, 0)]
+        while frames:
+            u, idx = frames[-1]
+            kids = children.get(u, ())
+            if idx >= len(kids):
+                frames.pop()
+                path.pop()
+                pos.pop(u)
+                color[u] = 2
+                continue
+            frames[-1] = (u, idx + 1)
+            v = kids[idx]
+            state = color.get(v, 0)
+            if state == 1:
+                return [*path[pos[v]:], v]
+            if state == 0:
+                color[v] = 1
+                pos[v] = len(path)
+                path.append(v)
+                frames.append((v, 0))
+    return []

@@ -347,7 +347,7 @@ def _sensor_lines(sensors: list[dict]) -> list[str]:
     return lines
 
 
-def structure_text(structure: Structure, front: Vec | None, up: Vec | None, clues: dict, library: dict[str, SensorEntry]) -> str:
+def _render_structure(structure: Structure, front: Vec | None, up: Vec | None, joint_lines: list[str], sensor_lines: list[str]) -> str:
     insts = structure.instances[1:]
     comps = {i.component for i in insts}
     bodies = sum(len(structure.components[c].bodies) for c in comps)
@@ -359,11 +359,17 @@ def structure_text(structure: Structure, front: Vec | None, up: Vec | None, clue
              "", "## 零件树"]
     lines += tree_lines(structure, front, up)
     lines += ["", "## 候选关节轴"]
-    joints = joint_candidates(structure, clues)
-    lines += _joint_lines(joints, coaxial_units(structure, joints)) or ["（没有）"]
+    lines += joint_lines or ["（没有）"]
     lines += ["", "## 候选传感器"]
-    lines += _sensor_lines(sensor_candidates(structure, library)) or ["（没有）"]
+    lines += sensor_lines or ["（没有）"]
     return "\n".join(lines) + "\n"
+
+
+def structure_text(structure: Structure, front: Vec | None, up: Vec | None, clues: dict, library: dict[str, SensorEntry]) -> str:
+    joints = joint_candidates(structure, clues)
+    joint_lines = _joint_lines(joints, coaxial_units(structure, joints))
+    sensor_lines = _sensor_lines(sensor_candidates(structure, library))
+    return _render_structure(structure, front, up, joint_lines, sensor_lines)
 
 
 # ---------------------------------------------------------------- 线索词、格式说明、提示词包
@@ -384,16 +390,9 @@ def load_clues(tool_dir: Path) -> dict:
 
 
 def _library_text(library: dict[str, SensorEntry]) -> str:
-    lines = ["## 传感器库", "", "`[[sensor]]` 里 `type` 可以写下面这些名字（工作文件夹的 `sensors/` 里的本地条目也算）。写了 `type` 就必须写 `part`，指到传感器零件。", ""]
-    for key in sorted(library):
-        e = library[key]
-        size = "" if e.shell_size_mm is None else "，外壳 " + " × ".join(_n(v) for v in e.shell_size_mm) + f" mm（±{_n(e.shell_tol_mm)}）"
-        lines.append(f"- `{key}`（{e.status}）：零件名形如 {'、'.join(e.part_hints) or '（未写）'}{size}")
-        if e.manual:
-            lines.append(f"  - 依据：{e.manual}")
-    if not library:
-        lines.append("（没有条目）")
-    return "\n".join(lines)
+    """只列型号名（没核实的标出来）；零件匹配和外壳核对已经在「候选传感器」里做好了，这里不重复列。"""
+    names = "、".join(f"`{k}`" + ("" if library[k].status == "verified" else "（没核实）") for k in sorted(library))
+    return "## 传感器库\n\n" + (f"`[[sensor]]` 的 `type` 可以写（本地 `sensors/` 里的条目也算；写了 `type` 必填 `part`）：{names}" if names else "（没有条目）")
 
 
 def _motor_text(motors: dict[str, MotorEntry]) -> str:
@@ -420,19 +419,14 @@ def _candidate_block(title: str, lines: list[str], cap: int | None) -> str:
     return "\n".join([f"## {title}", *body])
 
 
-def prompt_pack(structure: Structure, tool_dir: Path, library: dict[str, SensorEntry], max_chars: int,
-                motors: dict[str, MotorEntry] | None = None) -> str:
-    """提示词包：规则 + 格式说明 + 候选 + 零件树。前两块固定；零件树从级别 0 试到 4，取第一个放得下的。"""
+def _render_prompt(structure: Structure, tool_dir: Path, fmt_text: str, joint_found: list[dict], sensor_found: list[dict],
+                   joint_lines: list[str], sensor_lines: list[str], max_chars: int) -> str:
     rules = (Path(tool_dir) / "spec" / "prompt_rules.md").read_text(encoding="utf-8").strip()
-    fixed = [rules, format_text(tool_dir, library, motors).strip()]
-    joint_found = joint_candidates(structure, load_clues(tool_dir))
-    sensor_found = sensor_candidates(structure, library)
-    joints = _joint_lines(joint_found, coaxial_units(structure, joint_found))
-    sensors = _sensor_lines(sensor_found)
+    fixed = [rules, fmt_text.strip()]
     keep = frozenset(c["instance"] for c in joint_found + sensor_found)
 
     def pack(cap: int | None, tree: list[str]) -> str:
-        blocks = fixed + [_candidate_block("候选关节轴", joints, cap), _candidate_block("候选传感器", sensors, cap), "\n".join(["## 零件树", *tree])]
+        blocks = fixed + [_candidate_block("候选关节轴", joint_lines, cap), _candidate_block("候选传感器", sensor_lines, cap), "\n".join(["## 零件树", *tree])]
         return "\n\n".join(blocks) + "\n"
 
     for level in range(5):
@@ -443,6 +437,17 @@ def prompt_pack(structure: Structure, tool_dir: Path, library: dict[str, SensorE
         if len(text) <= max_chars:
             return text
     return pack(CANDIDATE_CAP, [TOO_BIG_NOTE])
+
+
+def prompt_pack(structure: Structure, tool_dir: Path, library: dict[str, SensorEntry], max_chars: int,
+                motors: dict[str, MotorEntry] | None = None) -> str:
+    """提示词包：规则 + 格式说明 + 候选 + 零件树。前两块固定；零件树从级别 0 试到 4，取第一个放得下的。"""
+    fmt_text = format_text(tool_dir, library, motors)
+    joint_found = joint_candidates(structure, load_clues(tool_dir))
+    sensor_found = sensor_candidates(structure, library)
+    joint_lines = _joint_lines(joint_found, coaxial_units(structure, joint_found))
+    sensor_lines = _sensor_lines(sensor_found)
+    return _render_prompt(structure, tool_dir, fmt_text, joint_found, sensor_found, joint_lines, sensor_lines, max_chars)
 
 
 # ---------------------------------------------------------------- 写进工作文件夹
@@ -478,15 +483,21 @@ def write_materials(work_dir: Path, structure: Structure, tool_dir: Path) -> lis
     library = sensor_lib.load_library(tool_dir / "sensors", local if local.is_dir() else None, Diagnostics())
     motors = motor_lib.load_motors(tool_dir / "motors", work_dir / "motors", Diagnostics())
     front, up = _only_config_axes(work_dir)
+    clues = load_clues(tool_dir)
+    joint_found = joint_candidates(structure, clues)
+    joint_lines = _joint_lines(joint_found, coaxial_units(structure, joint_found))
+    sensor_found = sensor_candidates(structure, library)
+    sensor_lines = _sensor_lines(sensor_found)
+    fmt_text = format_text(tool_dir, library, motors)
     written = []
     template = (tool_dir / "spec" / "template.toml").read_bytes()
     target = work_dir / "config_template.toml"
     if not target.exists() or target.read_bytes() == template:
         target.write_bytes(template)
         written.append(target)
-    for name, text in (("structure.txt", structure_text(structure, front, up, load_clues(tool_dir), library)),
-                       ("prompt.md", prompt_pack(structure, tool_dir, library, PROMPT_MAX_CHARS, motors)),
-                       ("furdf_format.md", format_text(tool_dir, library, motors))):
+    for name, text in (("structure.txt", _render_structure(structure, front, up, joint_lines, sensor_lines)),
+                       ("prompt.md", _render_prompt(structure, tool_dir, fmt_text, joint_found, sensor_found, joint_lines, sensor_lines, PROMPT_MAX_CHARS)),
+                       ("furdf_format.md", fmt_text)):
         _write(work_dir / name, text)
         written.append(work_dir / name)
     return written

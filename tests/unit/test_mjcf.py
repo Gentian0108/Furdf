@@ -617,6 +617,37 @@ def test_frame_only_link_gets_site_but_footprint_does_not(tmp_path):
     assert body(parse(w), "base_footprint").find("site") is None
 
 
+def test_is_camera_skips_imu_mounts_and_moving_joints_but_keeps_custom_camera(tmp_path):
+    from furdf.core.model import LinkModel
+    m = mix(tmp_path)
+    base_joint = next(j for j in m.joints if j.type == "fixed")
+    rev_joint = next(j for j in m.joints if j.type == "revolute")
+    specs = [
+        ("camera_imu_link", True, None, base_joint, True, False),
+        ("camera_imu1_link", True, None, base_joint, True, False),
+        ("camera_mount_link", False, None, base_joint, False, False),
+        ("camera_mount1_link", False, None, base_joint, False, False),
+        ("camera_bracket_link", False, None, base_joint, False, False),
+        ("camera_pitch_link", False, None, rev_joint, False, False),
+        ("front_camera_link", False, None, base_joint, True, True),
+        ("vision_link", False, "usb_camera", base_joint, True, True),
+        ("imu_camera_link", False, "usb_camera", base_joint, True, True),
+    ]
+    for name, frame_only, sensor_type, proto_joint, _, _ in specs:
+        m.links.append(LinkModel(name, Frame.identity(), None, frame_only, sensor_type))
+        m.joints.append(dataclasses.replace(proto_joint, name=f"{name}_joint", parent="base_link", child=name, mimic=None))
+    m.plan.meshes["front_camera_link"] = [REF]
+    m.plan.meshes["camera_mount_link"] = [REF]
+    m.plan.meshes["camera_mount1_link"] = [REF]
+    m.plan.meshes["camera_bracket_link"] = [REF]
+    m.plan.meshes["camera_pitch_link"] = [REF]
+    root = parse(m)
+    for name, _, _, _, want_site, want_cam in specs:
+        b = body(root, name)
+        assert (b.find("site") is not None) is want_site, name
+        assert (b.find("camera") is not None) is want_cam, name
+
+
 def test_joint_load_rotated_axis_welded_and_moving_descendants(tmp_path):
     m = mix(tmp_path)
     j = {x.name: x for x in m.joints}

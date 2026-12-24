@@ -1,0 +1,29 @@
+name = "livox_avia"
+status = "verified"  # verified | unverified
+part_hints = ["LIVOX_AVIA", "Livox_Avia", "livox_avia", "Livox-Avia*", "livox-avia*"]
+manual = "Livox Avia User Manual v1.0（2020.10）：印刷页 11、16、22（点云原点 O 在前表面中心、底面上方 32.40 mm，以及 IMU 在 O 系的位置）"
+mass_g = 498.0
+mass_source = "Livox Avia User Manual v1.0（2020.10）印刷页 23 规格表：Weight Approx. 498 g (without cables)"
+z_along_origin_face = true  # 解出的 z 必须和 origin 所在面的法向平行（≤ 5°），否则 E602
+
+[shell]
+size_mm = [91.0, 75.55, 64.8]  # 外壳三边（含侧面 M12 接插件总宽 75.55 = 61.20 + 14.35），顺序无关
+tol_mm = 3.0
+
+[origin]  # 厂商 CAD（LIVOX_AVIA）是 Y 朝上、−X 朝前、+Z 为侧面接插件方向：自身 −y 面是底面
+feature = "bbox_center"
+bbox_face = "-y"
+
+[axes]
+z = { feature = "bbox_center", bbox_face = "-y", sense = "inward" }  # 底面朝内法向即 +Z（朝上）
+y = { nearest_own_axis = { feature = "largest_cylinder", sense = "outward" } }  # 最大圆柱面是侧面 M12 接插件（半径 13.5 mm），朝外即 +Y
+keep = "z"  # 由 x = y × z 得 +X 垂直前表面朝外
+
+[offset]  # 从含接插件的底面中心移到前表面（+45.5 = 91.0/2）、机壳中线（−7.175 = −14.35/2）、底面上方 32.4 mm
+xyz_mm = [45.5, -7.175, 32.4]
+rpy_deg = [0.0, 0.0, 0.0]
+
+[[extra_frame]]
+name = "imu"
+xyz_mm = [-41.65, -23.26, 28.4]
+rpy_deg = [0.0, 0.0, 0.0]

@@ -106,7 +106,7 @@ class _Run:
             self.show(text)
 
 
-def _scan_or_reuse(r: _Run, force: bool) -> dict:
+def _scan_or_reuse(r: _Run, force: bool, *, write_materials: bool = True) -> dict:
     cache = r.work / "cache"
     cache.mkdir(parents=True, exist_ok=True)
     path = cache / "structure.json"
@@ -128,13 +128,14 @@ def _scan_or_reuse(r: _Run, force: bool) -> dict:
     r.rec["scanned"] = True
     structure.write_json(data, path)
     r.set_structure(data)
-    fill.write_materials(r.work, structure.loads(data), _tool_dir())
+    if write_materials:
+        fill.write_materials(r.work, structure.loads(data), _tool_dir())
     return data
 
 
 def _materials_mode(r: _Run) -> None:
     t0 = time.perf_counter()
-    data = _scan_or_reuse(r, force=True)
+    data = _scan_or_reuse(r, force=True, write_materials=False)
     written = fill.write_materials(r.work, structure.loads(data), _tool_dir())
     blender, _searched = launcher.find_blender(None)
     launcher.write_rerun_files(r.work, _tool_dir(), None, blender)

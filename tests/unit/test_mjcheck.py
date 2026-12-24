@@ -706,6 +706,8 @@ def test_hide_home_replaces_every_occurrence_at_a_path_boundary():
     assert h('File "/Users/ann/venv/lib/x.py", line 3') == 'File "~/venv/lib/x.py", line 3'
     assert h("/Users/ann/a 和 /Users/ann/b") == "~/a 和 ~/b"                          # 两处
     assert h("读不了 /Users/ann。") == "读不了 ~。" and h("(/Users/ann)") == "(~)"
+    assert h("在/Users/ann/a.py里和路径/Users/ann不存在") == "在~/a.py里和路径~不存在"
+    assert h("file:///Users/ann/a.py") == "file://~/a.py"
     assert h("/Users/anna/x /Users/ann.bak/y") == "/Users/anna/x /Users/ann.bak/y"      # 没到路径边界
     assert h("/users/ann/x") == "/users/ann/x"                                          # 非 Windows 区分大小写
     assert mjcheck.hide_home("没有路径", home="/Users/ann") == "没有路径"
@@ -714,6 +716,7 @@ def test_hide_home_replaces_every_occurrence_at_a_path_boundary():
 def test_hide_home_on_windows_ignores_case_and_separator():
     h = lambda t: mjcheck.hide_home(t, home="C:\\Users\\Ann", platform="win32")
     assert h("c:\\users\\ann\\py\\python.exe 和 C:/Users/Ann/x") == "~\\py\\python.exe 和 ~/x"
+    assert h("打开C:\\Users\\Ann\\x失败，目录C:\\Users\\Ann不存在") == "打开~\\x失败，目录~不存在"
     assert h("C:\\Users\\Anna\\py") == "C:\\Users\\Anna\\py"
 
 

@@ -33,6 +33,9 @@ def test_limit_errors():
     assert limit("revolute", {"lower_mm": 0, "upper_mm": 40}) == (None, ["E106", "E106"])
     assert limit("prismatic", {"lower_mm": 0, "upper_mm": 40, "velocity_deg_s": 5}) == (None, ["E106"])
     assert limit("revolute", {"lower_deg": 0, "upper_deg": 1, "effort": -1}) == (None, ["E111"])
+    assert limit("revolute", {"lower_deg": 0, "upper_deg": 1, "effort": 0}) == (None, ["E111"])
+    assert limit("revolute", {"lower_deg": 0, "upper_deg": 1, "velocity_deg_s": 0}) == (None, ["E111"])
+    assert limit("prismatic", {"lower_mm": 0, "upper_mm": 40, "velocity_mm_s": 0}) == (None, ["E111"])
     assert limit("revolute", {"lower_deg": 0, "upper_deg": 1, "effort": True}) == (None, ["E111"])
     assert limit("revolute", {"lower_deg": 0, "upper_deg": 1, "torque": 5}) == (None, ["E103"])
 def test_zero_offset_and_mimic_units():

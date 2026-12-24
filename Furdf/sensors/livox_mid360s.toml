@@ -1,0 +1,31 @@
+name = "livox_mid360s"
+status = "verified"  # verified | unverified
+part_hints = ["MID-360S*", "Mid-360S*", "mid-360s*"]
+manual = "Livox Mid-360S User Manual v1.0（2026.04）：印刷页 16、19（点云原点 O 在底面上方 47.0 mm），第 22 页（IMU 在 O 系的位置）"
+mass_g = 265.0
+mass_source = "Livox Mid-360S 官网规格表（livoxtech.com/mid-360s/specs）：Weight 265 g"
+z_along_origin_face = true  # 解出的 z 必须和 origin 所在面的法向平行（≤ 5°），否则 E602
+
+[shell]
+size_mm = [65.0, 65.0, 60.0]  # 外壳三边，顺序无关
+tol_mm = 3.0
+about = "largest_cylinder"  # 厂商 CAD 的 Mid-360S 装配体带接插件，一侧伸出约 5.9 mm；外壳按顶盖圆柱轴线对称量
+
+[origin]  # 厂商 CAD 是 Y 朝上：自身 −y 那个面是外壳底面
+feature = "bbox_center"
+bbox_face = "-y"
+bbox_about = "largest_cylinder"  # 底面中心同样按顶盖圆柱轴线对称量，接插件不带偏
+
+[axes]
+z = { nearest_own_axis = { feature = "largest_cylinder", sense = "outward" } }  # 指向顶盖
+x = { nearest_own_axis = { away_from = { part = "HANGCHA*" } } }  # 背离航插接插件子零件
+keep = "z"
+
+[offset]
+xyz_mm = [0.0, 0.0, 47.0]
+rpy_deg = [0.0, 0.0, 0.0]
+
+[[extra_frame]]
+name = "imu"
+xyz_mm = [11.0, 23.29, -44.12]
+rpy_deg = [0.0, 0.0, 0.0]

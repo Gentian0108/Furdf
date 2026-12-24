@@ -13,10 +13,11 @@ import hashlib
 import json
 import os
 import subprocess
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
-
-import furdf
 
 from . import mjcheck
 from .diag import Diagnostics
@@ -25,10 +26,13 @@ from .model import RobotModel
 from .vec import Vec
 
 SEED = 1
+WORKERS = 2
 FAT_THRESHOLD = 2.0
 SLIVER_M3 = 1e-9                 # 1 mm³：比这小的块是薄片，丢掉
 TIMEOUT_S = 600.0                # 每个 link 的子进程
-OMP_THREADS: str | None = None   # 不是 None 时给子进程设 OMP_NUM_THREADS
+OMP_THREADS: str | None = "4"    # 不是 None 时给子进程设 OMP_NUM_THREADS
+CACHE_VERSION = 1                # 缓存格式或参数语义变了才升，不跟 furdf.__version__ 绑
+MAX_CACHE_FILES = 64
 FILE_NAME = "decompose.json"
 PROBE_NAME = "coacd_probe.py"
 CACHE_SUBDIR = "coacd"
@@ -114,7 +118,7 @@ def find_coacd(tried: list[str] | None = None, tick=None) -> tuple[list[str], st
 
 def cache_key(obj_bytes: bytes, threshold: float, coacd_version: str) -> str:
     h = hashlib.sha256(obj_bytes)
-    h.update(f"\0{threshold!r}\0{SEED}\0{coacd_version}\0{furdf.__version__}".encode("utf-8"))
+    h.update(f"\0{threshold!r}\0{SEED}\0{coacd_version}\0{CACHE_VERSION}".encode("utf-8"))
     return h.hexdigest()
 
 
@@ -143,19 +147,29 @@ def _cache_file(cache_dir: Path, key: str) -> Path:
 
 
 def _read_cache(cache_dir: Path, key: str) -> dict | None:
+    path = _cache_file(cache_dir, key)
     try:
-        entry = json.loads(_cache_file(cache_dir, key).read_text(encoding="utf-8"))
+        entry = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    return entry if _valid(entry) and entry.get("format") == CACHE_FORMAT else None
+    if not (_valid(entry) and entry.get("format") == CACHE_FORMAT):
+        return None
+    try:
+        os.utime(path, None)
+    except OSError:
+        pass
+    return entry
 
 
 def _write_cache(cache_dir: Path, key: str, entry: dict) -> None:
     path = _cache_file(cache_dir, key)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{key}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps({"format": CACHE_FORMAT, "version": 1, **entry}), encoding="utf-8")
-    os.replace(tmp, path)
+    tmp = path.with_name(f"{key}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(json.dumps({"format": CACHE_FORMAT, "version": 1, **entry}), encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def load_pieces(cache_dir: Path, key: str) -> list[tuple[list[Vec], list[tuple[int, int, int]]]]:
@@ -179,9 +193,49 @@ def _fail(diags: Diagnostics, link: str, reason: str, threshold: float, hint: st
                 hint or f"可以把 [mujoco] coacd_threshold 调大一些再试（现在是 {threshold:g}），或者把这条消息反馈")
 
 
-def _probe_link(py, run, probe: Path, args_path: Path, out_path: Path, obj: Path, build_dir: Path, threshold: float, tick, platform):
+@dataclass(frozen=True)
+class _Job:
+    index: int
+    link: str
+    key: str
+    tris: int
+    obj: Path
+    args_path: Path
+    out_path: Path
+
+
+def _make_row(link: str, key: str, entry: dict, *, cached: bool, seconds: float) -> dict:
+    kept = kept_pieces(entry)
+    pieces_m3 = sum(p["m3"] for p in kept)
+    mesh_m3 = entry.get("mesh_m3")
+    return {"link": link, "key": key, "pieces": len(kept), "dropped": len(entry["pieces"]) - len(kept), "mesh_m3": mesh_m3,
+            "pieces_m3": pieces_m3, "ratio": pieces_m3 / mesh_m3 if mesh_m3 else None, "cached": cached, "seconds": seconds}
+
+
+def _prune_cache(cache_dir: Path, used: set[str]) -> None:
+    """保留本次用到的条目和按 mtime 最新的未命中条目，总数不超过 max(MAX_CACHE_FILES, len(used))。"""
+    cdir = cache_dir / CACHE_SUBDIR
+    if not cdir.is_dir():
+        return
+    files = list(cdir.glob("*.json"))
+    limit = max(MAX_CACHE_FILES, len(used))
+    if len(files) <= limit:
+        return
+    others: list[tuple[int, Path]] = []
+    for f in files:
+        if f.name in used:
+            continue
+        try:
+            others.append((f.stat().st_mtime_ns, f))
+        except OSError:
+            continue
+    others.sort(key=lambda item: (item[0], item[1].name), reverse=True)
+    for _, f in others[limit - len(used):]:
+        f.unlink(missing_ok=True)
+
+
+def _probe_link(py, run, probe: Path, args_path: Path, out_path: Path, build_dir: Path, tick, platform):
     """跑一次探针。返回 (结果 dict, None) 或 (None, 失败原因)。"""
-    args_path.write_text(json.dumps({"obj": str(obj.resolve()), "threshold": threshold, "seed": SEED}), encoding="utf-8")
     out_path.unlink(missing_ok=True)
     env = {**os.environ, "OMP_NUM_THREADS": OMP_THREADS} if OMP_THREADS is not None else None
     try:
@@ -198,6 +252,45 @@ def _probe_link(py, run, probe: Path, args_path: Path, out_path: Path, obj: Path
     except (OSError, ValueError):
         res = None
     return (res, None) if _valid(res) else (None, "子进程正常退出，却没有写出可用的结果")
+
+
+def _run_jobs(jobs: list[_Job], py, run, probe: Path, build_dir: Path,
+              tick, starting, total_links: int, platform: str | None) -> tuple[dict[int, tuple[dict | None, str | None, str | None, float]], float]:
+    """按面数降序并行跑未命中缓存的 link；starting/tick 经同一把锁串行调用，每个 job 结束必清理临时文件。"""
+    if not jobs:
+        return {}, 0.0
+    cb_lock = threading.Lock()
+
+    def safe_tick() -> None:
+        with cb_lock:
+            tick()
+
+    def work(job: _Job) -> tuple[dict | None, str | None, str | None, float]:
+        try:
+            if starting is not None:
+                with cb_lock:
+                    starting(job.index, total_links, job.link)      # 缓存里没有：真的要起子进程了
+            t0, hint = time.monotonic(), None
+            res, reason = _probe_link(py, run, probe, job.args_path, job.out_path, build_dir,
+                                      safe_tick if tick is not None else None, platform)
+        finally:
+            job.obj.unlink(missing_ok=True)
+            job.args_path.unlink(missing_ok=True)
+            job.out_path.unlink(missing_ok=True)
+        seconds = time.monotonic() - t0
+        if res is not None:
+            if not res["pieces"]:
+                reason = "没有分出任何块"
+            elif not kept_pieces(res):
+                reason, hint = "分出的块都是体积小于 1 mm³ 的薄片", HINT_SLIVER
+        return res, reason, hint, seconds
+
+    ordered = sorted(jobs, key=lambda job: (-job.tris, job.index))
+    batch_t0 = time.monotonic()
+    with ThreadPoolExecutor(max_workers=max(1, min(WORKERS, len(ordered)))) as pool:
+        futs = [(job.index, pool.submit(work, job)) for job in ordered]
+        results = {idx: fut.result() for idx, fut in futs}
+    return results, time.monotonic() - batch_t0
 
 
 def decompose(model: RobotModel, output_dir: Path, cache_dir: Path, build_dir: Path, diags: Diagnostics, *,
@@ -219,65 +312,86 @@ def decompose(model: RobotModel, output_dir: Path, cache_dir: Path, build_dir: P
                         mjcheck.install_hint(tried, module="coacd") + "；不需要 MuJoCo 文件的话，在配置里写 [mujoco] enabled = false")
             return None
         py, version = found
-    probe, args_path, out_path = build_dir / PROBE_NAME, build_dir / "coacd_args.json", build_dir / "coacd_result.json"
+    probe = build_dir / PROBE_NAME
     if names:
         probe.write_text(PROBE_SRC, encoding="utf-8")
-    rows, failed, total = [], False, 0.0
-    for k, link in enumerate(names, 1):
-        if progress is not None:
-            progress(k, len(names), f"凸分解 {link}（{k}/{len(names)}）")
-        dae = output_dir / "meshes" / f"{link}.dae"
-        try:
-            verts, tris = dae_triangles(dae)
-        except (OSError, ValueError) as e:
-            verts, tris = [], []
-            reason = f"读不了 meshes/{link}.dae（{e}）"
-        else:
-            reason = "meshes/{}.dae 里没有三角形".format(link) if not tris else None
-        if reason is not None:
-            _fail(diags, link, reason, threshold, HINT_MESH)
+    prepared: list[tuple[str, int, str, str | None, dict | str | int | None]] = []
+    jobs: list[_Job] = []
+    first_by_key: dict[str, int] = {}
+    staged: list[Path] = []
+    try:
+        for k, link in enumerate(names, 1):
+            if progress is not None:
+                progress(k, len(names), f"凸分解 {link}（{k}/{len(names)}）")
+            dae = output_dir / "meshes" / f"{link}.dae"
+            try:
+                verts, tris = dae_triangles(dae)
+            except (OSError, ValueError) as e:
+                verts, tris = [], []
+                reason = f"读不了 meshes/{link}.dae（{e}）"
+            else:
+                reason = f"meshes/{link}.dae 里没有三角形" if not tris else None
+            if reason is not None:
+                prepared.append(("err", k, link, None, reason))
+                continue
+            obj = build_dir / f"coacd_{k}_{link}.obj"
+            staged.append(obj)
+            write_obj(obj, verts, tris)
+            key = cache_key(obj.read_bytes(), threshold, version)
+            entry = _read_cache(cache_dir, key)
+            if entry is not None:
+                obj.unlink(missing_ok=True)
+                prepared.append(("cached", k, link, key, entry))
+                continue
+            first_idx = first_by_key.get(key)
+            if first_idx is not None:
+                obj.unlink(missing_ok=True)
+                prepared.append(("dup", k, link, key, first_idx))
+                continue
+            first_by_key[key] = k
+            args_path, out_path = build_dir / f"coacd_args_{k}.json", build_dir / f"coacd_result_{k}.json"
+            staged.extend((args_path, out_path))
+            args_path.write_text(json.dumps({"obj": str(obj.resolve()), "threshold": threshold, "seed": SEED}), encoding="utf-8")
+            jobs.append(_Job(k, link, key, len(tris), obj, args_path, out_path))
+            prepared.append(("job", k, link, key, None))
+        results, total = _run_jobs(jobs, py, run, probe, build_dir, tick, starting, len(names), platform)
+    finally:
+        for p in staged:
+            p.unlink(missing_ok=True)
+    rows, failed = [], False
+    outcomes: dict[int, tuple[dict | None, str | None, str | None]] = {}
+    for kind, k, link, key, payload in prepared:
+        if kind == "err":
+            _fail(diags, link, payload, threshold, HINT_MESH)
             failed = True
             continue
-        obj = build_dir / f"coacd_{link}.obj"
-        write_obj(obj, verts, tris)
-        key = cache_key(obj.read_bytes(), threshold, version)
-        entry, seconds = _read_cache(cache_dir, key), 0.0
-        cached = entry is not None
-        if entry is None:
-            if starting is not None:
-                starting(k, len(names), link)      # 缓存里没有：真的要起子进程了
-            t0, hint = time.monotonic(), None
-            res, reason = _probe_link(py, run, probe, args_path, out_path, obj, build_dir, threshold, tick, platform)
-            seconds = time.monotonic() - t0
-            total += seconds
-            if res is not None:
-                if not res["pieces"]:
-                    reason = "没有分出任何块"
-                elif not kept_pieces(res):
-                    reason, hint = "分出的块都是体积小于 1 mm³ 的薄片", HINT_SLIVER
-            obj.unlink(missing_ok=True)
+        if kind == "cached":
+            rows.append(_make_row(link, key, payload, cached=True, seconds=0.0))
+            continue
+        if kind == "dup":
+            entry, reason, hint = outcomes[payload]
             if reason is not None:
                 _fail(diags, link, reason, threshold, hint)
                 failed = True
                 continue
-            entry = {"threshold": threshold, "seed": SEED, **res}
-            _write_cache(cache_dir, key, entry)
-        else:
-            obj.unlink(missing_ok=True)
-        kept = kept_pieces(entry)
-        pieces_m3 = sum(p["m3"] for p in kept)
-        mesh_m3 = entry.get("mesh_m3")
-        rows.append({"link": link, "key": key, "pieces": len(kept), "dropped": len(entry["pieces"]) - len(kept), "mesh_m3": mesh_m3,
-                     "pieces_m3": pieces_m3, "ratio": pieces_m3 / mesh_m3 if mesh_m3 else None, "cached": cached, "seconds": seconds})
+            rows.append(_make_row(link, key, entry, cached=True, seconds=0.0))
+            continue
+        res, reason, hint, seconds = results[k]
+        if reason is not None:
+            _fail(diags, link, reason, threshold, hint)
+            failed = True
+            outcomes[k] = (None, reason, hint)
+            continue
+        entry = {"threshold": threshold, "seed": SEED, **res}
+        _write_cache(cache_dir, key, entry)
+        outcomes[k] = (entry, None, None)
+        rows.append(_make_row(link, key, entry, cached=False, seconds=seconds))
     if failed:
         return None
     data = {"format": "furdf.decompose", "version": 1, "python": py, "coacd_version": version, "threshold": threshold, "seed": SEED,
             "fat_threshold": FAT_THRESHOLD, "sliver_m3": SLIVER_M3, "seconds": total, "links": rows}
     target.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    used = {r["key"] + ".json" for r in rows}
-    for f in (cache_dir / CACHE_SUBDIR).glob("*.json") if (cache_dir / CACHE_SUBDIR).is_dir() else ():
-        if f.name not in used:
-            f.unlink(missing_ok=True)
+    _prune_cache(cache_dir, {r["key"] + ".json" for r in rows})
     diags.extend(decompose_diagnostics(data))
     return data
 

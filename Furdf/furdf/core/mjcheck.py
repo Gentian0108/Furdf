@@ -339,7 +339,7 @@ def hide_home(text: str, *, platform: str | None = None, home: str | None = None
         body, flags = re.escape(home.rstrip("/") or home), 0
     if not body.strip("\\/"):
         return text
-    return re.sub(r"(?<![\w.\-])" + body + r"(?![\w\-]|\.\w)", "~", text, flags=flags)
+    return re.sub(r"(?<![A-Za-z0-9_.\-])" + body + r"(?![A-Za-z0-9_\-]|\.[A-Za-z0-9_])", "~", text, flags=flags)
 
 
 def install_hint(tried, *, platform: str | None = None, home: str | None = None, module: str = "mujoco", prefer: str | None = None) -> str:

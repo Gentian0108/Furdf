@@ -86,7 +86,7 @@ Linux (not tested):
 blender -b --factory-startup -P Furdf/blender_main.py -- build --work so101-example
 ```
 
-The first build takes about 2 minutes, spent on splitting the meshes into convex pieces; later ones take seconds. The results are in `so101-example/`:
+The first build takes about 1 minute, spent on splitting the meshes into convex pieces; later ones take seconds. The results are in `so101-example/`:
 
 - Open `so101_preview.blend` in Blender and drag the joints.
 - Read `report.md` to see what the check report covers (Chinese).
@@ -114,7 +114,7 @@ flowchart TD
 
 1. **Get the materials.** Open your assembly in Fusion and run Furdf. In the dialog choose **否（只生成填写材料）** ("No — only generate the fill-in materials") and pick an empty work folder. After a few dozen seconds the folder holds `structure.txt` (part tree and candidate joint axes), `prompt.md` (a prompt pack for language models), `furdf_format.md` (the format reference) and `config_template.toml`.
 2. **Write the config.** Write a `<robot>.toml` that says which parts belong to which link and where the joint axes are. The easiest way is the agent skill: it reads the materials, runs the check and fixes what it reports, and you only answer a few questions (who does what is in the next section). If you write it yourself, run `./rerun.command check` in the work folder (`rerun.bat check` on Windows) and fix what it reports until there are no errors.
-3. **Export and build.** Run Furdf again and choose **是（导出并构建）** ("Yes — export and build"). The next dialog asks for the config file: pick yours (the folder it is in becomes the work folder) and wait for the summary. Exporting a full robot takes about a minute; Fusion briefly shows an extra untitled document tab while exporting. The first convex decomposition takes a while longer: about 2 to 3 minutes for the SO-101 (7 links). Results are cached, so unchanged meshes are not computed again.
+3. **Export and build.** Run Furdf again and choose **是（导出并构建）** ("Yes — export and build"). The next dialog asks for the config file: pick yours (the folder it is in becomes the work folder) and wait for the summary. Exporting a full robot takes about a minute; Fusion briefly shows an extra untitled document tab while exporting. The first convex decomposition takes a while longer: about 1 minute for the SO-101 (7 links). Results are cached, so unchanged meshes are not computed again.
 
 Outputs go next to the config file by default. The MuJoCo files are `<robot>.xml` and `scene.xml` (adds a floor and lights), with an STL per link for display in `meshes/` and the convex pieces in `meshes/collision/`. A complete example is in `examples/arm/` (config, reference URDF, acceptance record, report and renders; download the STEP file as described in its SOURCE.md and open it in Fusion before building).
 
@@ -199,17 +199,18 @@ More in the FAQ of [docs/usage.md](docs/usage.md) (Chinese).
 
 ## 📋 Status and known limits
 
-The current version is 0.6.0. What each version added:
+The current version is 0.6.1. What each version added:
 
 | Version | Added |
 |---|---|
+| 0.6.1 | Built-in sensor library adds `livox_mid360s` and `livox_avia` (static frames, shell sizes and masses verified against manufacturer manuals and official STEP files); convex decomposition runs two workers in parallel and deduplicates identical meshes (~1 min instead of ~2 min on SO-101), keeps the 64 most recently used cache files and no longer invalidates on minor Furdf updates; much faster fill-in material generation on large assemblies; edge-case fixes for zero joint limits, extra-XML joint topology, home-path masking next to CJK text, floor-height wording and camera detection |
 | 0.6.0 | Motor library: write `motor` on a joint and torque, speed and rotor inertia are filled in for that model; candidate joint axes in `structure.txt` now name the parts on the same axis, a hint at what each one drives; an example package you can try without Fusion; a wrong link name in a joint of the extra XML is reported before building; reports no longer contain your home folder path |
 | 0.5.0 | MuJoCo collision shapes are split into convex pieces with CoACD instead of one convex hull per link; default actuators can hold the weight each joint carries; default friction settings let a gripper hold objects more firmly; far fewer screws are mistaken for bearings among the candidate joint axes |
 | 0.4.0 | An MJCF model for MuJoCo next to the URDF, compared with the URDF on every build |
 | 0.3.0 | Collision meshes (the same mesh as the visual one), an overlap check at the CAD pose, an optional `[gazebo]` table and extra XML |
 | 0.2.0 | Mass and inertia |
 
-**Upgrading from 0.5:** configs need no change, and without `motor` the URDF and MJCF stay the same except for the version line. The first build runs the convex decomposition again (2 to 3 minutes for the SO-101, longer for big meshes). To use `motor` or see the same-axis hints in an old work folder, run `./rerun.command materials` there once (`rerun.bat materials` on Windows) to rewrite the fill-in materials; Fusion is not needed.
+**Upgrading from 0.5:** configs need no change, and without `motor` the URDF and MJCF stay the same except for the version line. The first build runs the convex decomposition again (about 1 minute for the SO-101, longer for big meshes; upgrading from 0.6.0 to 0.6.1 rebuilds the cache one last time, after which minor Furdf updates keep it). To use `motor` or see the same-axis hints in an old work folder, run `./rerun.command materials` there once (`rerun.bat materials` on Windows) to rewrite the fill-in materials; Fusion is not needed.
 
 **Upgrading from 0.3:** configs usually need no change, but MuJoCo output is on by default, so without CoACD the build ends with E904 (the URDF, meshes, preview and report are still written). Install CoACD or set `enabled = false` under `[mujoco]`; see [Requirements](#-requirements).
 

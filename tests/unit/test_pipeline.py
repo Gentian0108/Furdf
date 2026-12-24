@@ -299,8 +299,9 @@ def test_extra_joint_without_child_is_e802(child):
 
 
 def test_extra_joint_may_use_its_own_links_and_footprint(tmp_path):
-    text = ('<link name="cam_link"/><joint name="c" type="fixed"><parent link="arm_link"/><child link="cam_link"/></joint>'
-            '<joint name="f" type="fixed"><parent link="base_footprint"/><child link="cam_link"/></joint>')
+    text = ('<link name="cam_link"/><link name="cam2_link"/>'
+            '<joint name="c" type="fixed"><parent link="arm_link"/><child link="cam_link"/></joint>'
+            '<joint name="f" type="fixed"><parent link="base_footprint"/><child link="cam2_link"/></joint>')
     ok, d = joints_check(text, ("base_link", "arm_link", "base_footprint"))
     assert ok and not d.codes()
     # plan 步骤：有 footprint 时 base_footprint 可用，没有时写它是 E802
@@ -317,6 +318,81 @@ def test_extra_joint_may_use_its_own_links_and_footprint(tmp_path):
         c = pipeline.make_context(cfg_path, TOOL, False)
         assert pipeline.run_pipeline(c, until="plan") is footprint, c.diags.format_text()
         assert ("E802" in c.diags.codes()) is not footprint
+    pipeline.reset()
+
+
+def test_extra_joints_allow_world_root_and_reject_duplicates_double_parent_and_cycles(tmp_path):
+    from furdf.core import tree
+
+    assert tree.find_cycle([("base_link", "arm_link"), ("arm_link", "base_link")]) == ["base_link", "arm_link", "base_link"]
+    assert tree.find_cycle([("base_link", "arm_link"), ("arm_link", "tip_link")]) == []
+
+    # 直接调用：world 挂到根 link 合法
+    d = Diagnostics()
+    assert pipeline.check_extra_joints(
+        '<link name="world"/><joint name="world_joint" type="fixed"><parent link="world"/><child link="base_link"/></joint>',
+        ("base_link", "arm_link"), d, joints=("arm_joint",), edges=[("base_link", "arm_link")],
+    ) and not d.codes()
+
+    bad_cases = [
+        ('<link/>', "缺 name"),
+        ('<link name="base_link"/>', "重名"),
+        ('<link name="x"/><link name="x"/>', "重名"),
+        ('<link name="cam"/><joint type="fixed"><parent link="base_link"/><child link="cam"/></joint>', "缺 name"),
+        ('<link name="cam"/><joint name="arm_joint" type="fixed"><parent link="base_link"/><child link="cam"/></joint>', "重名"),
+        ('<link name="c1"/><link name="c2"/>'
+         '<joint name="j" type="fixed"><parent link="base_link"/><child link="c1"/></joint>'
+         '<joint name="j" type="fixed"><parent link="base_link"/><child link="c2"/></joint>', "重名"),
+        ('<joint name="self_j" type="fixed"><parent link="base_link"/><child link="base_link"/></joint>', "自环"),
+        ('<link name="cam_link"/>'
+         '<joint name="j1" type="fixed"><parent link="base_link"/><child link="cam_link"/></joint>'
+         '<joint name="j2" type="fixed"><parent link="arm_link"/><child link="cam_link"/></joint>', "cam_link"),
+        ('<joint name="dup_p" type="fixed"><parent link="base_link"/><child link="arm_link"/></joint>', "arm_link"),
+        ('<joint name="cyc" type="fixed"><parent link="arm_link"/><child link="base_link"/></joint>', "环"),
+        ('<link name="a"/><link name="b"/>'
+         '<joint name="ab" type="fixed"><parent link="a"/><child link="b"/></joint>'
+         '<joint name="ba" type="fixed"><parent link="b"/><child link="a"/></joint>', "环"),
+    ]
+    for xml_text, needle in bad_cases:
+        d = Diagnostics()
+        ok = pipeline.check_extra_joints(xml_text, ("base_link", "arm_link"), d, joints=("arm_joint",), edges=[("base_link", "arm_link")])
+        assert not ok and d.codes() == ["E802"], (xml_text, d.format_text())
+        assert needle in d.items[0].message, (xml_text, d.items[0].message)
+
+    # plan 步骤：world -> base_link（无 footprint）可通过，与机器人树成环和重名关节被拒
+    for name, extra_xml, want_ok in (
+        ("world_ok", '<link name="world"/><joint name="world_joint" type="fixed"><parent link="world"/><child link="base_link"/></joint>', True),
+        ("dup_joint", '<link name="cam"/><joint name="joint1" type="fixed"><parent link="base_link"/><child link="cam"/></joint>', False),
+        ("robot_cycle", '<joint name="back" type="fixed"><parent link="link1"/><child link="base_link"/></joint>', False),
+    ):
+        work = tmp_path / name
+        work.mkdir()
+        cfg_path = library.write_work("arm3", work)
+        body = cfg_path.read_text(encoding="utf-8").replace("[robot]\n", '[robot]\nextra_xml = "extra.xml"\n', 1)
+        cfg_path.write_text(body, encoding="utf-8")
+        (work / "extra.xml").write_text(extra_xml, encoding="utf-8")
+        pipeline.reset(); pipeline.register_core_steps()
+        c = pipeline.make_context(cfg_path, TOOL, False)
+        assert pipeline.run_pipeline(c, until="plan") is want_ok, (name, c.diags.format_text())
+        assert ("E802" in c.diags.codes()) is not want_ok, (name, c.diags.codes())
+
+    # plan 步骤：footprint = true 时，world 只能挂到 base_footprint，且不能和 base_footprint_joint 重名
+    for name, extra_xml, want_ok in (
+        ("fp_world_ok", '<link name="world"/><joint name="wj" type="fixed"><parent link="world"/><child link="base_footprint"/></joint>', True),
+        ("fp_double_parent", '<link name="world"/><joint name="wj" type="fixed"><parent link="world"/><child link="base_link"/></joint>', False),
+        ("fp_dup_joint", '<link name="x"/><joint name="base_footprint_joint" type="fixed"><parent link="base_link"/><child link="x"/></joint>', False),
+    ):
+        work = tmp_path / name
+        work.mkdir()
+        cfg_path = library.write_work("arm3", work)
+        body = cfg_path.read_text(encoding="utf-8").replace("[robot]\n", '[robot]\nextra_xml = "extra.xml"\n', 1)
+        body = body.replace("[base]\n", '[base]\nfootprint = true\nground = "lowest_point"\n', 1)
+        cfg_path.write_text(body, encoding="utf-8")
+        (work / "extra.xml").write_text(extra_xml, encoding="utf-8")
+        pipeline.reset(); pipeline.register_core_steps()
+        c = pipeline.make_context(cfg_path, TOOL, False)
+        assert pipeline.run_pipeline(c, until="plan") is want_ok, (name, c.diags.format_text())
+        assert ("E802" in c.diags.codes()) is not want_ok, (name, c.diags.codes())
     pipeline.reset()
 
 

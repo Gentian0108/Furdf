@@ -209,7 +209,19 @@ class Structure:
 
     def largest_cylinders(self, target: Target) -> list[Cylinder]:
         # 半径最大的圆柱面；并列最大（半径差不到 TIE_TOL）的一并返回，调用方按数量判断有没有歧义
-        every = sorted(self.cylinders(target), key=lambda c: -c.radius)
+        raw = self.cylinders(target, merged=False)
+        if not raw:
+            return []
+        # 按半径从大到小跨过第一个 >= MERGE_RADIUS_MM 的缺口才截断，保证截断两侧永不跨界合并，与全量 merge_cylinders 逐位等价
+        radii = sorted((c.radius for c in raw), reverse=True)
+        floor = radii[0] - TIE_TOL - 2 * MERGE_RADIUS_MM
+        for a, b in zip(radii, radii[1:]):
+            if b < floor:
+                if a - b >= MERGE_RADIUS_MM:
+                    break
+                floor = b
+        near = merge_cylinders([c for c in raw if c.radius >= floor])
+        every = sorted(near, key=lambda c: -c.radius)
         return [c for c in every if every[0].radius - c.radius < TIE_TOL]
 
     def bbox_about_cylinder(self, target: Target) -> tuple[tuple[Vec, Vec] | None, tuple[str, str] | None]:

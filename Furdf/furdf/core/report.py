@@ -637,8 +637,9 @@ def _mujoco_lines(rep: dict) -> list[str]:
                *([f"- {pdir}（{len(pieces)} 个碰撞块，每个 link 几块见下面的表）"] if pieces else []), ""]
         if f.get("obj_links"):
             out += [f"这些 link 的网格超过 MuJoCo 读 STL 的上限（{_faces(mjcf.STL_MAX_FACES)}个三角形），写成了 OBJ：" + "、".join(f["obj_links"]), ""]
+        fz = _num(f.get("floor_z_m"))
         out += [f"底座：{'自由底座（带 freejoint）' if f.get('base') == 'free' else '固定底座'}。原因：{f.get('base_reason') or '没写'}。",
-                f"地面高度：{_g(_num(f.get('floor_z_m')) * 1000, 2) if _num(f.get('floor_z_m')) is not None else '无'} mm（来源：{f.get('floor_source') or '没写'}）。", ""]
+                "地面高度：" + (f"{_g(fz * 1000, 2)} mm" if fz is not None else "无") + f"（来源：{f.get('floor_source') or '没写'}）。", ""]
         acts = f["actuators"]
         if mj.get("actuators_cfg") == "none":
             out += ["执行器：配置里关掉了（[mujoco] actuators = \"none\"），关节只能被外力推动。"]

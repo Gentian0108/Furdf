@@ -1,5 +1,9 @@
 import json
+import os
+import re
 import subprocess
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,17 +27,28 @@ def piece(m3, n=0):
     return {"verts": [[0.0, 0.0, float(n)]] * 3, "faces": [[0, 1, 2]], "m3": m3}
 
 
+def _link_from_obj(obj_path: str) -> str:
+    name = Path(obj_path).name
+    if name.startswith("coacd_") and name.endswith(".obj"):
+        return re.sub(r"^\d+_", "", name[len("coacd_"):-len(".obj")])
+    return name
+
+
 class Probe:
-    """脚本化的假探针：script = {第几次调用: (种类, 结果里要覆盖的键)}；没写的调用给一块体积 1e-6 的块。"""
+    """脚本化的假探针：script = {link 名或第几次调用: (种类, 结果里要覆盖的键)}；没写的调用给一块体积 1e-6 的块。"""
 
     def __init__(self, script=None):
         self.script, self.calls, self.envs = script or {}, [], []
+        self._lock = threading.Lock()
 
     def __call__(self, cmd, *, cwd=None, timeout=None, tick=None, platform=None, env=None):
-        self.calls.append(cmd)
-        self.envs.append(env)
+        with self._lock:
+            idx = len(self.calls)
+            self.calls.append(cmd)
+            self.envs.append(env)
         args = json.loads(Path(cmd[-2]).read_text(encoding="utf-8"))
-        kind, payload = self.script.get(len(self.calls) - 1, ("ok", {"pieces": [piece(1e-6)]}))
+        link = _link_from_obj(args["obj"])
+        kind, payload = self.script.get(link, self.script.get(idx, ("ok", {"pieces": [piece(1e-6)]})))
         if kind == "timeout":
             raise subprocess.TimeoutExpired(cmd, timeout, stderr="慢")
         if kind == "crash":
@@ -99,6 +114,8 @@ def test_cache_key_changes_with_mesh_threshold_and_version(monkeypatch):
     assert decomp.cache_key(b"v 0 0 0\n", 0.06, "1.0") != base
     assert decomp.cache_key(b"v 0 0 0\n", 0.05, "1.1") != base
     monkeypatch.setattr("furdf.__version__", "9.9.9")
+    assert decomp.cache_key(b"v 0 0 0\n", 0.05, "1.0") == base
+    monkeypatch.setattr(decomp, "CACHE_VERSION", 2)
     assert decomp.cache_key(b"v 0 0 0\n", 0.05, "1.0") != base
 
 
@@ -119,7 +136,7 @@ def test_corrupt_cache_entry_is_recomputed(tmp_path, damage):
 
 def test_timeout_crash_and_empty_are_e905_for_every_failing_link(tmp_path):
     m = scene(tmp_path, {"base_link": CUBE_CELLS, "wheel_link": CUBE_CELLS, "shoulder_link": CUBE_CELLS})
-    p = Probe({0: ("timeout", None), 1: ("crash", None), 2: ("ok", {"pieces": []})})
+    p = Probe({"base_link": ("timeout", None), "shoulder_link": ("crash", None), "wheel_link": ("ok", {"pieces": []})})
     data, d = go(tmp_path, m, p)
     assert data is None and d.codes() == ["E905"] * 3 and len(p.calls) == 3
     msgs = [x.message for x in d.items]
@@ -171,24 +188,59 @@ def test_open_mesh_has_null_ratio_and_no_warning(tmp_path):
 
 def test_omp_env_only_when_set(tmp_path, monkeypatch):
     m = scene(tmp_path, {"base_link": CUBE_CELLS})
+    assert decomp.OMP_THREADS == "4"
     p = Probe()
     go(tmp_path, m, p)
-    assert p.envs == [None]
-    monkeypatch.setattr(decomp, "OMP_THREADS", "1")
+    assert p.envs[0]["OMP_NUM_THREADS"] == "4" and "PATH" in p.envs[0]
+    monkeypatch.setattr(decomp, "OMP_THREADS", None)
     for f in (tmp_path / "cache" / "coacd").glob("*.json"):
         f.unlink()
     p = Probe()
     go(tmp_path, m, p)
-    assert p.envs[0]["OMP_NUM_THREADS"] == "1" and "PATH" in p.envs[0]
+    assert p.envs == [None]
 
 
-def test_unused_cache_entries_pruned_after_success(tmp_path):
-    m = scene(tmp_path, {"base_link": CUBE_CELLS})
+def test_unused_cache_entries_pruned_after_success(tmp_path, monkeypatch):
+    assert decomp.MAX_CACHE_FILES == 64
+    monkeypatch.setattr(decomp, "MAX_CACHE_FILES", 3)
+    m_base = scene(tmp_path, {"base_link": CUBE_CELLS})
     cdir = tmp_path / "cache" / "coacd"
     cdir.mkdir(parents=True)
-    (cdir / "old.json").write_text("{}", encoding="utf-8")
-    data, _ = go(tmp_path, m, Probe())
-    assert [f.name for f in cdir.iterdir()] == [data["links"][0]["key"] + ".json"]
+    old1 = cdir / "old1.json"
+    old1.write_text("{}", encoding="utf-8")
+    data, _ = go(tmp_path, m_base, Probe())
+    base_name = data["links"][0]["key"] + ".json"
+    base_file = cdir / base_name
+    assert {f.name for f in cdir.iterdir()} == {"old1.json", base_name}
+
+    old2, old3 = cdir / "old2.json", cdir / "old3.json"
+    old2.write_text("{}", encoding="utf-8")
+    old3.write_text("{}", encoding="utf-8")
+    os.utime(base_file, (50, 50))
+    os.utime(old1, (100, 100))
+    os.utime(old2, (200, 200))
+    os.utime(old3, (300, 300))
+
+    # 命中缓存会刷新 base_file 的 mtime；超出 MAX_CACHE_FILES=3 时只删最老的 old1.json
+    data2, _ = go(tmp_path, m_base, Probe())
+    assert data2["links"][0]["cached"] is True
+    assert base_file.stat().st_mtime > 50
+    assert {f.name for f in cdir.glob("*.json")} == {base_name, "old2.json", "old3.json"}
+
+    # 换成另一个 link 后，base_file 不在 used 里，但因刚才命中刷新过 mtime，仍优先于 old2.json 保留
+    m_wheel = scene(tmp_path, {"wheel_link": U_CELLS})
+    data3, _ = go(tmp_path, m_wheel, Probe())
+    wheel_name = data3["links"][0]["key"] + ".json"
+    assert {f.name for f in cdir.glob("*.json")} == {wheel_name, base_name, "old3.json"}
+
+    # _write_cache 失败时不残留 .tmp
+    def fail_replace(src, dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", fail_replace)
+    with pytest.raises(OSError, match="disk full"):
+        decomp._write_cache(tmp_path / "cache", "f" * 8, {"coacd_version": "9.9", "mesh_m3": 1e-6, "seconds": 0.1, "pieces": [piece(1e-6)]})
+    assert list(cdir.glob("*.tmp")) == []
 
 
 def test_cache_kept_when_a_link_fails(tmp_path):
@@ -246,12 +298,11 @@ def test_e905_reason_hides_home(tmp_path, monkeypatch):
     m = scene(tmp_path, {"base_link": CUBE_CELLS, "wheel_link": CUBE_CELLS, "shoulder_link": CUBE_CELLS})
 
     def run(cmd, **kw):
-        n = len(calls)
-        calls.append(cmd)
-        if n == 0:
+        args = json.loads(Path(cmd[-2]).read_text(encoding="utf-8"))
+        link = _link_from_obj(args["obj"])
+        if link == "base_link":
             return SimpleNamespace(returncode=1, stdout="", stderr='Traceback\n  File "/Users/ann/venv/probe.py", line 9\nValueError')
         raise FileNotFoundError("/Users/ann/venv/bin/python")
-    calls = []
     data, d = go(tmp_path, m, run)
     assert data is None
     texts = [x.message for x in d.items]
@@ -259,6 +310,83 @@ def test_e905_reason_hides_home(tmp_path, monkeypatch):
     monkeypatch.setattr(decomp, "dae_triangles", lambda p: (_ for _ in ()).throw(OSError(f"打不开 /Users/ann/x/{p.name}")))
     data, d = go(tmp_path, m, Probe())
     assert d.items and "/Users/ann" not in "\n".join(x.message for x in d.items) and "~/x/" in d.items[0].message
+
+
+def test_parallel_runs_keep_link_order_and_clean_temp_files(tmp_path):
+    assert decomp.WORKERS == 2
+    m = scene(tmp_path, {"base_link": CUBE_CELLS, "wheel_link": U_CELLS, "shoulder_link": CUBE_CELLS})
+    barrier = threading.Barrier(2, timeout=5.0)
+    started_lock = threading.Lock()
+    started: list[str] = []
+    cb_active = 0
+    cb_overlap = False
+
+    def starting(k, total, link):
+        nonlocal cb_active, cb_overlap
+        cb_active += 1
+        if cb_active > 1:
+            cb_overlap = True
+        time.sleep(0.01)
+        cb_active -= 1
+
+    def tick():
+        nonlocal cb_active, cb_overlap
+        cb_active += 1
+        if cb_active > 1:
+            cb_overlap = True
+        time.sleep(0.01)
+        cb_active -= 1
+
+    def run(cmd, *, tick=None, **kw):
+        args = json.loads(Path(cmd[-2]).read_text(encoding="utf-8"))
+        link = _link_from_obj(args["obj"])
+        with started_lock:
+            idx = len(started)
+            started.append(link)
+        if idx < 2:
+            barrier.wait()
+        if tick is not None:
+            tick()
+        if link == "base_link":
+            time.sleep(0.05)
+        res = {"coacd_version": "9.9", "mesh_m3": 1e-6, "seconds": 0.05, "pieces": [piece(1e-6)]}
+        Path(cmd[-1]).write_text(json.dumps(res), encoding="utf-8")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    data, d = go(tmp_path, m, run, starting=starting, tick=tick)
+    assert d.codes() == [] and not cb_overlap
+    assert len(started) == 3 and "wheel_link" in started[:2]
+    assert [r["link"] for r in data["links"]] == ["base_link", "shoulder_link", "wheel_link"]
+    build_dir = tmp_path / "build"
+    assert not list(build_dir.glob("coacd_*.obj"))
+    assert not list(build_dir.glob("coacd_args_*.json"))
+    assert not list(build_dir.glob("coacd_result_*.json"))
+
+    # 并发失败场景：按原 link 顺序报错并清理临时文件
+    fail_root = tmp_path / "fail_case"
+    fail_root.mkdir()
+    m_fail = scene(fail_root, {"base_link": CUBE_CELLS, "wheel_link": U_CELLS, "shoulder_link": CUBE_CELLS})
+    fail_barrier = threading.Barrier(2, timeout=5.0)
+    fail_started: list[str] = []
+
+    def fail_run(cmd, **kw):
+        args = json.loads(Path(cmd[-2]).read_text(encoding="utf-8"))
+        link = _link_from_obj(args["obj"])
+        with started_lock:
+            idx = len(fail_started)
+            fail_started.append(link)
+        if idx < 2:
+            fail_barrier.wait()
+        return SimpleNamespace(returncode=2, stdout="", stderr=f"boom-{link}")
+
+    d_fail = Diagnostics()
+    res = decomp.decompose(m_fail, fail_root / "out", fail_root / "cache", fail_root / "build", d_fail, find=FIND, run=fail_run)
+    assert res is None and d_fail.codes() == ["E905"] * 3
+    assert [x.where for x in d_fail.items] == ["link[base_link]", "link[shoulder_link]", "link[wheel_link]"]
+    fail_build = fail_root / "build"
+    assert not list(fail_build.glob("coacd_*.obj"))
+    assert not list(fail_build.glob("coacd_args_*.json"))
+    assert not list(fail_build.glob("coacd_result_*.json"))
 
 
 def test_e905_hint_fits_the_reason(tmp_path):
@@ -298,3 +426,54 @@ def test_probe_writes_unknown_when_coacd_has_no_package_metadata(tmp_path, monke
     runpy.run_path(str(probe), run_name="probe")
     res = json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))
     assert res["coacd_version"] == "unknown" and len(res["pieces"]) == 1
+
+
+def test_identical_uncached_meshes_run_probe_only_once(tmp_path):
+    m = scene(tmp_path, {"base_link": CUBE_CELLS, "wheel_link": CUBE_CELLS, "shoulder_link": CUBE_CELLS})
+    for link in ("base_link", "shoulder_link", "wheel_link"):
+        write_mesh_dae(tmp_path / "out" / "meshes" / f"{link}.dae", CUBE_CELLS, size=10.0)
+    p = Probe()
+    data, d = go(tmp_path, m, p)
+    assert d.codes() == [] and len(p.calls) == 1
+    assert [r["link"] for r in data["links"]] == ["base_link", "shoulder_link", "wheel_link"]
+    assert data["links"][0]["cached"] is False
+    assert data["links"][1]["cached"] is True and data["links"][1]["seconds"] == 0.0
+    assert data["links"][2]["cached"] is True and data["links"][2]["seconds"] == 0.0
+    assert len({r["key"] for r in data["links"]}) == 1
+    build_dir = tmp_path / "build"
+    assert not list(build_dir.glob("coacd_*.obj"))
+    assert not list(build_dir.glob("coacd_args_*.json"))
+    assert not list(build_dir.glob("coacd_result_*.json"))
+
+    # 领头 link 失败时，共用同一个 key 的后续 link 也要在各自位置报 E905
+    fail_root = tmp_path / "fail_dup"
+    fail_root.mkdir()
+    m_fail = scene(fail_root, {"base_link": CUBE_CELLS, "wheel_link": CUBE_CELLS, "shoulder_link": CUBE_CELLS})
+    for link in ("base_link", "shoulder_link", "wheel_link"):
+        write_mesh_dae(fail_root / "out" / "meshes" / f"{link}.dae", CUBE_CELLS, size=10.0)
+    p_fail = Probe({"base_link": ("crash", None)})
+    data_fail, d_fail = go(fail_root, m_fail, p_fail)
+    assert data_fail is None and len(p_fail.calls) == 1
+    assert d_fail.codes() == ["E905"] * 3
+    assert [x.where for x in d_fail.items] == ["link[base_link]", "link[shoulder_link]", "link[wheel_link]"]
+
+
+def test_prepare_oserror_cleans_staged_temp_files(tmp_path, monkeypatch):
+    m = scene(tmp_path, {"base_link": CUBE_CELLS, "wheel_link": U_CELLS})
+    real_write_obj = decomp.write_obj
+    calls = 0
+
+    def fail_second_write_obj(path, verts, tris):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("No space left")
+        return real_write_obj(path, verts, tris)
+
+    monkeypatch.setattr(decomp, "write_obj", fail_second_write_obj)
+    with pytest.raises(OSError, match="No space left"):
+        go(tmp_path, m, Probe())
+    build_dir = tmp_path / "build"
+    assert not list(build_dir.glob("coacd_*.obj"))
+    assert not list(build_dir.glob("coacd_args_*.json"))
+    assert not list(build_dir.glob("coacd_result_*.json"))

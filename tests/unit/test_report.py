@@ -427,6 +427,11 @@ def test_mujoco_section_no_actuators(tmp_path):
     assert "没有需要补最小质量的 link" in mj_section(rep)
 
 
+def test_floor_height_none_has_no_mm_unit(tmp_path):
+    sec = mj_section(report_with_mujoco(tmp_path, mjcf=dict(MJCF_JSON, floor_z_m=None)))
+    assert "地面高度：无（来源：" in sec and "无 mm" not in sec
+
+
 def test_check_skipped_shows_reason(tmp_path):
     from furdf.core import mjcheck
     skipped = dict(CHECK_OK, status="skipped", python=None, mujoco_version=None)

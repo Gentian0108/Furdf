@@ -3,7 +3,7 @@ from dataclasses import replace
 from pathlib import Path
 import pytest
 from fakes.scenes.builder import SceneBuilder, box, cyl
-from furdf.core import fill, structure as structmod
+from furdf.core import fill, motor_lib, structure as structmod
 from furdf.core.diag import Diagnostics
 from furdf.core.motor_lib import MotorEntry
 from furdf.core.sensor_lib import SensorEntry, load_library
@@ -171,6 +171,20 @@ def test_empty_motor_library_says_so():
         assert text.index("\n## 传感器库\n") < text.index("\n## 电机库\n")
 
 
+def test_sensor_library_is_one_line_of_names():
+    empty = fill.format_text(TOOL, {}).split("\n## 传感器库\n\n")[1].split("\n\n## 电机库")[0].strip()
+    assert empty == "（没有条目）"
+    sensors = {
+        "a": replace(LIDAR, name="a", status="verified", manual="某手册第 3 页"),
+        "b": replace(LIDAR, name="b", status="unverified", manual="实测估算"),
+    }
+    text = fill.format_text(TOOL, sensors)
+    line = text.split("\n## 传感器库\n\n")[1].split("\n\n## 电机库")[0].strip()
+    assert "\n" not in line and "`a`、`b`（没核实）" in line
+    assert "某手册第 3 页" not in text and "实测估算" not in text and "65.0" not in text
+    assert line in fill.prompt_pack(_flat_scene(0), TOOL, sensors, fill.PROMPT_MAX_CHARS)
+
+
 # ---------------------------------------------------------------- 同轴提示
 
 SERVO_LINE = "- Servo:1  线索 motor「servo」，建议 revolute；最大圆柱半径 10.0 mm，轴向 (0.0, 0.0, 1.0)，过点 (0.0, 0.0, 0.0)"
@@ -287,3 +301,30 @@ def test_so101_hints():
 def test_reducer_word_in_chinese():
     b = SceneBuilder("x"); b.place(b.component("减速箱总成"), index=1)
     assert [(c["kind"], c["word"]) for c in fill.joint_candidates(b.build(), fill.load_clues(TOOL))] == [("reducer", "减速箱")]
+
+
+def test_write_materials_computes_candidates_and_format_once(tmp_path, monkeypatch):
+    s = scene()
+    lib = load_library(TOOL / "sensors", None, Diagnostics())
+    motors = motor_lib.load_motors(TOOL / "motors", tmp_path / "motors", Diagnostics())
+    clues = fill.load_clues(TOOL)
+    want_structure = fill.structure_text(s, None, None, clues, lib)
+    want_prompt = fill.prompt_pack(s, TOOL, lib, fill.PROMPT_MAX_CHARS, motors)
+    want_format = fill.format_text(TOOL, lib, motors)
+
+    names = ("load_clues", "joint_candidates", "coaxial_units", "sensor_candidates", "format_text")
+    counts = {n: 0 for n in names}
+    for name in names:
+        real = getattr(fill, name)
+
+        def wrap(*a, _real=real, _name=name, **kw):
+            counts[_name] += 1
+            return _real(*a, **kw)
+
+        monkeypatch.setattr(fill, name, wrap)
+
+    fill.write_materials(tmp_path, s, TOOL)
+    assert counts == {n: 1 for n in names}
+    assert (tmp_path / "structure.txt").read_text(encoding="utf-8") == want_structure
+    assert (tmp_path / "prompt.md").read_text(encoding="utf-8") == want_prompt
+    assert (tmp_path / "furdf_format.md").read_text(encoding="utf-8") == want_format

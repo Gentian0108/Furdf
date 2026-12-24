@@ -211,3 +211,27 @@ def test_second_run_skips_scan_and_export_unless_dirty(fusion_env):
     env.statuses = [{"state": "ok", "summary": "三"}]
     env.run(d3, export_ui(cfg))
     assert d3.fake.face_reads != {} and d3.fake.calls == [] and len(env.launched) == 3
+
+
+def test_materials_mode_writes_materials_only_once(fusion_env, monkeypatch):
+    from furdf.core import fill
+
+    env = fusion_env
+    mat_dir = env.work / "mat"
+    exp_dir = env.work / "exp"
+    mat_dir.mkdir()
+    exp_dir.mkdir()
+    real = fill.write_materials
+    calls = []
+
+    def spy(*a, **kw):
+        calls.append(1)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(fill, "write_materials", spy)
+    env.run(build.design_from_dict(five()), core.UserInterface(answers=[NO], folders=[str(mat_dir)]))
+    assert len(calls) == 1
+
+    calls.clear()
+    env.run(build.design_from_dict(five()), core.UserInterface(answers=[YES], files=[None], folders=[str(exp_dir)]))
+    assert len(calls) == 1
