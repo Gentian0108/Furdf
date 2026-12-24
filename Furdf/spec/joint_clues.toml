@@ -21,7 +21,7 @@ patterns = []
 [[clue]]
 kind = "reducer"
 suggest = "revolute"
-words = ["减速器", "减速机", "谐波", "gearbox", "harmonic", "行星"]
+words = ["减速器", "减速机", "减速箱", "谐波", "gearbox", "harmonic", "行星"]
 patterns = []
 
 [[clue]]

@@ -33,7 +33,7 @@ def test_imported_modules_resolves_relative(tmp_path):
 
 def test_core_order_is_the_agreed_one():
     assert CORE_ORDER == ("vec", "diag", "names", "structure", "schema", "kinds", "config", "model", "frames", "claim",
-                          "sensor_lib", "tree", "calib", "mass", "resolve", "meshfmt", "urdf", "mjcf", "mjcheck", "decomp", "meshplan", "fill", "report",
+                          "sensor_lib", "motor_lib", "tree", "calib", "mass", "resolve", "meshfmt", "urdf", "mjcf", "mjcheck", "decomp", "meshplan", "fill", "report",
                           "launcher", "pipeline", "selftest", "cli")
 
 

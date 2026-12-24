@@ -1,6 +1,6 @@
 # 检查报告：so101
 
-生成于 2026-12-22T03:35:56，furdf 0.5.0。结论：通过。
+生成于 2026-12-23T02:52:07，furdf 0.6.0。结论：通过。
 
 ## 1. 问题汇总
 
@@ -226,33 +226,42 @@
 - shoulder_pan（revolute）：base → shoulder
   - 轴 [0.0, 0.008727, -0.999962]；正方向：从轴正方向看，逆时针为正
   - 零位偏移 -1.4 deg
-  - 限位 -110 … 110，最大力 10，最大速度 573
+  - 限位 -110 … 110，最大力 2.94，最大速度 270
+  - 电机 sts3215_12v：最大力矩 2.94 N·m（型号），最高转速 270 °/s（型号）
   - 轴的依据：cylinder r=12.8 mm @ ST3215 Servo v2:1；原点的依据：default
 - shoulder_lift（revolute）：shoulder → upper_arm
   - 轴 [0.999877, -0.015707, -0.000137]；正方向：从轴正方向看，逆时针为正
   - 零位偏移 -179.7 deg
-  - 限位 -190 … 10，最大力 10，最大速度 573
+  - 限位 -190 … 10，最大力 2.94，最大速度 270
+  - 电机 sts3215_12v：最大力矩 2.94 N·m（型号），最高转速 270 °/s（型号）
   - 轴的依据：cylinder r=12.8 mm @ ST3215 Servo v2 (1):1；原点的依据：default
 - elbow_flex（revolute）：upper_arm → lower_arm
   - 轴 [0.999838, -0.015676, -0.008864]；正方向：从轴正方向看，逆时针为正
   - 零位偏移 180.2 deg
-  - 限位 -10 … 180，最大力 10，最大速度 573
+  - 限位 -10 … 180，最大力 2.94，最大速度 270
+  - 电机 sts3215_12v：最大力矩 2.94 N·m（型号），最高转速 270 °/s（型号）
   - 轴的依据：cylinder r=12.8 mm @ ST3215 Servo v2 (2):1；原点的依据：default
 - wrist_flex（revolute）：lower_arm → wrist
   - 轴 [0.999702, -0.0244, -0.000137]；正方向：从轴正方向看，逆时针为正
   - 零位偏移 0 deg
-  - 限位 -95 … 95，最大力 10，最大速度 573
+  - 限位 -95 … 95，最大力 2.94，最大速度 270
+  - 电机 sts3215_12v：最大力矩 2.94 N·m（型号），最高转速 270 °/s（型号）
   - 轴的依据：cylinder r=12.8 mm @ ST3215 Servo v2 (3):1；原点的依据：default
 - wrist_roll（revolute）：wrist → gripper
   - 轴 [0.0244, 0.999702, -7.8e-05]；正方向：从轴正方向看，逆时针为正
   - 零位偏移 0 deg
-  - 限位 -160 … 160，最大力 10，最大速度 573
+  - 限位 -160 … 160，最大力 2.94，最大速度 270
+  - 电机 sts3215_12v：最大力矩 2.94 N·m（型号），最高转速 270 °/s（型号）
   - 轴的依据：cylinder r=12.8 mm @ ST3215 Servo v2 (4):1；原点的依据：default
 - gripper（revolute）：gripper → jaw
   - 轴 [-0.999663, 0.0244, 0.008863]；正方向：从轴正方向看，逆时针为正
   - 零位偏移 90 deg
-  - 限位 -10 … 100，最大力 10，最大速度 573
+  - 限位 -10 … 100，最大力 2.94，最大速度 270
+  - 电机 sts3215_12v：最大力矩 2.94 N·m（型号），最高转速 270 °/s（型号）
   - 轴的依据：cylinder r=12.8 mm @ ST3215 Servo v2 (5):1；原点的依据：default
+
+用到的电机型号：
+- sts3215_12v（已核实）：转子惯量 0.028 kg·m²；力矩和转速的出处：飞特 ST-3215-C018 产品规格书 A/0（2023-7-20）第 3 页，PDF 在产品页下载：https://www.feetechrc.com/525603；转子惯量的出处：MuJoCo Menagerie 的 robotstudio_so101 仿真模型（Apache-2.0，第三方调出来的值，不是厂家数据）
 
 ## 5. 传感器
 
@@ -301,7 +310,7 @@
 | jaw | 0.0257 | [-1.12, -30.01, -1.57] | 0.0257 | 0 | 0 | 0 |
 
 规则：
-- mass[#1]（飞特 ST-3215-C001（7.4V 19kg·cm）产品页与产品规格书 PDF：重量 55±1 g；https://www.feetechrc.com/74v-19-kgcm-plastic-case-metal-tooth-magnetic-code-double-axis-ttl-series-steering-gear.html）：命中 6 个，共 0.33 kg
+- mass[#1]（飞特 ST-3215-C001（7.4V 19kg·cm）和 ST-3215-C018（12V）两份产品规格书的重量都是 55±1 g；C001 https://www.feetechrc.com/74v-19-kgcm-plastic-case-metal-tooth-magnetic-code-double-axis-ttl-series-steering-gear.html ，C018 https://www.feetechrc.com/525603）：命中 6 个，共 0.33 kg
 - mass[#2]（PLA 实心，常用值 1.24 g/cm³）：命中 11 个，共 0.7087 kg
 
 用默认材料「钢」的实体（按体积从大到小）：
@@ -365,12 +374,12 @@ MuJoCo 里的情况见第 11 节。
 
 | 关节 | 类型 | kp | kv | 来源 |
 |---|---|---|---|---|
-| shoulder_pan | 位置 | 97.68 | 4.57 | 按重力算 |
-| shoulder_lift | 位置 | 83.12 | 3.798 | 按重力算 |
-| elbow_flex | 位置 | 44 | 1.747 | 按重力算 |
-| wrist_flex | 位置 | 15.06 | 0.4697 | 按重力算 |
-| wrist_roll | 位置 | 0.9877 | 0.0237 | 按重力算 |
-| gripper | 位置 | 0.4336 | 0.007735 | 按重力算 |
+| shoulder_pan | 位置 | 97.68 | 5.641 | 按重力算 |
+| shoulder_lift | 位置 | 83.12 | 4.871 | 按重力算 |
+| elbow_flex | 位置 | 44.74 | 2.848 | 按惯量算 |
+| wrist_flex | 位置 | 31.25 | 1.989 | 按惯量算 |
+| wrist_roll | 位置 | 27.78 | 1.768 | 按惯量算 |
+| gripper | 位置 | 27.67 | 1.761 | 按惯量算 |
 
 补了最小质量的 link（质量为 0 的关节 body，补 0.001 kg）：没有需要补最小质量的 link。
 

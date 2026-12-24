@@ -681,9 +681,22 @@ def test_run_polled_passes_env():
         seen.update(kw)
         return SimpleNamespace(communicate=lambda timeout=None: ("", ""), returncode=0)
     mjcheck._run_polled(["py"], popen=popen, env={"A": "1"})
-    assert seen["env"] == {"A": "1"}
+    assert seen["env"] == {"A": "1", "PYTHONIOENCODING": "utf-8:backslashreplace"}
     mjcheck._run_polled(["py"], popen=popen)
-    assert seen["env"] is None
+    assert seen["env"] == {**os.environ, "PYTHONIOENCODING": "utf-8:backslashreplace"}
+
+
+def test_child_errors_are_utf8_even_on_a_gbk_machine(monkeypatch):
+    monkeypatch.setenv("PYTHONIOENCODING", "gbk")
+    r = mjcheck._run_polled([sys.executable, "-c", "import sys; sys.stderr.write('\\u5173\\u8282\\u8f74\\u7ebf')"], timeout=60)
+    assert r.returncode == 0 and r.stderr == "关节轴线"
+
+
+def test_unstable_hint_points_to_usage():
+    title = "两个零件一加载就互相顶"
+    hint = mjcheck.mujoco_diagnostics({"status": "unstable"}).items[0].hint
+    assert hint.endswith(f"两个零件本来就嵌在一起的，见使用说明的「{title}」一节")
+    assert f"\n### {title}\n" in (TOOL.parent / "docs" / "usage.md").read_text(encoding="utf-8")
 
 
 # ---- 总审查的修正：家目录不进报错文字 ----
@@ -712,3 +725,26 @@ def test_probe_crash_texts_hide_home(tmp_path, monkeypatch):
     data, d = check(tmp_path, m, fake_run(raises=FileNotFoundError("/Users/ann/venv/bin/python 没了")))
     assert "/Users/ann" not in d.items[0].message and "~/venv/bin/python" in d.items[0].message
     assert "/Users/ann" not in (tmp_path / "build" / "mujoco_check.json").read_text(encoding="utf-8").replace(json.dumps(data["python"]), "")
+
+
+def linked_home(tmp_path, monkeypatch):
+    """家目录是软链接：Path.home() 给链接那条路，resolve 过的路径走真实那条。"""
+    real = tmp_path / "disk" / "someone"
+    real.mkdir(parents=True)
+    link = tmp_path / "someone"
+    try:
+        os.symlink(real, link, target_is_directory=True)
+    except OSError:
+        pytest.skip("这台机器建不了软链接")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: link))
+    return link, real.resolve()
+
+
+def test_symlinked_home_is_hidden_both_ways(tmp_path, monkeypatch):
+    link, real = linked_home(tmp_path, monkeypatch)
+    for home in (link, real):
+        assert mjcheck.hide_home(f"读不了 {home / 'a.stl'}") == f"读不了 {Path('~') / 'a.stl'}"
+        assert mjcheck.tilde(str(home / "a")) == str(Path("~") / "a")
+    hint = mjcheck.install_hint([str(real / "py" / "bin" / "python3")])
+    assert str(real) not in hint and str(link) not in hint
+    assert re.search(r'"(\$HOME|%USERPROFILE%)[\\/]py[\\/]bin[\\/]python3"', hint), hint

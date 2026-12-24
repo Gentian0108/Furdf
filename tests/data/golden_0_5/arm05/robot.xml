@@ -1,0 +1,41 @@
+<mujoco model="so101">
+  <compiler angle="radian" eulerseq="XYZ" meshdir="meshes" autolimits="true"/>
+  <option integrator="implicitfast" cone="elliptic" impratio="10"/>
+  <worldbody>
+    <body name="base" pos="0 0 0">
+      <inertial pos="0.021499 0.011495 0.065591" mass="0.307382" fullinertia="0.000387607 0.000277103 0.000364749 -3.19281e-07 -6.16468e-06 -3.67631e-05"/>
+      <body name="shoulder" pos="0.020701 -0.022751 0.104440" euler="0.00000000 0.00000000 0.00000000">
+        <joint name="shoulder_pan" type="hinge" axis="0.00000000 0.00872654 -0.99996192" range="-1.91986218 1.91986218"/>
+        <inertial pos="-0.000343 -0.031219 0.003989" mass="0.157423" fullinertia="0.00016031 0.000160188 4.27357e-05 6.35999e-08 -1.9354e-06 5.89283e-06"/>
+        <body name="upper_arm" pos="0.003359 -0.031147 0.045018" euler="0.00000000 0.00000000 0.00000000">
+          <joint name="shoulder_lift" type="hinge" axis="0.99987663 -0.01570672 -0.00013707" range="-3.31612558 0.17453293"/>
+          <inertial pos="-0.001727 -0.072222 -0.004030" mass="0.21195" fullinertia="0.00035207 9.73e-05 0.000395142 -5.64894e-06 -1.62414e-07 -3.53605e-05"/>
+          <body name="lower_arm" pos="0.000671 -0.112596 -0.028281" euler="0.00000000 0.00000000 0.00000000">
+            <joint name="elbow_flex" type="hinge" axis="0.99983784 -0.01567565 -0.00886355" range="-0.17453293 3.14159265"/>
+            <inertial pos="-0.002490 -0.077271 0.001537" mass="0.19788" fullinertia="0.000346402 7.10784e-05 0.000392965 -3.95623e-06 9.56285e-07 1.3676e-05"/>
+            <body name="wrist" pos="0.007960 -0.134507 0.005128" euler="0.00000000 0.00000000 0.00000000">
+              <joint name="wrist_flex" type="hinge" axis="0.99970226 -0.02440046 -0.00013667" range="-1.65806279 1.65806279"/>
+              <inertial pos="-0.003141 -0.034983 0.000314" mass="0.111118" fullinertia="4.86957e-05 4.3419e-05 7.81182e-05 3.13893e-06 1.11512e-06 1.01215e-06"/>
+              <body name="gripper" pos="-0.012318 -0.112996 0.000010" euler="0.00000000 0.00000000 0.00000000">
+                <joint name="wrist_roll" type="hinge" axis="0.02440045 0.99970226 -0.00007828" range="-2.79252680 2.79252680"/>
+                <inertial pos="0.001161 0.025496 -0.003530" mass="0.131859" fullinertia="8.2298e-05 6.12462e-05 5.75067e-05 -7.34847e-07 -1.56322e-06 -1.24251e-05"/>
+                <body name="jaw" pos="0.000350 0.028314 0.020075" euler="0.00000000 0.00000000 0.00000000">
+                  <joint name="gripper" type="hinge" axis="-0.99966298 0.02440019 0.00886320" range="-0.17453293 1.74532925"/>
+                  <inertial pos="-0.001122 -0.030005 -0.001569" mass="0.0256589" fullinertia="1.13124e-05 4.0347e-06 1.41423e-05 5.09881e-08 2.09726e-08 -6.85567e-07"/>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <position name="shoulder_pan" joint="shoulder_pan" kp="97.6796" kv="4.56999" ctrlrange="-1.9198622 1.9198622" forcerange="-10 10"/>
+    <position name="shoulder_lift" joint="shoulder_lift" kp="83.1161" kv="3.79769" ctrlrange="-3.3161256 0.17453293" forcerange="-10 10"/>
+    <position name="elbow_flex" joint="elbow_flex" kp="44.0039" kv="1.74652" ctrlrange="-0.17453293 3.1415927" forcerange="-10 10"/>
+    <position name="wrist_flex" joint="wrist_flex" kp="15.0608" kv="0.469713" ctrlrange="-1.6580628 1.6580628" forcerange="-10 10"/>
+    <position name="wrist_roll" joint="wrist_roll" kp="0.987747" kv="0.0237008" ctrlrange="-2.7925268 2.7925268" forcerange="-10 10"/>
+    <position name="gripper" joint="gripper" kp="0.433596" kv="0.00773515" ctrlrange="-0.17453293 1.7453292" forcerange="-10 10"/>
+  </actuator>
+</mujoco>

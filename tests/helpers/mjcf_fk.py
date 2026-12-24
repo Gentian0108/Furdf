@@ -115,3 +115,13 @@ def axis_angles_deg(ours: dict, theirs: dict) -> dict:
         d = sum(x * y for x, y in zip(apply(r, ours[n]), theirs[n]))
         out[n] = math.degrees(math.acos(max(-1.0, min(1.0, d))))
     return out
+
+
+def without_meshes(xml: Path) -> ET.Element:
+    """读 MJCF，去掉 <asset> 和网格 geom：没有网格文件也能交给 MuJoCo 加载（惯量写在 body 上）。"""
+    root = ET.parse(xml).getroot()
+    for parent in root.iter():
+        for e in list(parent):
+            if e.tag == "asset" or (e.tag == "geom" and e.get("type") == "mesh"):
+                parent.remove(e)
+    return root

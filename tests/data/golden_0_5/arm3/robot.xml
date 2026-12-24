@@ -1,0 +1,42 @@
+<mujoco model="arm3">
+  <compiler angle="radian" eulerseq="XYZ" meshdir="meshes" autolimits="true"/>
+  <option integrator="implicitfast" cone="elliptic" impratio="10"/>
+  <asset>
+    <mesh name="base_link" file="base_link.stl"/>
+    <mesh name="link1" file="link1.stl"/>
+    <mesh name="link2" file="link2.stl"/>
+    <mesh name="link3" file="link3.stl"/>
+  </asset>
+  <worldbody>
+    <body name="base_link" pos="0 0 0">
+      <inertial pos="0.000000 0.000000 0.020000" mass="4.5216" fullinertia="0.0060288 0.0060288 0.0108518 0 0 0"/>
+      <geom type="mesh" mesh="base_link" rgba="0.35 0.35 0.38 1" pos="0.000000 0.000000 0.000000" euler="0.00000000 0.00000000 0.00000000" contype="0" conaffinity="0" group="2"/>
+      <body name="link1" pos="0.000000 0.000000 0.170000" euler="0.00000000 0.00000000 0.00000000">
+        <joint name="joint1" type="hinge" axis="0.00000000 0.00000000 1.00000000" range="-2.96705973 2.96705973"/>
+        <inertial pos="0.016338 0.000000 -0.015041" mass="3.84372" fullinertia="0.0241159 0.0246599 0.00181309 0 -0.00282855 0"/>
+        <geom type="mesh" mesh="link1" rgba="0.55 0.45 0.85 1" pos="0.000000 0.000000 -0.170000" euler="0.00000000 0.00000000 0.00000000" contype="0" conaffinity="0" group="2"/>
+        <body name="link2" pos="0.025000 0.000000 0.130000" euler="0.00000000 0.00000000 0.00000000">
+          <joint name="joint2" type="hinge" axis="0.00000000 1.00000000 0.00000000" range="-1.57079633 1.57079633"/>
+          <inertial pos="0.044323 0.000000 0.025590" mass="1.55298" fullinertia="0.00126124 0.00405842 0.00316165 0 -0.0016458 0"/>
+          <geom type="mesh" mesh="link2" rgba="0.1 0.7 0.5 1" pos="0.128349 0.000000 -0.272308" euler="0.00000000 -0.52359878 0.00000000" contype="0" conaffinity="0" group="2"/>
+          <body name="link3" pos="0.129904 0.000000 0.075000" euler="0.00000000 0.26179939 0.00000000">
+            <joint name="joint3" type="hinge" axis="0.00000000 0.00000000 1.00000000" range="-3.14159265 3.14159265"/>
+            <inertial pos="0.014142 0.000000 0.014142" mass="0.5024" fullinertia="0.000133973 0.000133973 0.000133973 0 -1.42109e-20 0"/>
+            <geom type="mesh" mesh="link3" rgba="0.9 0.55 0.15 1" pos="0.088388 0.000000 -0.335876" euler="0.00000000 -0.78539816 0.00000000" contype="0" conaffinity="0" group="2"/>
+            <body name="tool0" pos="0.000000 0.000000 0.056569" euler="0.00000000 0.00000000 1.57079633">
+              <site name="tool0_site" pos="0 0 0"/>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <contact>
+    <exclude body1="base_link" body2="link1"/>
+  </contact>
+  <actuator>
+    <position name="joint1" joint="joint1" kp="156.859" kv="4.71269" ctrlrange="-2.9670597 2.9670597" forcerange="-50 50"/>
+    <position name="joint2" joint="joint2" kp="92.6796" kv="2.91026" ctrlrange="-1.5707963 1.5707963" forcerange="-50 50"/>
+    <position name="joint3" joint="joint3" kp="3.99352" kv="0.0611979" ctrlrange="-3.1415927 3.1415927" forcerange="-20 20"/>
+  </actuator>
+</mujoco>

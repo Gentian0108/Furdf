@@ -1,0 +1,8 @@
+# 飞特 STS3215 12 V 版（ST-3215-C018），减速比 1/345
+name = "sts3215_12v"
+status = "verified"
+effort = 2.94          # 堵转 30 kg·cm（±10%），12 V
+velocity_deg_s = 270   # 空载 45 rpm（0.222 s/60°，±10%），12 V
+source = "飞特 ST-3215-C018 产品规格书 A/0（2023-7-20）第 3 页，PDF 在产品页下载：https://www.feetechrc.com/525603"
+armature_kg_m2 = 0.028
+armature_source = "MuJoCo Menagerie 的 robotstudio_so101 仿真模型（Apache-2.0，第三方调出来的值，不是厂家数据）"

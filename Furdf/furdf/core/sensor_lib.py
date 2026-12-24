@@ -1,5 +1,6 @@
 """传感器库：一个传感器一个 TOML 条目文件（外壳尺寸、原点和坐标轴的写法、附带坐标系）。"""
 import tomllib
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -41,60 +42,67 @@ class SensorEntry:
     mass_source: str | None = None
 
 
-class _BadEntry(Exception):
+class BadEntry(Exception):
     pass
 
 
 def _check_unknown(table: dict, allowed: set[str], what: str) -> None:
     extra = sorted(k for k in table if k not in allowed)
     if extra:
-        raise _BadEntry(f"{what}有不认识的键：{'、'.join(extra)}")
+        raise BadEntry(f"{what}有不认识的键：{'、'.join(extra)}")
 
 
 def _vec_or_fail(sub: Diagnostics, v: Vec | None, what: str) -> Vec:
     if v is None or sub.has_errors:
         detail = "；".join(x.message for x in sub.items) or "缺失"
-        raise _BadEntry(f"{what}写得不对：{detail}")
+        raise BadEntry(f"{what}写得不对：{detail}")
     return v
 
 
-def _parse_entry(path: Path) -> SensorEntry:
+def read_entry(path: Path, allowed: set[str], required: Sequence[str]) -> dict:
+    """读一个条目文件，查各种库条目共有的几项（电机库也用）；格式不对抛 BadEntry。"""
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
     except OSError as e:
-        raise _BadEntry(f"读不了文件：{e.strerror or e}")
+        raise BadEntry(f"读不了文件：{e.strerror or e}")
     except UnicodeDecodeError:
-        raise _BadEntry("不是 UTF-8 编码")
+        raise BadEntry("不是 UTF-8 编码")
     except tomllib.TOMLDecodeError as e:
-        raise _BadEntry(f"TOML 语法错误：{e}")
-    _check_unknown(data, _TOP_KEYS, "顶层")
-    missing = [k for k in _REQUIRED if k not in data]
+        raise BadEntry(f"TOML 语法错误：{e}")
+    _check_unknown(data, allowed, "顶层")
+    missing = [k for k in required if k not in data]
     if missing:
-        raise _BadEntry(f"缺少键：{'、'.join(missing)}")
+        raise BadEntry(f"缺少键：{'、'.join(missing)}")
     name, status = data["name"], data["status"]
     if not isinstance(name, str) or name != path.stem:
-        raise _BadEntry(f"name 必须等于文件名（{path.stem}），现在是 {name!r}")
+        raise BadEntry(f"name 必须等于文件名（{path.stem}），现在是 {name!r}")
     if status not in ("verified", "unverified"):
-        raise _BadEntry(f"status 只能是 verified 或 unverified，现在是 {status!r}")
+        raise BadEntry(f"status 只能是 verified 或 unverified，现在是 {status!r}")
+    return data
+
+
+def _parse_entry(path: Path) -> SensorEntry:
+    data = read_entry(path, _TOP_KEYS, _REQUIRED)
+    name, status = data["name"], data["status"]
     hints = data.get("part_hints", [])
     if not isinstance(hints, list) or not all(isinstance(h, str) for h in hints):
-        raise _BadEntry("part_hints 必须是字符串列表")
+        raise BadEntry("part_hints 必须是字符串列表")
     manual = data.get("manual", "")
     if not isinstance(manual, str):
-        raise _BadEntry("manual 必须是字符串")
+        raise BadEntry("manual 必须是字符串")
     zflag = data.get("z_along_origin_face", False)
     if not isinstance(zflag, bool):
-        raise _BadEntry("z_along_origin_face 必须是 true 或 false")
+        raise BadEntry("z_along_origin_face 必须是 true 或 false")
     mass_g, mass_source = data.get("mass_g"), data.get("mass_source")
     if "mass_g" in data and not (is_number(mass_g) and mass_g > 0):
-        raise _BadEntry(f"mass_g 必须是大于 0 的数（单位 g），现在是 {mass_g!r}")
+        raise BadEntry(f"mass_g 必须是大于 0 的数（单位 g），现在是 {mass_g!r}")
     if "mass_source" in data and not isinstance(mass_source, str):
-        raise _BadEntry("mass_source 必须是字符串")
+        raise BadEntry("mass_source 必须是字符串")
     if mass_g is not None and mass_source is None:
-        raise _BadEntry("写了 mass_g 就要写 mass_source（质量的出处：手册名、版本、页码或网址）")
+        raise BadEntry("写了 mass_g 就要写 mass_source（质量的出处：手册名、版本、页码或网址）")
     for k in ("origin", "axes", "shell", "offset"):
         if k in data and not isinstance(data[k], dict):
-            raise _BadEntry(f"{k} 必须是表")
+            raise BadEntry(f"{k} 必须是表")
     sub = Diagnostics()
     size, tol, about = None, DEFAULT_SHELL_TOL_MM, None
     if "shell" in data:
@@ -102,11 +110,11 @@ def _parse_entry(path: Path) -> SensorEntry:
         _check_unknown(shell, {"size_mm", "tol_mm", "about"}, "[shell] ")
         about = shell.get("about")
         if about is not None and about != "largest_cylinder":
-            raise _BadEntry(f"[shell].about 只能是 largest_cylinder，现在是 {about!r}")
+            raise BadEntry(f"[shell].about 只能是 largest_cylinder，现在是 {about!r}")
         size = _vec_or_fail(sub, read_vec_length(shell, "size", "shell", sub, required=True), "[shell].size_mm")
         t = read_length(shell, "tol", "shell", sub, default=DEFAULT_SHELL_TOL_MM)
         if t is None or sub.has_errors:
-            raise _BadEntry("[shell].tol_mm 写得不对：" + "；".join(x.message for x in sub.items))
+            raise BadEntry("[shell].tol_mm 写得不对：" + "；".join(x.message for x in sub.items))
         tol = t
     offset = None
     if "offset" in data:
@@ -117,12 +125,12 @@ def _parse_entry(path: Path) -> SensorEntry:
         offset = (xyz, rpy)
     frames_raw = data.get("extra_frame", [])
     if not isinstance(frames_raw, list) or not all(isinstance(f, dict) for f in frames_raw):
-        raise _BadEntry("extra_frame 必须是 [[extra_frame]] 表数组")
+        raise BadEntry("extra_frame 必须是 [[extra_frame]] 表数组")
     frames = []
     for n, f in enumerate(frames_raw, 1):
         _check_unknown(f, {"name", "xyz_mm", "rpy_deg"}, f"[[extra_frame]] #{n} ")
         if not isinstance(f.get("name"), str) or not f["name"]:
-            raise _BadEntry(f"[[extra_frame]] #{n} 缺少 name")
+            raise BadEntry(f"[[extra_frame]] #{n} 缺少 name")
         xyz = _vec_or_fail(sub, read_vec_length(f, "xyz", "extra_frame", sub, required=True), f"extra_frame[{f['name']}].xyz_mm")
         rpy = _vec_or_fail(sub, read_vec_angle(f, "rpy", "extra_frame", sub, required=True), f"extra_frame[{f['name']}].rpy_deg")
         frames.append(ExtraFrame(f["name"], xyz, rpy))
@@ -140,7 +148,7 @@ def load_library(builtin_dir: Path, local_dir: Path | None, diags: Diagnostics) 
         for path in sorted(folder.glob("*.toml")):
             try:
                 entry = _parse_entry(path)
-            except _BadEntry as e:
+            except BadEntry as e:
                 diags.error("E604", path.name, f"传感器条目文件 {path.name} 格式不对：{e}", "条目文件格式见 spec 里的传感器库说明")
                 continue
             lib[entry.name] = entry

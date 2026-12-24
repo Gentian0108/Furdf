@@ -38,3 +38,12 @@ def test_evaluate_and_verdict():
     cut = trial.evaluate("```toml\n" + config_text[: len(config_text) // 2], scene, TOOL)
     assert cut["truncated"] and trial.verdict(True, cut) == "too_long"
     assert trial.evaluate("# TODO 查手册\n" + config_text, scene, TOOL)["todo"] == good["todo"] + 1
+
+def test_evaluate_knows_local_motors(tmp_path):
+    scene, config_text, _truth = library.arm3()
+    reply = config_text.replace('type = "revolute"', 'type = "revolute"\nmotor = "my_motor"', 1)
+    assert reply != config_text
+    (tmp_path / "my_motor.toml").write_text('name = "my_motor"\nstatus = "verified"\neffort = 1.5\nvelocity_deg_s = 360\nsource = "测试用"\n', encoding="utf-8")
+    assert "E606" in trial.evaluate(reply, scene, TOOL)["codes"]          # 不给本地条目就找不到
+    result = trial.evaluate(reply, scene, TOOL, local_motors=tmp_path)
+    assert "E606" not in result["codes"] and result["errors"] == 0, result

@@ -1,0 +1,6 @@
+# Dynamixel XL330-M077-T，5.0 V
+name = "xl330_m077_5v"
+status = "verified"
+effort = 0.215         # 堵转
+velocity_deg_s = 2298  # 空载 383 rpm
+source = "ROBOTIS e-Manual XL330-M077-T 的 Specifications 表（2026-12-23 查看），https://emanual.robotis.com/docs/en/dxl/x/xl330-m077/"

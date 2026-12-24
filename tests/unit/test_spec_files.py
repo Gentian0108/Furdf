@@ -10,7 +10,7 @@ HEADINGS = ("## 1 这是什么", "## 2 工作文件夹", "## 3 [robot]", "## 4 [
             "## 7 [[sensor]]", "## 8 锚点、原点、方向", "## 9 镜像零件", "## 10 标定文件", "## 11 常见报错怎么改", "## 12 这个工具不做什么", "## 13 质量和惯量", "## 14 碰撞体和附加内容")
 KEYS = ("name output front up mesh_max_dev_mm mesh_uri include_hidden unclaimed blender calib exclude link origin footprint ground parts color "
         "type parent child axis zero_offset_deg zero_offset_mm limit lower_deg upper_deg effort velocity_deg_s lower_mm upper_mm velocity_mm_s "
-        "mimic joint multiplier offset_deg offset_mm child_axes axes offset xyz_mm rpy_deg part extra_frames keep "
+        "mimic joint multiplier offset_deg offset_mm child_axes axes offset xyz_mm rpy_deg part extra_frames keep motor "
         "frame aliases relative_to xyz_m rpy_rad joint_positions source "
         "feature radius_mm pick at bbox_face bbox_about facing direction sense vector toward away_from nearest_own_axis on_axis_at from of height_mm lowest_of total_mass_kg total_mass_g mass_g mass_kg density_g_cm3 density_kg_m3 mass_source collision extra_xml mu1 mu2 self_collide").split()
 
@@ -53,6 +53,7 @@ def test_guide_has_every_section_key_and_code():
     assert [k for k in KEYS if f"`{k}`" not in g] == []
     assert [c for c in ("E107", "E201", "E202", "E203", "E204", "E303", "E305", "E603", "E706", "E707", "E206", "E801", "E803", "E802") if c not in g] == []
     assert "fusion2urdf" in g and "FURDF_BLENDER" in g
+    assert [w for w in ("motors/", "armature_kg_m2", "armature_source", "E605", "E606", "W602") if w not in g] == []
 
 
 def test_prompt_rules_and_clues():

@@ -7,7 +7,7 @@ from furdf.core import config, model, vec
 from furdf.core.diag import Diagnostics, FurdfError
 from furdf.core.kinds.grounds import GroundSpec
 from furdf.core.kinds.joint_types import Limit, Mimic
-from furdf.core.model import BuildPlan, Inertial, ClaimReport, JointModel, LinkModel, MeshRef, RobotModel
+from furdf.core.model import BuildPlan, Inertial, ClaimReport, JointModel, LinkModel, MeshRef, MotorUse, RobotModel
 from furdf.core.names import PartPattern
 from furdf.core.vec import Frame
 
@@ -136,3 +136,20 @@ def test_plan_mujoco_round_trips(tmp_path):
                 "overrides": {"j1": {"kp": 3.0}}}
     model.save_plan(p, tmp_path / "plan.json")
     assert model.load_plan(tmp_path / "plan.json").mujoco == p.mujoco
+
+
+def test_motor_use_round_trips(tmp_path):
+    p = sample_plan()
+    p.joints[0].motor = MotorUse("test_servo", "unverified", 2.94, 4.71, "motor", "limit", None, "测试", None)
+    model.save_plan(p, tmp_path / "plan.json")
+    q = model.load_plan(tmp_path / "plan.json")
+    assert q == p and q.joints[0].motor == p.joints[0].motor
+
+
+def test_old_plan_without_motor_key_loads(tmp_path):
+    model.save_plan(sample_plan(), tmp_path / "plan.json")
+    raw = json.loads((tmp_path / "plan.json").read_text(encoding="utf-8"))
+    for j in raw["joints"]:
+        j.pop("motor", None)
+    (tmp_path / "old.json").write_text(json.dumps(raw), encoding="utf-8")
+    assert model.load_plan(tmp_path / "old.json").joints[0].motor is None and raw["version"] == model.VERSION

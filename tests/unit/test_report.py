@@ -1,13 +1,15 @@
 import dataclasses
 import json
 import re
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
 
 import furdf
 from fakes.scenes import library
-from furdf.core import cli, decomp, model, report
+from helpers.build import write_motor
+from furdf.core import cli, decomp, launcher, mjcheck, model, report
 from furdf.core.diag import Diagnostics
 
 HEADINGS = ["## 1. 问题汇总", "## 2. FK 自查", "## 3. 零件分配", "## 4. 关节", "## 5. 传感器", "## 6. 网格", "## 7. 地面",
@@ -726,3 +728,145 @@ def test_decompose_failure_line_has_no_double_full_stop(tmp_path):
     d.error("E905", "link[b]", "CoACD 分解 b 失败：超时", "调大")
     sec = mj_section(report_with_mujoco(tmp_path, run_diags=d, failed_step="decompose", mj={"enabled": True}))
     assert "。。" not in sec and "失败：超时。调大" in sec
+
+
+# ---- 电机型号 ----
+J1 = "effort = 50, velocity_deg_s = 180 }\n[[joint]]\nname = \"joint2\""   # joint1 的手写力矩和转速
+J2 = "zero_offset_deg = 30\nlimit = { lower_deg = -90, upper_deg = 90, effort = 50, velocity_deg_s = 180 }"
+
+
+def motored_arm(tmp_path, edits):
+    """arm3 场景改几处配置后完整构建（不要 Blender），返回 (report.json, report.md)。edits：[(原文, 换成)]。"""
+    cfg = library.write_work("arm3", tmp_path)
+    write_motor(tmp_path)
+    text = cfg.read_text(encoding="utf-8")
+    for old, new in edits:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    cfg.write_text(text, encoding="utf-8")
+    assert cli.main(["build", "--config", str(cfg)]) == 0
+    return json.loads((tmp_path / "report.json").read_text(encoding="utf-8")), (tmp_path / "report.md").read_text(encoding="utf-8")
+
+
+def joint_block(md, name):
+    block = md[md.index(f"- {name}（"):]
+    return block[:block.index("轴的依据")]
+
+
+def test_joint_lines_show_motor_and_sources(tmp_path, fake_coacd):
+    rep, md = motored_arm(tmp_path, [(J1, J1.replace("effort = 50, velocity_deg_s = 180 }", 'velocity_deg_s = 90 }\nmotor = "test_servo"')),
+                                     (J2, J2.replace(", effort = 50, velocity_deg_s = 180 }", ' }\nmotor = "test_servo"'))])
+    assert "  - 电机 test_servo：最大力矩 2.94 N·m（型号），最高转速 90 °/s（手写）" in joint_block(md, "joint1").splitlines()
+    assert "  - 电机 test_servo：最大力矩 2.94 N·m（型号），最高转速 270 °/s（型号）" in joint_block(md, "joint2").splitlines()
+    by = {j["name"]: j for j in rep["joints"]}
+    assert by["joint1"]["motor"] == {"model": "test_servo", "effort": 2.94, "velocity_deg_s": pytest.approx(90.0),
+                                     "effort_from": "motor", "velocity_from": "limit"}
+    assert "motor" not in by["joint3"] and "电机" not in joint_block(md, "joint3")
+
+
+def test_report_says_hand_written_effort_wins(tmp_path, fake_coacd):   # 旧的 limit 里还留着抄来的 effort = 10
+    rep, md = motored_arm(tmp_path, [(J1, J1.replace("effort = 50, velocity_deg_s = 180 }", 'effort = 10 }\nmotor = "test_servo"'))])
+    line, = [x for x in joint_block(md, "joint1").splitlines() if x.startswith("  - 电机")]
+    assert "10 N·m（手写）" in line and "2.94" not in line and "270 °/s（型号）" in line
+    assert rep["joints"][0]["motor"]["effort"] == 10 and rep["joints"][0]["motor"]["effort_from"] == "limit"
+
+
+def test_wheel_has_motor_line_but_no_limit_line(tmp_path, fake_coacd):
+    cfg = library.write_work("wheeled", tmp_path)
+    write_motor(tmp_path)
+    text = cfg.read_text(encoding="utf-8").replace('name = "wheel_1_joint"\n', 'name = "wheel_1_joint"\nmotor = "test_servo"\n')
+    cfg.write_text(text, encoding="utf-8")
+    build = tmp_path / "cache" / "build"
+    build.mkdir(parents=True, exist_ok=True)
+    put(build / "mesh_stats.json", {"format": "furdf.mesh_stats", "version": 1, "ground_lowest_mm": 2.0})
+    assert cli.main(["build", "--config", str(cfg)]) == 0
+    md = (tmp_path / "report.md").read_text(encoding="utf-8")
+    block = joint_block(md, "wheel_1_joint")
+    assert "  - 电机 test_servo：最大力矩 2.94 N·m（型号），最高转速 270 °/s（型号）" in block.splitlines() and "限位" not in block
+
+
+def test_motors_listed_once_per_model(tmp_path, fake_coacd):
+    small = write_motor(tmp_path, "small_servo", effort=1.5, status="unverified")
+    small.write_text("".join(x for x in small.read_text(encoding="utf-8").splitlines(keepends=True) if not x.startswith("armature")), encoding="utf-8")
+    j3 = "effort = 20, velocity_deg_s = 360 }"
+    rep, md = motored_arm(tmp_path, [(J1, J1.replace("effort = 50, velocity_deg_s = 180 }", 'velocity_deg_s = 90 }\nmotor = "test_servo"')),
+                                     (J2, J2 + '\nmotor = "test_servo"'), (j3, j3 + '\nmotor = "small_servo"')])
+    assert rep["motors"] == [
+        {"model": "test_servo", "status": "verified", "armature_kg_m2": 0.028, "source": "测试", "armature_source": "测试"},
+        {"model": "small_servo", "status": "unverified", "armature_kg_m2": None, "source": "测试", "armature_source": None}]
+    sec = md[md.index("## 4. 关节"):md.index("## 5. 传感器")].rstrip()
+    assert sec.endswith("\n\n用到的电机型号：\n"
+                        "- test_servo（已核实）：转子惯量 0.028 kg·m²；力矩和转速的出处：测试；转子惯量的出处：测试\n"
+                        "- small_servo（没核实）：没有转子惯量；力矩和转速的出处：测试")
+
+
+def test_no_motor_adds_nothing(tmp_path, fake_coacd):
+    rep, md = motored_arm(tmp_path, [])
+    assert "motors" not in rep and all("motor" not in j for j in rep["joints"])
+    assert "电机" not in md
+
+
+def test_report_files_hide_home(tmp_path, monkeypatch):
+    home = tmp_path / "someone"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    work = home / "work"
+    work.mkdir(parents=True)
+    cfg = library.write_work("arm3", work)
+    assert cli.main(["build", "--config", str(cfg)]) == 0
+    rep = report.build_report(work / "cache" / "build", work)
+    hint = mjcheck.install_hint([str(home / "py" / "bin" / "python3")])
+    command = re.search(r'"(?:\$HOME|%USERPROFILE%)[^"]*"', hint).group()          # 要用户照抄的命令
+    d = Diagnostics()
+    d.warn("W903", "", f"读不了 {work / 'a.stl'}", hint)
+    rep["diagnostics"] += d.to_json()
+    before = json.dumps(rep, ensure_ascii=False)
+    report.write_report(rep, work)
+    assert json.dumps(rep, ensure_ascii=False) == before and rep["output_dir"] == str(work)    # 传进来的 dict 不改
+    data = json.loads((work / "report.json").read_text(encoding="utf-8"))
+    md = (work / "report.md").read_text(encoding="utf-8")
+    short = str(Path("~") / "work")
+    assert data["output_dir"] == short and data["diagnostics"][-1]["hint"] == hint
+    for text in (json.dumps(data, ensure_ascii=False), md):
+        assert json.dumps(str(home))[1:-1] not in text and str(home) not in text
+    assert str(Path(short) / "a.stl") in md and command in md
+
+
+def test_summary_shows_the_real_output_path(tmp_path, monkeypatch):
+    home = tmp_path / "someone"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    work = home / "work"
+    work.mkdir(parents=True)
+    cfg = library.write_work("arm3", work)
+    assert cli.main(["build", "--config", str(cfg)]) == 0
+    on_disk = json.loads((work / "report.json").read_text(encoding="utf-8"))
+    want = f"报告：{work / 'report.md'}"
+    assert report.summary_text(on_disk, output_dir=work).endswith(want)
+    status = lambda: launcher.read_status(work / "cache" / "build")["summary"]
+    assert status().endswith(want)                                    # 第一次构建
+    assert cli.main(["build", "--config", str(cfg)]) == 0
+    assert status().endswith(want)                                    # 报告步骤跳过时从 report.json 读回来的也一样
+
+
+def test_report_json_hides_the_real_path_of_a_symlinked_home(tmp_path, monkeypatch):
+    real = tmp_path / "disk" / "someone"
+    (real / "work").mkdir(parents=True)
+    link = tmp_path / "someone"
+    try:
+        link.symlink_to(real, target_is_directory=True)
+    except OSError:
+        pytest.skip("这台机器建不了软链接")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: link))
+    cfg = library.write_work("arm3", link / "work")
+    assert cli.main(["build", "--config", str(cfg)]) == 0
+    data = json.loads((link / "work" / "report.json").read_text(encoding="utf-8"))
+    assert data["output_dir"].startswith("~"), data["output_dir"]
+
+
+def test_mimic_leader_with_motor_shows_the_total_armature(tmp_path, fake_coacd):
+    rep, md = motored_arm(tmp_path, [(J1, J1.replace("velocity_deg_s = 180 }", 'velocity_deg_s = 180 }\nmotor = "test_servo"')),
+                                     ('name = "joint2"\n', 'name = "joint2"\nmimic = { joint = "joint1" }\n')])
+    xml = ET.parse(tmp_path / "arm3.xml")
+    total = float(next(e for e in xml.iter("joint") if e.get("name") == "joint1" and e.get("type")).get("armature"))
+    comp = next(a for a in rep["mujoco"]["mjcf"]["actuators"] if a["joint"] == "joint1")["armature"]["joint1"]
+    want = f"joint1 {comp:.4g}（再加转子惯量 0.028，MJCF 里写 {total:.6g}）"
+    assert want in md, md[md.index("## 11. MuJoCo"):md.index("## 12. 提醒")]

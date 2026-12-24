@@ -1,12 +1,15 @@
 """给 AI 填配置用的材料：结构清单文本、候选关节轴、候选传感器、提示词包、格式说明。纯标准库。"""
 from __future__ import annotations
 
+import math
 import re
 import tomllib
 from pathlib import Path
+from typing import Sequence
 
-from . import config, schema, sensor_lib, vec
+from . import config, motor_lib, schema, sensor_lib, vec
 from .diag import Diagnostics
+from .motor_lib import MotorEntry
 from .names import wildcard_match
 from .sensor_lib import SensorEntry, check_shell, shell_size
 from .structure import Structure, Target
@@ -17,6 +20,9 @@ PROMPT_MAX_CHARS = 60000  # 默认值；永远 >= 固定部分（空零件清单
 MAX_LISTED_SIDES = 8
 CLUE_FORMAT = "furdf.joint_clues"
 _EXPLICIT_CHARS = (":", "+", "/")
+# 同轴提示的门槛：轴线夹角、偏离、沿轴间隙、零件最大边长占候选最小边长的比例、最多写几个名字
+COAXIAL_ANGLE_DEG, COAXIAL_OFFSET_MM, COAXIAL_GAP_MM, COAXIAL_MIN_SIZE, COAXIAL_NAMES = 2.0, 0.5, 20.0, 0.5, 3
+_UNNAMED = re.compile(r"(零部件|Component|组件|实体)\s*\d+(:\d+)?( .*)?")     # Fusion 默认给的名字
 
 
 def _n(v: float) -> str:
@@ -234,6 +240,59 @@ def joint_candidates(structure: Structure, clues: dict) -> list[dict]:
     return out
 
 
+def _midpoint(c) -> Vec:
+    return vec.add(c.origin, vec.mul(c.axis, (c.t_min + c.t_max) / 2))
+
+
+def coaxial_units(structure: Structure, candidates: Sequence[dict]) -> dict[int, list[str]]:
+    """候选的 instance → 和它同轴的零件名。只说明可能一起转；没有同轴零件（或候选没有圆柱面）的不在结果里。
+
+    同轴件归到「不含候选的最大一级装配」；同名的只写一次，没起名的逐个保留。按圆柱面积之和从大到小，不截断。
+    """
+    round_ones = [c["instance"] for c in candidates if c["radius_mm"] is not None]
+    if not round_ones:
+        return {}
+    # 每个实例的圆柱面只换算一次世界坐标：（实例, 轴上中点, 方向, 半长, 面积）
+    faces = []
+    for i in range(1, len(structure.instances)):
+        bodies = structure.component_of(i).bodies
+        m = structure.instances[i].transform
+        for k in (k for b in bodies for k in b.cylinders):
+            faces.append((i, vec.mat4_apply(m, _midpoint(k)), vec.norm(vec.mat4_rotate(m, k.axis)), abs(k.t_max - k.t_min) / 2, k.area))
+    min_cos = math.cos(math.radians(COAXIAL_ANGLE_DEG))
+    sizes: dict[int, float] = {}
+    out = {}
+    for inst in round_ones:
+        big = _biggest_cylinder(structure, inst)
+        axis, mid, half = vec.norm(big.axis), _midpoint(big), abs(big.t_max - big.t_min) / 2
+        above = {inst, *structure.ancestors(inst)}
+        skip = above | set(structure.descendants(inst))
+        areas: dict[int, float] = {}
+        for j, other_mid, other_axis, other_half, area in faces:
+            if j in skip or abs(vec.dot(axis, other_axis)) < min_cos:
+                continue
+            d = vec.sub(other_mid, mid)
+            along = vec.dot(d, axis)
+            if vec.length(vec.sub(d, vec.mul(axis, along))) > COAXIAL_OFFSET_MM or abs(along) - half - other_half > COAXIAL_GAP_MM:
+                continue
+            while structure.instances[j].parent not in above:
+                j = structure.instances[j].parent
+            areas[j] = areas.get(j, 0.0) + area
+        smallest = COAXIAL_MIN_SIZE * min(structure.size(Target(inst, None)))
+        merged: dict[object, list] = {}             # 名字（没起名的用实例编号）→ [面积和, 最小实例编号, 名字]
+        for u in sorted(areas):
+            if u not in sizes:
+                sizes[u] = max(structure.size(Target(u, None)))
+            if sizes[u] < smallest:
+                continue
+            name = structure.comp_name(u)
+            entry = merged.setdefault(u if _UNNAMED.fullmatch(name) else name, [0.0, u, name])
+            entry[0] += areas[u]
+        if merged:
+            out[inst] = [name for _, _, name in sorted(merged.values(), key=lambda e: (-e[0], e[1]))]
+    return out
+
+
 def sensor_candidates(structure: Structure, library: dict[str, SensorEntry]) -> list[dict]:
     out = []
     for i in range(1, len(structure.instances)):
@@ -258,7 +317,15 @@ def _path_text(path: tuple[str, ...]) -> str:
     return " > ".join(path)
 
 
-def _joint_lines(joints: list[dict]) -> list[str]:
+def _coaxial_text(names: list[str]) -> str:
+    named = [n for n in names if not _UNNAMED.fullmatch(n)]
+    if not named:
+        return f"；同轴：{len(names)} 个没起名的零件"
+    shown = named[:COAXIAL_NAMES]
+    return "；同轴：" + "、".join(shown) + (f" 等 {len(names)} 个" if len(names) > len(shown) else "")
+
+
+def _joint_lines(joints: list[dict], coaxial: dict[int, list[str]] | None = None) -> list[str]:
     lines = []
     for c in joints:
         t = f"- {_path_text(c['path'])}  线索 {c['kind']}「{c['word']}」，建议 {c['suggest']}"
@@ -266,6 +333,8 @@ def _joint_lines(joints: list[dict]) -> list[str]:
             t += "；没有圆柱面"
         else:
             t += f"；最大圆柱半径 {_n(c['radius_mm'])} mm，轴向 {_xyz_text(c['axis'])}，过点 {_xyz_text(c['point'])}"
+        if coaxial and c["instance"] in coaxial:
+            t += _coaxial_text(coaxial[c["instance"]])
         lines.append(t)
     return lines
 
@@ -290,7 +359,8 @@ def structure_text(structure: Structure, front: Vec | None, up: Vec | None, clue
              "", "## 零件树"]
     lines += tree_lines(structure, front, up)
     lines += ["", "## 候选关节轴"]
-    lines += _joint_lines(joint_candidates(structure, clues)) or ["（没有）"]
+    joints = joint_candidates(structure, clues)
+    lines += _joint_lines(joints, coaxial_units(structure, joints)) or ["（没有）"]
     lines += ["", "## 候选传感器"]
     lines += _sensor_lines(sensor_candidates(structure, library)) or ["（没有）"]
     return "\n".join(lines) + "\n"
@@ -326,10 +396,16 @@ def _library_text(library: dict[str, SensorEntry]) -> str:
     return "\n".join(lines)
 
 
-def format_text(tool_dir: Path, library: dict[str, SensorEntry]) -> str:
-    """格式说明全文的唯一生成函数：spec/guide.md + schema.render_reference() + 「## 传感器库」。"""
+def _motor_text(motors: dict[str, MotorEntry]) -> str:
+    """只列型号名（没核实的标出来）；具体数字填配置用不到，不列。"""
+    names = "、".join(f"`{k}`" + ("" if motors[k].status == "verified" else "（没核实）") for k in sorted(motors))
+    return "## 电机库\n\n" + (f"`[[joint]]` 的 `motor` 可以写：{names}" if names else "（没有条目）")
+
+
+def format_text(tool_dir: Path, library: dict[str, SensorEntry], motors: dict[str, MotorEntry] | None = None) -> str:
+    """格式说明全文的唯一生成函数：spec/guide.md + schema.render_reference() + 「## 传感器库」 + 「## 电机库」。"""
     guide = (Path(tool_dir) / "spec" / "guide.md").read_text(encoding="utf-8").strip()
-    return "\n\n".join((guide, schema.render_reference().strip(), _library_text(library))) + "\n"
+    return "\n\n".join((guide, schema.render_reference().strip(), _library_text(library), _motor_text(motors or {}))) + "\n"
 
 
 FOLD_NOTE = "（结构清单已折叠：级别 {level}；完整的见 structure.txt）"
@@ -344,13 +420,14 @@ def _candidate_block(title: str, lines: list[str], cap: int | None) -> str:
     return "\n".join([f"## {title}", *body])
 
 
-def prompt_pack(structure: Structure, tool_dir: Path, library: dict[str, SensorEntry], max_chars: int) -> str:
+def prompt_pack(structure: Structure, tool_dir: Path, library: dict[str, SensorEntry], max_chars: int,
+                motors: dict[str, MotorEntry] | None = None) -> str:
     """提示词包：规则 + 格式说明 + 候选 + 零件树。前两块固定；零件树从级别 0 试到 4，取第一个放得下的。"""
     rules = (Path(tool_dir) / "spec" / "prompt_rules.md").read_text(encoding="utf-8").strip()
-    fixed = [rules, format_text(tool_dir, library).strip()]
+    fixed = [rules, format_text(tool_dir, library, motors).strip()]
     joint_found = joint_candidates(structure, load_clues(tool_dir))
     sensor_found = sensor_candidates(structure, library)
-    joints = _joint_lines(joint_found)
+    joints = _joint_lines(joint_found, coaxial_units(structure, joint_found))
     sensors = _sensor_lines(sensor_found)
     keep = frozenset(c["instance"] for c in joint_found + sensor_found)
 
@@ -399,6 +476,7 @@ def write_materials(work_dir: Path, structure: Structure, tool_dir: Path) -> lis
     tool_dir = Path(tool_dir)
     local = work_dir / "sensors"
     library = sensor_lib.load_library(tool_dir / "sensors", local if local.is_dir() else None, Diagnostics())
+    motors = motor_lib.load_motors(tool_dir / "motors", work_dir / "motors", Diagnostics())
     front, up = _only_config_axes(work_dir)
     written = []
     template = (tool_dir / "spec" / "template.toml").read_bytes()
@@ -407,8 +485,8 @@ def write_materials(work_dir: Path, structure: Structure, tool_dir: Path) -> lis
         target.write_bytes(template)
         written.append(target)
     for name, text in (("structure.txt", structure_text(structure, front, up, load_clues(tool_dir), library)),
-                       ("prompt.md", prompt_pack(structure, tool_dir, library, PROMPT_MAX_CHARS)),
-                       ("furdf_format.md", format_text(tool_dir, library))):
+                       ("prompt.md", prompt_pack(structure, tool_dir, library, PROMPT_MAX_CHARS, motors)),
+                       ("furdf_format.md", format_text(tool_dir, library, motors))):
         _write(work_dir / name, text)
         written.append(work_dir / name)
     return written

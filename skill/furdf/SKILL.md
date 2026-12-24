@@ -25,7 +25,7 @@ description: 为 Fusion 里的机器人总装起草并调通 Furdf 配置文件�
 - Windows：`rerun.bat <子命令>`
 - Linux：`blender -b --factory-startup -P <工具文件夹>/blender_main.py -- <子命令> --work <工作文件夹>`，工具文件夹见 `cache/rerun.json` 里的 `tool_dir`。
 
-子命令：`build`、`check`（只检查配置，不构建）、`compare`、`calib-add`。退出码：0 成功，1 有错误，2 用法错。
+子命令：`build`、`check`（只检查配置，不构建）、`compare`、`calib-add`、`materials`（重新生成填写材料）。退出码：0 成功，1 有错误，2 用法错。
 
 ## 步骤
 
@@ -36,6 +36,11 @@ description: 为 Fusion 里的机器人总装起草并调通 Furdf 配置文件�
 ### 2. 起草配置
 
 先读完 `furdf_format.md` 和 `structure.txt`，把模板复制成 `<机器人名>.toml`。动手前先问用户：哪边是前、哪边是上、哪些部分一起动。零件名一律照清单抄，不要改写。
+
+问每个关节用什么电机、什么电压。`furdf_format.md` 的「电机库」里有（没有这一节就先运行 `materials`），就在这个关节上写 `motor`；库里没有就向用户要规格书，在工作文件夹的 `motors/` 里新建条目并写出处；用户不知道就不写。不许凭记忆填数字。
+
+- 零件名末尾的 `v12` 是版本号，可以写成 `名字 v*`；但如果还有 `名字 v2 (1)` 这种兄弟件，会一起匹配进来，改完要跑 check。
+- 零位和限位一次只问一个关节，问法是「CAD 里画的姿态相对你想要的零位转了多少度、往哪边」。
 
 ### 3. 只检查配置
 

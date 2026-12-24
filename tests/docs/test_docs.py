@@ -17,7 +17,7 @@ LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 CMD = re.compile(r"(?:rerun\.command|rerun\.bat|blender_main\.py[ \t]+--|furdf\.core\.cli)((?:[ \t]+[A-Za-z0-9_.,=/\-]+)*)")
 TOML_BLOCK = re.compile(r"^```toml\n(.*?)^```", re.S | re.M)
 REPO_PATH = re.compile(r"`((?:Furdf|tools|tests|docs|examples|skill)/[^`\s*<>]+)`")
-README_SECTIONS = ["## 是什么", "## 需要什么", "## 装进 Fusion", "## 三步上手", "## 三种填配置的办法", "## skill 装在哪",
+README_SECTIONS = ["## 是什么", "## 需要什么", "## 没有 Fusion，先试试", "## 装进 Fusion", "## 三步上手", "## 三种填配置的办法", "## skill 装在哪",
                    "## 改配置后重跑", "## 状态和已知限制", "## 公开前要删或换的清单", "## 开发"]
 if not (REPO / "docs" / "superpowers").is_dir():                       # 公开版：没有清单，改有许可证一节
     README_SECTIONS = [h for h in README_SECTIONS if h != "## 公开前要删或换的清单"] + ["## 许可证"]
@@ -168,7 +168,19 @@ def test_readme_final_status_matches_the_acceptance_record():
     mass_passed = record.is_file() and json.loads(record.read_text(encoding="utf-8"))["rounds"][-1].get("mass_verdict") == "pass"
     assert (re.search(r"验收 4（开源机械臂的质量）：(通过|未通过|未做)", text).group(1) == "通过") == mass_passed
     collision_passed = record.is_file() and json.loads(record.read_text(encoding="utf-8"))["rounds"][-1].get("collision_verdict") == "pass"
-    assert (re.search(r"验收 4（开源机械臂的碰撞）：(通过|未通过|未做)", text).group(1) == "通过") == collision_passed
+    assert (re.search(r"验收 6（开源机械臂的碰撞）：(通过|未通过|未做)", text).group(1) == "通过") == collision_passed
+
+
+def test_acceptance_numbers_are_unique():
+    pairs = re.findall(r"验收 (\d+)（([^）]+)）", read("README.md"))
+    numbers, names = [n for n, _ in pairs], [name for _, name in pairs]
+    assert pairs and len(set(numbers)) == len(numbers) and len(set(names)) == len(names), pairs
+
+
+def test_readme_example_commands():
+    lines = [ln for ln in section(read("README.md"), "## 没有 Fusion，先试试").splitlines() if "blender_main.py" in ln]
+    assert len(lines) == 3, lines
+    assert [ln for ln in lines if "--factory-startup" not in ln or "--work so101-example" not in ln] == []
 
 
 def test_usage_tells_how_to_open_the_model_in_mujoco():
@@ -187,3 +199,26 @@ def test_docs_no_longer_describe_the_single_hull_collision():
     for rel in ("README.md", "docs/usage.md", "Furdf/spec/guide.md"):
         text = read(rel)
         assert [w for w in ("凸包胖度", "凸包体积", "不用另装 Python", "计划在 0.6", "等 0.6", "没装不影响构建") if w in text] == [], rel
+
+
+def test_usage_covers_local_motors_and_parts_that_push_each_other():
+    text = read("docs/usage.md")
+    for must in ("## 本地电机库", "motors/", "### 两个零件一加载就互相顶", "<exclude body1=", "写了 `effort` 或 `motor`"):
+        assert must in text, must
+
+
+def test_facts_removed_from_guide_are_in_usage():
+    guide, usage = read("Furdf/spec/guide.md"), read("docs/usage.md")
+    removed = ("按真实路径去重", "命令行工具", "重新编号", "地面以下", "哪次起跑", "网格的位置和 URDF 在 CAD 姿态下的位置")
+    assert [w for w in removed if w in guide] == [] and [w for w in removed if w not in usage] == []
+
+
+def test_hints_only_name_real_buttons():
+    """报错和提示里让用户「选」或「运行」的东西，必须是弹窗里真有的按钮（按 README、使用说明里的叫法）。"""
+    buttons = {"是（导出并构建）", "否（只生成填写材料）"}
+    wrong = []
+    for path in sorted((REPO / "Furdf" / "furdf").rglob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        wrong += [f"{path.name}: {name}" for name in re.findall(r"(?:选|运行)「([^」]*)」", text) if name not in buttons]
+        wrong += [f"{path.name}: {old}" for old in ("生成结构清单", "重新运行「导出网格」", "重新导出网格") if old in text]
+    assert not wrong, wrong

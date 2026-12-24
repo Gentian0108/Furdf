@@ -24,6 +24,7 @@ RELATIVE_NOTE = "偏差只相对原始网格，不保证相对 CAD 真实曲面"
 MASS_LIST_MAX = 15   # 报告里每张实体清单最多列几条，多的写「还有 N 个」（mass_report 里的清单是完整的）
 ZERO_REASONS = {"surface": "面实体", "zero_density": "材料密度为 0", "no_phys": "扫描时没读到"}
 LEVELS = {"error": "错误", "warning": "警告", "info": "提示"}
+MOTOR_FROM = {"motor": "型号", "limit": "手写"}   # 力矩、转速是从哪来的
 
 
 # ---------------------------------------------------------------- 读中间文件
@@ -98,7 +99,21 @@ def _joints(m) -> list[dict]:
                     "mimic": None if j.mimic is None else {"joint": j.mimic.joint, "multiplier": j.mimic.multiplier, "offset": j.mimic.offset},
                     "calibrated": j.calibrated, "notes": j.notes,
                     "anchor": {"axis": j.notes.get("axis_anchor"), "origin": j.notes.get("origin_anchor")}})
+        if j.motor is not None:
+            out[-1]["motor"] = {"model": j.motor.model, "effort": j.motor.effort, "velocity_deg_s": math.degrees(j.motor.velocity),
+                                "effort_from": j.motor.effort_from, "velocity_from": j.motor.velocity_from}
     return out
+
+
+def _motors(m) -> list[dict]:
+    """用到的电机型号，一个型号一条，按第一次出现的关节排。"""
+    out: dict = {}
+    for j in m.joints:
+        u = j.motor
+        if u is not None:
+            out.setdefault(u.model, {"model": u.model, "status": u.status, "armature_kg_m2": u.armature,
+                                     "source": u.source, "armature_source": u.armature_source})
+    return list(out.values())
 
 
 def _claims(plan, stats: dict | None) -> dict:
@@ -323,6 +338,7 @@ def build_report(build_dir: Path, output_dir: Path, run_diags: Diagnostics | Non
                    for k in m.links if k.sensor_type]
     renders_dir = output_dir / "renders"
     renders = sorted(p.name for p in renders_dir.glob("*.png")) if renders_dir.is_dir() else []
+    motors = _motors(m) if m is not None else []
     return {
         "format": "furdf.report", "version": 1,
         "robot": plan.robot if plan is not None else None,
@@ -333,6 +349,7 @@ def build_report(build_dir: Path, output_dir: Path, run_diags: Diagnostics | Non
         "fk_check": fk,
         "claims": _claims(plan, stats) if plan is not None else None,
         "joints": _joints(m) if m is not None else None,
+        **({"motors": motors} if motors else {}),        # 没有关节写 motor 时整个键都不出现
         "sensors": sensors,
         "calib": plan.calib_diffs if plan is not None else None,
         "mesh": mesh, "ground": _ground(m, stats),
@@ -448,11 +465,22 @@ def _joint_lines(rep: dict) -> list[str]:
             lim = j["limit"]
             out.append(f"  - 限位 {lim['lower']:.4g} … {lim['upper']:.4g}，最大力 {lim['effort']:g}，最大速度 {lim['velocity']:.4g}"
                        + ("（最大力或最大速度是占位值）" if j["placeholder"] else ""))
+        if "motor" in j:
+            u = j["motor"]
+            out.append(f"  - 电机 {u['model']}：最大力矩 {u['effort']:g} N·m（{MOTOR_FROM[u['effort_from']]}），"
+                       f"最高转速 {_g(u['velocity_deg_s'], 2)} °/s（{MOTOR_FROM[u['velocity_from']]}）")
         if j["mimic"] is not None:
             out.append(f"  - 跟随 {j['mimic']['joint']}（倍数 {j['mimic']['multiplier']:g}，偏移 {j['mimic']['offset']:g}）")
         out.append(f"  - 轴的依据：{j['anchor']['axis'] or '无'}；原点的依据：{j['anchor']['origin'] or '无'}")
         if j["calibrated"]:
             out.append("  - 用了标定值")
+    if rep.get("motors"):
+        out += ["", "用到的电机型号："]
+        for u in rep["motors"]:
+            arm = u["armature_kg_m2"]
+            out.append(f"- {u['model']}（{'已核实' if u['status'] == 'verified' else '没核实'}）："
+                       + ("没有转子惯量" if arm is None else f"转子惯量 {arm:g} kg·m²")
+                       + f"；力矩和转速的出处：{u['source']}" + ("" if arm is None else f"；转子惯量的出处：{u['armature_source']}"))
     return out
 
 
@@ -620,7 +648,12 @@ def _mujoco_lines(rep: dict) -> list[str]:
             out += ["执行器：", "", "| 关节 | 类型 | kp | kv | 来源 |", "|---|---|---|---|---|"]
             out += [f"| {a.get('joint')} | {'速度' if a.get('kind') == 'velocity' else '位置'} | {_k(a.get('kp'))} | {_k(a.get('kv'))} | "
                     f"{ACT_SOURCE.get(a.get('source'), a.get('source') or '无')} |" for a in acts]
-            arms = [f"{n} {_k(v)}" for a in acts if isinstance(a.get("armature"), dict) for n, v in a["armature"].items()]
+            arms = []
+            for a in acts:
+                for n, v in (a["armature"].items() if isinstance(a.get("armature"), dict) else ()):
+                    rotor = _num(a.get("motor_armature")) if n == a.get("joint") else None      # 从动关节不能写 motor：只有这一行自己的关节要加转子惯量
+                    arms.append(f"{n} {_k(v)}" + ("" if rotor is None or _num(v) is None else
+                                                  f"（再加转子惯量 {_k(rotor)}，MJCF 里写 {_num(v) + rotor:.6g}）"))
             if arms:
                 out += ["", "这些关节带着 mimic 从动关节。为了仿真不发散，补了和从动部分一样大的附加转子惯量（MJCF 的 armature）：" + "、".join(arms)]
         mins = f["min_mass_links"]
@@ -699,15 +732,28 @@ def _atomic(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
+def _hidden(value):
+    """报告内容里每个字符串的家目录都换成 ~，返回新的一份，原来的不动。"""
+    if isinstance(value, str):
+        return mjcheck.hide_home(value)
+    if isinstance(value, dict):
+        return {_hidden(k): _hidden(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_hidden(v) for v in value]
+    return value
+
+
 def write_report(report: dict, output_dir: Path) -> None:
+    """写 report.json 和 report.md。文件可能发给别人看，里面的家目录写成 ~（用户名不进报告）。"""
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     body = {k: v for k, v in report.items() if not k.startswith("_")}
-    _atomic(output_dir / "report.json", json.dumps(body, ensure_ascii=False, indent=1) + "\n")
-    _atomic(output_dir / "report.md", _markdown(report))
+    _atomic(output_dir / "report.json", json.dumps(_hidden(body), ensure_ascii=False, indent=1) + "\n")
+    _atomic(output_dir / "report.md", mjcheck.hide_home(_markdown(report)))
 
 
-def summary_text(report: dict) -> str:
+def summary_text(report: dict, output_dir: Path | None = None) -> str:
+    """弹窗和状态文件里的摘要。report.json 里的路径家目录写成了 ~，给了 output_dir 就用它拼报告路径，弹窗里是完整的。"""
     name = report["robot"] or "（未知）"
     c = report["counts"]
     lines = [f"{name}：通过" if report["ok"] else f"{name}：有 {c['error']} 个错误"]
@@ -734,5 +780,5 @@ def summary_text(report: dict) -> str:
         codes = list(dict.fromkeys(x["code"] for x in report["diagnostics"] if x["level"] == lv))
         if codes:
             lines.append(f"{label}：{'、'.join(codes[:5])}")
-    lines.append(f"报告：{Path(report['output_dir']) / 'report.md'}")
+    lines.append(f"报告：{Path(output_dir or report['output_dir']) / 'report.md'}")
     return "\n".join(lines[:12])[:600]

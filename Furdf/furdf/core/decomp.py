@@ -170,7 +170,7 @@ def load_pieces(cache_dir: Path, key: str) -> list[tuple[list[Vec], list[tuple[i
         raise ValueError(f"凸分解缓存 {key[:12]} 读不了，重新构建一次会重算") from None
 
 
-HINT_MESH = "这个 link 的网格有问题：在 Fusion 里检查它的零件，重新运行 Furdf 导出网格，再构建"
+HINT_MESH = "这个 link 的网格有问题：先在 Fusion 里检查它的零件，再在 Fusion 里重新运行 Furdf，选「是（导出并构建）」"
 HINT_SLIVER = "这个 link 太小或太薄，分出的块都不到 1 mm³；不需要它碰撞的话，可以在配置里把它的零件并进别的 link"
 
 

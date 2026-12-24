@@ -193,7 +193,7 @@ def _names_match(ours: set[str], theirs: set[str], what: str, diags: Diagnostics
     """同名检查（计划 0 §9.17）：没有任何同名的 → E711 并返回 False；只对上一部分 → 照比，另记一条 W703。"""
     if not ours and what == "带质量的 link":
         diags.error("E711", "", "我们这份 URDF 里一个 <inertial> 都没有，没有质量可比",
-                    "结构清单是旧版本生成的：在 Fusion 里重新生成结构清单（版本 2）再构建，或在配置里写质量规则（[[mass]]）")
+                    "结构清单是旧版本生成的：在 Fusion 里重新运行 Furdf，选「否（只生成填写材料）」拿到版本 2 的结构清单再构建，或在配置里写质量规则（[[mass]]）")
         return False
     if not ours & theirs:
         diags.error("E711", "", f"两边没有任何同名的{what}，比不了（参考里有：{'、'.join(sorted(theirs)) or '无'}；我们有：{'、'.join(sorted(ours)) or '无'}）",

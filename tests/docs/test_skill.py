@@ -99,3 +99,9 @@ def test_body_uses_only_work_folder_materials_in_the_agreed_order():
 def test_skill_tells_the_agent_about_coacd():
     _meta, body = load()
     assert "pip install coacd" in body and "coacd_threshold" in body and "enabled = false" in body
+
+
+def test_skill_asks_for_the_motor():
+    _meta, body = load()
+    for must in ("`motor`", "motors/", "什么电压", "规格书", "不许凭记忆", " v*", "往哪边"):
+        assert must in body, must

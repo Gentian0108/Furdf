@@ -12,7 +12,7 @@ from .structure import Structure
 
 PALETTE = ((0.35, 0.35, 0.38), (0.55, 0.45, 0.85), (0.10, 0.70, 0.50), (0.90, 0.55, 0.15),
            (0.20, 0.55, 0.90), (0.85, 0.30, 0.35), (0.60, 0.75, 0.20), (0.80, 0.50, 0.75))
-_HINT = "回 Fusion 里重新运行「导出网格」"
+_HINT = "回 Fusion 里重新运行 Furdf，选「是（导出并构建）」"
 
 
 @dataclass(frozen=True)
@@ -79,12 +79,12 @@ def check_cache(meshes_dir: Path, manifest: Sequence[MeshEntry], structure: Stru
         diags.error("E707", "", f"网格缓存的 export.json 读不了：{exp_path}", _HINT)
         return False
     if fp != structure.document.fingerprint:
-        diags.error("E703", "", "网格缓存和结构清单对不上（设计改过了，缓存是旧的）", "回 Fusion 重新导出网格")
+        diags.error("E703", "", "网格缓存和结构清单对不上（设计改过了，缓存是旧的）", _HINT)
         return False
     bad = [e.surface_deviation_mm for e in manifest if e.mode == "custom" and e.surface_deviation_mm is not None and e.surface_deviation_mm >= mesh_max_dev_mm]
     if bad:
         diags.error("E707", "", f"网格缓存精度不够：缓存的 Fusion 网格化偏差是 {max(bad):g} mm，配置的 mesh_max_dev_mm 是 {mesh_max_dev_mm:g} mm，前者必须更小",
-                    "调大 mesh_max_dev_mm，或回 Fusion 用更高精度重新导出")
+                    "把 mesh_max_dev_mm 调大；或在 Fusion 里重新运行 Furdf，选「是（导出并构建）」，按现在的精度要求重新导网格")
         return False
     return True
 
@@ -118,7 +118,7 @@ def plan_meshes(structure: Structure, owner: dict[tuple[int, int], str], manifes
         why = "、".join(([f"隐藏 {len(hidden)} 个"] if hidden else []) + ([f"失败 {len(failed)} 个"] if failed else []))
         note = "隐藏的是实体自己的灯泡关着，按设定跳过；失败的是 Fusion 里导不出网格" if hidden and failed else \
             ("隐藏实体，按设定跳过" if hidden else "导出失败")
-        diags.warn("W704", "", f"有实体没有网格，已跳过：{why}（{note}）", "导出失败的可以在 Fusion 里检查该实体后重新导出", hidden + failed)
+        diags.warn("W704", "", f"有实体没有网格，已跳过：{why}（{note}）", "导出失败的可以在 Fusion 里检查该实体，再在 Fusion 里重新运行 Furdf，选「是（导出并构建）」", hidden + failed)
     return out
 
 

@@ -25,6 +25,7 @@ def jm(name, type, parent, child, xyz=(0, 0, 0), rpy_deg=(0, 0, 0), axis=None, l
 
 def plan_of(tmp_path, s, text, calib_text=None):
     from furdf.core.config import load_calib
+    from furdf.core.motor_lib import load_motors
     from furdf.core.resolve import resolve_plan
     from furdf.core.sensor_lib import load_library
     c, d = cfg(tmp_path, text)
@@ -32,11 +33,12 @@ def plan_of(tmp_path, s, text, calib_text=None):
         return None, d
     local = tmp_path / "sensors"
     lib = load_library(BUILTIN, local if local.is_dir() else None, d)
+    motors = load_motors(BUILTIN.parent / "motors", tmp_path / "motors", d)
     calib = []
     if calib_text is not None:
         (tmp_path / "calib.toml").write_text(calib_text, encoding="utf-8")
         calib = load_calib(tmp_path / "calib.toml", d)
-    return resolve_plan(c, s, lib, calib, d), d
+    return resolve_plan(c, s, lib, calib, d, motors), d
 
 
 def model_of(tmp_path, s, text, ground_lowest_mm=None, calib_text=None):
@@ -65,3 +67,11 @@ def signed_volume(recs):  # Σ v0·(v1×v2)/6；正 = 绕向朝外
         a, b, c = f[3:6], f[6:9], f[9:12]
         tot += (a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6
     return tot
+
+
+def write_motor(folder, name="test_servo", effort=2.94, velocity_deg_s=270, status="verified"):  # 本地电机条目（测试用的假型号）
+    local = folder / "motors"; local.mkdir(exist_ok=True)
+    path = local / f"{name}.toml"
+    path.write_text(f'name = "{name}"\nstatus = "{status}"\neffort = {effort}\nvelocity_deg_s = {velocity_deg_s}\nsource = "测试"\n'
+                    'armature_kg_m2 = 0.028\narmature_source = "测试"\n', encoding="utf-8")
+    return path

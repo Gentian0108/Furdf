@@ -1,0 +1,6 @@
+# 宇树 GO-M8010-6 关节电机（1:6.33），24 V
+name = "go_m8010_6"
+status = "verified"
+effort = 23.7          # 最大力矩，输出轴端（原文 Maximum Torque）
+velocity_rad_s = 30    # 最高转速，24 V，输出轴端
+source = "宇树文档中心 About the GO-M8010-6 Motor 规格表（2026-12-23 查看），https://support.unitree.com/home/en/Motor_SDK_Dev_Guide"

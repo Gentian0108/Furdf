@@ -8,7 +8,7 @@ import pytest
 from fakes.scenes import library as L
 from furdf.core.kinds.joint_types import Limit, Mimic
 from furdf.core.meshfmt import read_dae_positions, write_stl
-from furdf.core.model import Inertial, MeshRef
+from furdf.core.model import Inertial, MeshRef, MotorUse
 from furdf.core.urdf import compare_axes, compare_inertia, compare_frames, compare_meshes, file_uri, mesh_uri, read_urdf, urdf_text, write_urdf
 from furdf.core.vec import add, axes_from_rpy, mat4_identity, mul
 from helpers.build import cube_dae, model_of, near
@@ -278,3 +278,31 @@ def test_extra_xml_edge_blank_lines_are_not_pasted(tmp_path):
     m = meshed_model(tmp_path); m.plan.extra_xml = '\n\n  <gazebo/>\n\n\n'
     text = urdf_text(m, tmp_path)
     assert text.endswith("\n  <gazebo/>\n</robot>\n") and "\n\n\n" not in text
+
+
+SERVO = MotorUse("test_servo", "verified", 2.94, math.radians(270), "motor", "motor", 0.028, "测试", "测试")
+
+def wheels_with_motor(tmp_path):
+    m, _ = made(tmp_path, L.wheeled, ground_lowest_mm=2.0)
+    for j in m.joints:
+        if j.type == "continuous":
+            j.motor = SERVO
+    return m
+
+def test_continuous_with_motor_writes_effort_and_velocity_only(tmp_path):
+    root = ET.fromstring(urdf_text(wheels_with_motor(tmp_path), tmp_path / "out").encode("utf-8"))
+    wheels = [j for j in root.findall("joint") if j.get("type") == "continuous"]
+    assert len(wheels) == 4
+    for j in wheels:
+        assert [e.tag for e in j][-2:] == ["axis", "limit"]                     # 紧跟在 <axis> 后面
+        assert j.find("limit").attrib == {"effort": "2.94", "velocity": "4.71238898"}
+
+def test_continuous_without_motor_has_no_limit(tmp_path):
+    _, t = made(tmp_path, L.wheeled, ground_lowest_mm=2.0)
+    assert t.count('type="continuous"') == 4 and "<limit" not in t
+
+def test_read_urdf_accepts_limit_without_bounds(tmp_path):
+    doc = read_urdf(write_urdf(wheels_with_motor(tmp_path), tmp_path / "out"))
+    assert [set(j.limit) for j in doc.joints if j.type == "continuous"] == [{"effort", "velocity"}] * 4
+    rows = compare_axes(doc, doc)
+    assert len(rows) == 4 and all(r["d_ang_deg"] == 0.0 and r["d_dist_mm"] == pytest.approx(0.0, abs=1e-9) for r in rows)

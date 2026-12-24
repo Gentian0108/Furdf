@@ -115,3 +115,12 @@ def test_cli_output_survives_a_stream_that_cannot_encode_chinese(tmp_path, monke
     assert cli.main(["materials", "--work", str(work)]) == 0
     sys.stdout.flush()
     assert sys.stdout.encoding == "cp1252" and rb"\u5df2\u5199\u5165 " in tty.getvalue()                     # 终端：编码不动，编不出的字换成转义
+
+
+def test_materials_list_local_motors(tmp_path):
+    (tmp_path / "motors").mkdir()
+    (tmp_path / "motors" / "my_wheel_motor.toml").write_text(
+        'name = "my_wheel_motor"\nstatus = "unverified"\neffort = 1.5\nvelocity_deg_s = 360\nsource = "测试用"\n', encoding="utf-8")
+    fill.write_materials(tmp_path, scene(), TOOL)
+    for name in ("prompt.md", "furdf_format.md"):
+        assert "`my_wheel_motor`（没核实）" in (tmp_path / name).read_text(encoding="utf-8"), name

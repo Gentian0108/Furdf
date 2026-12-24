@@ -12,10 +12,10 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "Furdf"))
 
 import furdf.core.kinds  # noqa: E402,F401  登记全部写法
-from furdf.core import fill, sensor_lib  # noqa: E402
+from furdf.core import fill, motor_lib, sensor_lib  # noqa: E402
 from furdf.core.diag import Diagnostics  # noqa: E402
 
-HEADER = "<!-- 本文件由 tools/gen_docs.py 生成，不要手改。要改内容：改 Furdf/spec/guide.md、核心层里各写法的说明或 Furdf/sensors/ 的条目，再运行 python3 tools/gen_docs.py -->\n\n"
+HEADER = "<!-- 本文件由 tools/gen_docs.py 生成，不要手改。要改内容：改 Furdf/spec/guide.md、核心层里各写法的说明或 Furdf/sensors/、Furdf/motors/ 的条目，再运行 python3 tools/gen_docs.py -->\n\n"
 TARGET = REPO / "docs" / "format.md"
 STALE_HINT = "docs/format.md 过期了：运行 python3 tools/gen_docs.py 后提交"
 
@@ -23,7 +23,8 @@ STALE_HINT = "docs/format.md 过期了：运行 python3 tools/gen_docs.py 后提
 def render() -> str:
     tool_dir = REPO / "Furdf"
     library = sensor_lib.load_library(tool_dir / "sensors", None, Diagnostics())
-    return HEADER + fill.format_text(tool_dir, library)
+    motors = motor_lib.load_motors(tool_dir / "motors", None, Diagnostics())
+    return HEADER + fill.format_text(tool_dir, library, motors)
 
 
 def is_stale(path: Path | None = None) -> bool:

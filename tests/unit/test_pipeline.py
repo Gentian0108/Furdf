@@ -3,11 +3,13 @@ import os
 from pathlib import Path
 import time
 import pytest
+import xml.etree.ElementTree as ET
 import furdf
 from fakes.scenes import library
 from furdf.core import model, pipeline
 from furdf.core.diag import Diagnostics
 from furdf.core.pipeline import Step
+from helpers.build import write_motor
 
 TOOL = Path(furdf.__file__).resolve().parents[1]
 
@@ -236,3 +238,100 @@ def test_hull_step_gone():
     assert "hull.json" not in report.FILE_STEP
     from pathlib import Path
     assert not (Path(pipeline.__file__).parents[1] / "blender" / "hull.py").exists()
+
+
+def motor_work(tmp_path):  # arm3 的 joint1 改用本地型号
+    cfg_path = library.write_work("arm3", tmp_path)
+    text = cfg_path.read_text(encoding="utf-8").replace('name = "joint1"\n', 'name = "joint1"\nmotor = "test_servo"\n')
+    cfg_path.write_text(text.replace("upper_deg = 170, effort = 50, velocity_deg_s = 180", "upper_deg = 170"), encoding="utf-8")
+    return cfg_path, write_motor(tmp_path)
+
+
+def build_urdf(cfg_path):
+    pipeline.reset(); pipeline.register_core_steps()
+    ctx = pipeline.make_context(cfg_path, TOOL, False)
+    return pipeline.run_pipeline(ctx, until="urdf"), ctx
+
+
+def joint1_effort(ctx):
+    root = ET.parse(ctx.output_dir / "arm3.urdf").getroot()
+    return float(root.find("joint[@name='joint1']/limit").get("effort"))
+
+
+def test_changing_the_motor_file_reruns_plan(tmp_path):
+    cfg_path, _ = motor_work(tmp_path)
+    ok, ctx = build_urdf(cfg_path)
+    assert ok, ctx.diags.format_text()
+    assert joint1_effort(ctx) == 2.94
+    write_motor(tmp_path, effort=1.25)
+    ok, ctx = build_urdf(cfg_path)
+    assert ok and joint1_effort(ctx) == 1.25
+    pipeline.reset()
+
+
+def test_deleting_the_motor_file_reruns_plan_and_fails(tmp_path):  # Review Focus 3
+    cfg_path, entry = motor_work(tmp_path)
+    assert build_urdf(cfg_path)[0]
+    entry.unlink()
+    ok, ctx = build_urdf(cfg_path)
+    assert not ok and "E606" in ctx.diags.codes()
+    pipeline.reset()
+
+
+def joints_check(text, links=("base_link", "arm_link")):
+    d = Diagnostics()
+    return pipeline.check_extra_joints(text, links, d), d
+
+
+@pytest.mark.parametrize("parent, child, wrong", [("base_lnk", "arm_link", "base_lnk"), ("base_link", "arm_lnk", "arm_lnk")])
+def test_extra_joint_with_wrong_parent_or_child_is_e802(parent, child, wrong):
+    ok, d = joints_check(f'<joint name="cam_joint" type="fixed"><parent link="{parent}"/><child link="{child}"/></joint>')
+    assert not ok and d.codes() == ["E802"]
+    item = d.items[0]
+    assert "cam_joint" in item.message and wrong in item.message and wrong.replace("lnk", "link") in item.hint
+
+
+@pytest.mark.parametrize("child", ["", "<child/>"])
+def test_extra_joint_without_child_is_e802(child):
+    ok, d = joints_check(f'<joint name="cam_joint" type="fixed"><parent link="base_link"/>{child}</joint>')
+    assert not ok and d.codes() == ["E802"]
+    assert "cam_joint" in d.items[0].message and "child" in d.items[0].message and "base_link、arm_link" in d.items[0].hint
+
+
+def test_extra_joint_may_use_its_own_links_and_footprint(tmp_path):
+    text = ('<link name="cam_link"/><joint name="c" type="fixed"><parent link="arm_link"/><child link="cam_link"/></joint>'
+            '<joint name="f" type="fixed"><parent link="base_footprint"/><child link="cam_link"/></joint>')
+    ok, d = joints_check(text, ("base_link", "arm_link", "base_footprint"))
+    assert ok and not d.codes()
+    # plan 步骤：有 footprint 时 base_footprint 可用，没有时写它是 E802
+    for footprint in (True, False):
+        work = tmp_path / str(footprint)
+        work.mkdir()
+        cfg_path = library.write_work("arm3", work)
+        body = cfg_path.read_text(encoding="utf-8").replace("[robot]\n", '[robot]\nextra_xml = "extra.xml"\n', 1)
+        body = body.replace("[base]\n", '[base]\nfootprint = true\nground = "lowest_point"\n' if footprint else "[base]\n", 1)
+        cfg_path.write_text(body, encoding="utf-8")
+        (work / "extra.xml").write_text('<link name="cam_link"/><joint name="f" type="fixed"><parent link="base_footprint"/><child link="cam_link"/></joint>',
+                                        encoding="utf-8")
+        pipeline.reset(); pipeline.register_core_steps()
+        c = pipeline.make_context(cfg_path, TOOL, False)
+        assert pipeline.run_pipeline(c, until="plan") is footprint, c.diags.format_text()
+        assert ("E802" in c.diags.codes()) is not footprint
+    pipeline.reset()
+
+
+def test_nested_joint_tags_are_ignored():
+    ok, d = joints_check('<gazebo><plugin name="p" filename="f"><joint name="x"/></plugin></gazebo>'
+                         '<transmission name="t"><joint name="nowhere"/></transmission>')
+    assert ok and not d.codes()
+
+
+def test_broken_local_motor_gives_only_e605(tmp_path):
+    cfg_path, _ = motor_work(tmp_path)
+    text = cfg_path.read_text(encoding="utf-8").replace('name = "joint2"\n', 'name = "joint2"\nmotor = "test_servo"\n')
+    cfg_path.write_text(text, encoding="utf-8")
+    write_motor(tmp_path, effort=0)
+    ok, ctx = build_urdf(cfg_path)
+    codes = ctx.diags.codes()
+    assert not ok and codes.count("E605") == 1 and "E606" not in codes, ctx.diags.format_text()
+    pipeline.reset()

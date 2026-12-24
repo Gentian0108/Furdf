@@ -1,0 +1,75 @@
+<mujoco model="mj_mix">
+  <compiler angle="radian" eulerseq="XYZ" meshdir="meshes" autolimits="true"/>
+  <option integrator="implicitfast" cone="elliptic" impratio="10"/>
+  <asset>
+    <mesh name="base_link" file="base_link.stl"/>
+    <mesh name="shoulder_link" file="shoulder_link.stl"/>
+    <mesh name="slide_link" file="slide_link.stl"/>
+    <mesh name="mimic_ss_link" file="mimic_ss_link.stl"/>
+    <mesh name="mimic_rs_link" file="mimic_rs_link.stl"/>
+    <mesh name="mimic_sr_link" file="mimic_sr_link.stl"/>
+    <mesh name="wheel_link" file="wheel_link.stl"/>
+    <mesh name="tool_link" file="tool_link.stl"/>
+  </asset>
+  <worldbody>
+    <body name="base_link" pos="0 0 0">
+      <inertial pos="0.000000 0.000000 0.010000" mass="1.57" fullinertia="0.00136067 0.00136067 0.00261667 0 0 0"/>
+      <geom type="mesh" mesh="base_link" rgba="0.9 0.2 0.1 1" pos="0.000000 0.000000 0.000000" euler="0.00000000 0.00000000 0.00000000" contype="0" conaffinity="0" group="2"/>
+      <body name="shoulder_link" pos="0.000000 0.000000 0.020000" euler="0.00000000 0.00000000 0.00000000">
+        <joint name="shoulder_joint" type="hinge" axis="0.00000000 0.00000000 1.00000000" range="-1.57079633 1.57079633" armature="0.00276554"/>
+        <inertial pos="0.000000 0.000000 0.040000" mass="0.7536" fullinertia="0.00032656 0.00032656 0.00020096 0 0 0"/>
+        <geom type="mesh" mesh="shoulder_link" rgba="0.35 0.35 0.38 1" pos="0.000000 0.000000 -0.020000" euler="0.00000000 0.00000000 0.00000000" contype="0" conaffinity="0" group="2"/>
+        <body name="slide_link" pos="0.060000 0.000000 0.050000" euler="0.00000000 0.00000000 0.00000000">
+          <joint name="slide_joint" type="slide" axis="1.00000000 0.00000000 0.00000000" range="0.000000 0.040000" armature="0.03141"/>
+          <inertial pos="0.000000 0.000000 0.000000" mass="0.2512" fullinertia="1.67467e-05 0.000142347 0.000142347 0 0 0"/>
+          <geom type="mesh" mesh="slide_link" rgba="0.55 0.45 0.85 1" pos="-0.060000 0.000000 -0.070000" euler="0.00000000 0.00000000 0.00000000" contype="0" conaffinity="0" group="2"/>
+          <body name="tool_link" pos="0.000000 0.000000 0.000000" euler="0.00000000 0.00000000 0.00000000">
+            <inertial pos="0.050000 0.000000 0.000000" mass="0.00785" fullinertia="1.30833e-07 1.30833e-07 1.30833e-07 0 0 0"/>
+            <geom type="mesh" mesh="tool_link" rgba="0.6 0.75 0.2 1" pos="-0.060000 0.000000 -0.070000" euler="0.00000000 0.00000000 0.00000000" contype="0" conaffinity="0" group="2"/>
+          </body>
+        </body>
+        <body name="mimic_ss_link" pos="0.060000 0.030000 0.050000" euler="0.00000000 0.00000000 0.00000000">
+          <joint name="mimic_ss_joint" type="slide" axis="1.00000000 0.00000000 0.00000000" range="-0.080000 0.000000"/>
+          <inertial pos="0.000000 0.000000 0.000000" mass="0.00785" fullinertia="1.30833e-07 1.30833e-07 1.30833e-07 0 0 0"/>
+          <geom type="mesh" mesh="mimic_ss_link" rgba="0.1 0.7 0.5 1" pos="-0.060000 -0.030000 -0.070000" euler="0.00000000 0.00000000 0.00000000" contype="0" conaffinity="0" group="2"/>
+        </body>
+        <body name="mimic_rs_link" pos="0.060000 0.050000 0.050000" euler="0.00000000 0.00000000 0.00000000">
+          <joint name="mimic_rs_joint" type="hinge" axis="0.00000000 0.00000000 1.00000000" range="-0.78539816 0.78539816"/>
+          <inertial pos="0.000000 0.000000 0.000000" mass="0.00785" fullinertia="1.30833e-07 1.30833e-07 1.30833e-07 0 0 0"/>
+          <geom type="mesh" mesh="mimic_rs_link" rgba="0.9 0.55 0.15 1" pos="-0.060000 -0.050000 -0.070000" euler="0.00000000 0.00000000 0.00000000" contype="0" conaffinity="0" group="2"/>
+        </body>
+        <body name="mimic_sr_link" pos="0.060000 0.070000 0.050000" euler="0.00000000 0.00000000 0.00000000">
+          <joint name="mimic_sr_joint" type="slide" axis="1.00000000 0.00000000 0.00000000" range="0.000000 0.020000"/>
+          <inertial pos="0.000000 0.000000 0.000000" mass="0.00785" fullinertia="1.30833e-07 1.30833e-07 1.30833e-07 0 0 0"/>
+          <geom type="mesh" mesh="mimic_sr_link" rgba="0.2 0.55 0.9 1" pos="-0.060000 -0.070000 -0.070000" euler="0.00000000 0.00000000 0.00000000" contype="0" conaffinity="0" group="2"/>
+        </body>
+      </body>
+      <body name="wheel_link" pos="0.000000 0.070000 0.020000" euler="0.00000000 0.00000000 0.00000000">
+        <joint name="wheel_joint" type="hinge" axis="0.00000000 1.00000000 0.00000000" limited="false"/>
+        <inertial pos="0.000000 0.000000 0.000000" mass="0.098646" fullinertia="1.06867e-05 1.97292e-05 1.06867e-05 0 0 0"/>
+        <geom type="mesh" mesh="wheel_link" rgba="0.85 0.3 0.35 1" pos="0.000000 -0.070000 -0.020000" euler="0.00000000 0.00000000 0.00000000" contype="0" conaffinity="0" group="2"/>
+      </body>
+      <body name="marker_link" pos="0.000000 0.000000 0.100000" euler="0.00000000 0.00000000 0.00000000">
+        <site name="marker_link_site" pos="0 0 0"/>
+      </body>
+      <body name="camera_link" pos="0.050000 0.000000 0.040000" euler="-1.57079633 0.00000000 -1.57079633">
+        <site name="camera_link_site" pos="0 0 0"/>
+        <camera name="camera_link_cam" pos="0 0 0" euler="3.14159265 0 0"/>
+      </body>
+    </body>
+  </worldbody>
+  <contact>
+    <exclude body1="base_link" body2="shoulder_link"/>
+    <exclude body1="base_link" body2="wheel_link"/>
+  </contact>
+  <equality>
+    <joint joint1="mimic_ss_joint" joint2="slide_joint" polycoef="0.001500 -2 0 0 0"/>
+    <joint joint1="mimic_rs_joint" joint2="slide_joint" polycoef="0.05235988 8.7266463 0 0 0"/>
+    <joint joint1="mimic_sr_joint" joint2="shoulder_joint" polycoef="0.002000 0.22918312 0 0 0"/>
+  </equality>
+  <actuator>
+    <position name="shoulder_joint" joint="shoulder_joint" kp="17.2809" kv="0.783848" ctrlrange="-1.5707963 1.5707963"/>
+    <position name="slide_joint" joint="slide_joint" kp="2695.3" kv="58.9079" ctrlrange="0 0.04"/>
+    <velocity name="wheel_joint" joint="wheel_joint" kv="0.000619811"/>
+  </actuator>
+</mujoco>

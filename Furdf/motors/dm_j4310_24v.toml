@@ -1,0 +1,6 @@
+# 达妙 DM-J4310-2EC V1.1 减速电机（10:1），24 V；48 V 版是另一款
+name = "dm_j4310_24v"
+status = "verified"
+effort = 7             # 峰值
+velocity_deg_s = 1200  # 空载最大 200 rpm
+source = "DM-J4310-2EC V1.1 减速电机使用说明书 V1.0（2023.11.16）第 9 页，产品页 https://www.mdmbot.com/index.php?c=show&id=84"

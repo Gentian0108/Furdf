@@ -1,4 +1,4 @@
-import hashlib, json, math, random, re, shutil, subprocess, sys
+import hashlib, json, math, random, re, shutil, subprocess, sys, tomllib
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from pathlib import Path
@@ -7,7 +7,8 @@ from furdf.core import cli, mjcf, mjcheck
 from furdf.core.diag import Diagnostics
 from furdf.core.model import load_model
 from furdf.core.urdf import compare_axes, compare_inertia, compare_meshes, read_urdf
-from helpers.mjcf_fk import axis_angles_deg, read_joints
+from helpers.golden import ARM_05
+from helpers.mjcf_fk import axis_angles_deg, read_joints, without_meshes
 from helpers.tools import REPO
 
 pytestmark = pytest.mark.acceptance
@@ -261,10 +262,40 @@ def urdf_hash(path: Path) -> str:
     return hashlib.sha256(b"\n".join(l for l in lines if not l.startswith("<!-- 由 Furdf ".encode()))).hexdigest()
 
 
+def build_arm_05(work: Path, until: str) -> Path:
+    """换舵机之前的示例配置（手写 effort = 10, velocity_deg_s = 573），构建到 until 步；返回 work。"""
+    (work / "cache").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ARM_05, work / "arm.toml")
+    shutil.copy2(ARM / "structure.json", work / "cache" / "structure.json")
+    assert cli.main(["build", "--config", str(work / "arm.toml"), "--until", until]) == 0
+    return work
+
+
 @needs_record
-def test_so101_urdf_unchanged():
-    need(LOCAL, "本机构建的 so101.urdf")
-    assert urdf_hash(LOCAL) == mj_record()["urdf_0_3_0_sha256"], "so101.urdf 和 0.3.0 提交的那份不一样（除版本注释行外应逐字节相同）"
+def test_so101_urdf_unchanged(tmp_path):
+    """旧配置加本机的网格缓存，URDF 除版本注释行外和 0.3.0 提交的那份逐字节相同。"""
+    meshes = ARM / "cache" / "meshes"
+    need(meshes / "manifest.jsonl", "本机的网格缓存")
+    shutil.copytree(meshes, tmp_path / "cache" / "meshes")
+    build_arm_05(tmp_path, "urdf")
+    assert urdf_hash(tmp_path / "so101.urdf") == mj_record()["urdf_0_3_0_sha256"], "旧配置的 URDF 和 0.3.0 提交的那份不一样了"
+
+
+@needs_record
+def test_so101_uses_the_builtin_servo(built_mjcf):
+    entry = tomllib.loads((REPO / "Furdf" / "motors" / "sts3215_12v.toml").read_text(encoding="utf-8"))
+    robot = record()["robot"]
+    xml = ET.parse(built_mjcf / f"{robot}.xml").getroot()
+    armature = {j.get("name"): float(j.get("armature")) for j in xml.iter("joint") if j.get("armature")}
+    forces = {a.get("joint"): [float(x) for x in a.get("forcerange", "").split()] for a in xml.find("actuator")}
+    urdf = ET.parse(built_mjcf / f"{robot}.urdf").getroot()
+    limits = {j.get("name"): j.find("limit") for j in urdf.findall("joint") if j.get("type") == "revolute"}
+    assert len(limits) == 6 and set(armature) == set(forces) == set(limits)
+    assert armature == {n: entry["armature_kg_m2"] for n in limits}
+    assert forces == {n: [-entry["effort"], entry["effort"]] for n in limits}
+    for name, lim in limits.items():
+        assert float(lim.get("effort")) == entry["effort"], name
+        assert float(lim.get("velocity")) == pytest.approx(math.radians(entry["velocity_deg_s"]), abs=1e-4), name
 
 
 def decompose_check(data: dict, rec: dict, files: dict[str, int]) -> None:
@@ -498,23 +529,23 @@ def hold_errors(mujoco, m, poses) -> list[float]:
 
 @pytest.mark.real_mujoco
 @needs_record
-def test_so101_actuators_hold_any_pose(built_mjcf):
+def test_so101_actuators_hold_any_pose(built_mjcf, tmp_path):
     mujoco = pytest.importorskip("mujoco", reason="没装 mujoco（MJ=1 才跑真实 MuJoCo 的测试）")
     import numpy as np  # mujoco 自带 numpy
-    root = ET.parse(built_mjcf / f"{record()['robot']}.xml").getroot()
-    for parent in root.iter():
-        for e in list(parent):
-            if e.tag == "asset" or (e.tag == "geom" and e.get("type") == "mesh"):
-                parent.remove(e)
-    m = mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
+    def load(work: Path):
+        return mujoco.MjModel.from_xml_string(ET.tostring(without_meshes(work / f"{record()['robot']}.xml"), encoding="unicode"))
+
+    m = load(built_mjcf)
     joints = [int(m.actuator_trnid[a, 0]) for a in range(m.nu)]
     assert m.nu == 6
     rng = random.Random(0)
     poses = [[rng.uniform(*m.jnt_range[j]) for j in joints] for _ in range(20)]
     errors = hold_errors(mujoco, m, poses)
     assert max(errors) < 1.05, errors
-    # 旧规则（只按 CAD 姿态的惯量配刚度）在同样的位姿上撑不住
-    model = load_model(built_mjcf / "cache" / "build" / "model.json")
+    # 旧规则（只按 CAD 姿态的惯量配刚度）在同样的位姿上撑不住。用换舵机之前的配置比：舵机的转子惯量会把旧规则的刚度抬高
+    old_work = build_arm_05(tmp_path, "mjcf")
+    m = load(old_work)
+    model = load_model(old_work / "cache" / "build" / "model.json")
     zero = {j.name: j.zero_offset for j in model.joints}
     d = mujoco.MjData(m)
     for j in joints:
@@ -537,7 +568,7 @@ CUBE_IN_GRIPPER = ((-0.001602, -0.045661, 0.0028), (0.703903, 0.026864, 0.709725
 
 
 def cube_slip_mm(mujoco, mass_kg: float, seconds: float, mujoco_defaults: bool = False) -> list[float]:
-    """合上夹爪夹住方块（先托住 1 秒），松手后每过一秒记一次方块相对 gripper 移动了多少毫米。"""
+    """合上夹爪夹住方块（先托住 1 秒），松手后每过一秒记一次方块在 gripper 坐标系里移动了多少毫米（手臂自己往下垂不算打滑）。"""
     import numpy as np
     meshes = ARM / "meshes"
     root = ET.fromstring((ARM / "so101.xml").read_text(encoding="utf-8").replace('meshdir="meshes"', f'meshdir="{meshes}"', 1))
@@ -559,11 +590,15 @@ def cube_slip_mm(mujoco, mass_kg: float, seconds: float, mujoco_defaults: bool =
         mujoco.mj_step(m, d)
         d.qvel[6:] *= 0.98
     d.xfrc_applied[:] = 0
-    start, out = d.xpos[box] - d.xpos[grip], []
+
+    def in_gripper():
+        return d.xmat[grip].reshape(3, 3).T @ (d.xpos[box] - d.xpos[grip])
+
+    start, out = in_gripper(), []
     for k in range(int(seconds)):
         while d.time < 2.0 + k:
             mujoco.mj_step(m, d)
-        out.append(1000 * float(np.linalg.norm(d.xpos[box] - d.xpos[grip] - start)))
+        out.append(1000 * float(np.linalg.norm(in_gripper() - start)))
     return out
 
 
@@ -572,9 +607,9 @@ def cube_slip_mm(mujoco, mass_kg: float, seconds: float, mujoco_defaults: bool =
 def test_so101_holds_a_200_g_cube_for_ten_seconds():
     mujoco = need_mj_build()
     slip = cube_slip_mm(mujoco, 0.2, 10)
-    assert slip[-1] < 6 and slip[-1] - slip[4] < 2, slip                  # 夹稳了：后 5 秒几乎不再动
+    assert slip[-1] < 2 and slip[-1] - slip[4] < 1, slip                  # 夹稳了：后 5 秒几乎不再动
     old = cube_slip_mm(mujoco, 0.2, 10, mujoco_defaults=True)
-    assert old[-1] > 20, old                                              # MuJoCo 默认的摩擦设置下会慢慢滑出去：上面那条不是白测的
+    assert old[7] - old[4] > 3, old                                              # MuJoCo 默认的摩擦设置下会慢慢滑出去：上面那条不是白测的
 
 
 @pytest.mark.real_mujoco

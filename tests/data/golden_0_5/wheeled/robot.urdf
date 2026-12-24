@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<robot name="wheeled">
+  <link name="base_footprint"/>
+  <link name="base_link">
+    <inertial>
+      <origin xyz="0.000000 0.000000 0.020000" rpy="0 0 0"/>
+      <mass value="56.52"/>
+      <inertia ixx="0.440856" ixy="0" ixz="0" iyy="0.770556" iyz="0" izz="1.1775"/>
+    </inertial>
+    <visual><origin xyz="0.000000 0.000000 -0.060000" rpy="0.00000000 0.00000000 1.57079633"/><geometry><mesh filename="meshes/base_link.dae" scale="1 1 1"/></geometry><material name="furdf_base_link"><color rgba="0.35 0.35 0.38 1"/></material></visual>
+    <collision><origin xyz="0.000000 0.000000 -0.060000" rpy="0.00000000 0.00000000 1.57079633"/><geometry><mesh filename="meshes/base_link.dae" scale="1 1 1"/></geometry></collision>
+  </link>
+  <link name="wheel_1">
+    <inertial>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0"/>
+      <mass value="1.91275"/>
+      <inertia ixx="0.00145458" ixy="0" ixz="0" iyy="0.00247296" iyz="7.69928e-34" izz="0.00129784"/>
+    </inertial>
+    <visual><origin xyz="-0.150000 -0.170000 -0.060000" rpy="0.00000000 0.00000000 1.57079633"/><geometry><mesh filename="meshes/wheel_1.dae" scale="1 1 1"/></geometry><material name="furdf_wheel_1"><color rgba="0.55 0.45 0.85 1"/></material></visual>
+    <collision><origin xyz="-0.150000 -0.170000 -0.060000" rpy="0.00000000 0.00000000 1.57079633"/><geometry><mesh filename="meshes/wheel_1.dae" scale="1 1 1"/></geometry></collision>
+  </link>
+  <link name="wheel_2">
+    <inertial>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0"/>
+      <mass value="1.91275"/>
+      <inertia ixx="0.00145458" ixy="0" ixz="0" iyy="0.00247296" iyz="7.69928e-34" izz="0.00129784"/>
+    </inertial>
+    <visual><origin xyz="0.150000 -0.170000 -0.060000" rpy="0.00000000 0.00000000 1.57079633"/><geometry><mesh filename="meshes/wheel_2.dae" scale="1 1 1"/></geometry><material name="furdf_wheel_2"><color rgba="0.1 0.7 0.5 1"/></material></visual>
+    <collision><origin xyz="0.150000 -0.170000 -0.060000" rpy="0.00000000 0.00000000 1.57079633"/><geometry><mesh filename="meshes/wheel_2.dae" scale="1 1 1"/></geometry></collision>
+  </link>
+  <link name="wheel_3">
+    <inertial>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0"/>
+      <mass value="1.91275"/>
+      <inertia ixx="0.00145458" ixy="0" ixz="0" iyy="0.00247296" iyz="-7.69928e-34" izz="0.00129784"/>
+    </inertial>
+    <visual><origin xyz="-0.150000 0.170000 -0.060000" rpy="0.00000000 0.00000000 1.57079633"/><geometry><mesh filename="meshes/wheel_3.dae" scale="1 1 1"/></geometry><material name="furdf_wheel_3"><color rgba="0.9 0.55 0.15 1"/></material></visual>
+    <collision><origin xyz="-0.150000 0.170000 -0.060000" rpy="0.00000000 0.00000000 1.57079633"/><geometry><mesh filename="meshes/wheel_3.dae" scale="1 1 1"/></geometry></collision>
+  </link>
+  <link name="wheel_4">
+    <inertial>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0"/>
+      <mass value="1.91275"/>
+      <inertia ixx="0.00145458" ixy="0" ixz="0" iyy="0.00247296" iyz="-7.69928e-34" izz="0.00129784"/>
+    </inertial>
+    <visual><origin xyz="0.150000 0.170000 -0.060000" rpy="0.00000000 0.00000000 1.57079633"/><geometry><mesh filename="meshes/wheel_4.dae" scale="1 1 1"/></geometry><material name="furdf_wheel_4"><color rgba="0.2 0.55 0.9 1"/></material></visual>
+    <collision><origin xyz="0.150000 0.170000 -0.060000" rpy="0.00000000 0.00000000 1.57079633"/><geometry><mesh filename="meshes/wheel_4.dae" scale="1 1 1"/></geometry></collision>
+  </link>
+  <joint name="base_footprint_joint" type="fixed">
+    <parent link="base_footprint"/><child link="base_link"/>
+    <origin xyz="0.000000 0.000000 0.058000" rpy="0.00000000 0.00000000 0.00000000"/>
+  </joint>
+  <joint name="wheel_1_joint" type="continuous">
+    <parent link="base_link"/><child link="wheel_1"/>
+    <origin xyz="0.150000 0.170000 0.000000" rpy="0.00000000 0.00000000 0.00000000"/>
+    <axis xyz="0.00000000 1.00000000 0.00000000"/>
+  </joint>
+  <joint name="wheel_2_joint" type="continuous">
+    <parent link="base_link"/><child link="wheel_2"/>
+    <origin xyz="-0.150000 0.170000 0.000000" rpy="0.00000000 0.00000000 0.00000000"/>
+    <axis xyz="0.00000000 1.00000000 0.00000000"/>
+  </joint>
+  <joint name="wheel_3_joint" type="continuous">
+    <parent link="base_link"/><child link="wheel_3"/>
+    <origin xyz="0.150000 -0.170000 0.000000" rpy="0.00000000 0.00000000 0.00000000"/>
+    <axis xyz="0.00000000 1.00000000 0.00000000"/>
+  </joint>
+  <joint name="wheel_4_joint" type="continuous">
+    <parent link="base_link"/><child link="wheel_4"/>
+    <origin xyz="-0.150000 -0.170000 0.000000" rpy="0.00000000 0.00000000 0.00000000"/>
+    <axis xyz="0.00000000 1.00000000 0.00000000"/>
+  </joint>
+</robot>

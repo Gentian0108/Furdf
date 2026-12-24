@@ -4,6 +4,7 @@ import json
 import math
 import random
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,7 @@ from fakes.scenes import extra, library as L  # noqa: E402
 from furdf.core import mjcf, mjcheck  # noqa: E402
 from furdf.core.diag import Diagnostics  # noqa: E402
 from furdf.core.meshfmt import DaeWriter, dae_triangles, write_obj, write_stl  # noqa: E402
-from furdf.core.model import Inertial, MeshRef, Mimic  # noqa: E402
+from furdf.core.model import Inertial, MeshRef, Mimic, MotorUse  # noqa: E402
 from furdf.core.urdf import _urdf_fk, read_urdf, urdf_text  # noqa: E402
 from furdf.core.vec import Frame, mat4_identity  # noqa: E402
 from helpers.build import model_of  # noqa: E402
@@ -498,3 +499,56 @@ def test_coupled_inertia_needs_the_cross_terms(tmp_path):
     true = t @ out - mj.dof_armature.sum()
     plain = sum(mjcf._own_load(m, n)[0] for n in ("m", "f"))
     assert plain * 1.2 < true <= mjcf.joint_load(m, "m")[0] * (1 + 1e-6), (plain, true)
+
+
+# ---------------------------------------------------------------- 电机型号
+
+SMALL = MotorUse("test_motor", "verified", 0.2, math.radians(600), "motor", "motor", 0.001, "测试", "测试")
+
+
+def car_with_motors(tmp_path):
+    m = car(tmp_path)
+    for j in m.joints:
+        if j.type == "continuous":
+            j.motor = SMALL
+    return m
+
+
+def test_wheel_with_motor_reaches_speed_and_respects_limits(tmp_path):
+    m = car_with_motors(tmp_path)
+    emit_text(m, tmp_path / "out")
+    mj = mujoco.MjModel.from_xml_path(str(tmp_path / "out" / "scene.xml"))
+    mj.opt.gravity[:] = 0
+    wheels = [mj.jnt_dofadr[mujoco.mj_name2id(mj, mujoco.mjtObj.mjOBJ_JOINT, j.name)] for j in m.joints if j.type == "continuous"]
+    assert len(wheels) == 4 and mj.nu == 4
+    for target in (5.0, 20.0):
+        d, force, speed = mujoco.MjData(mj), 0.0, 0.0
+        d.qpos[2] += 1.0                                          # 自由底座抬离地面
+        d.ctrl[:] = target
+        for _ in range(round(2.0 / mj.opt.timestep)):
+            mujoco.mj_step(mj, d)
+            force = max(force, float(np.abs(d.actuator_force).max()))
+            speed = max(speed, float(np.abs(d.qvel[wheels]).max()))
+        assert d.ncon == 0
+        if target == 5.0:
+            assert np.abs(d.qvel[wheels]).min() >= 4.75, d.qvel[wheels]
+        else:
+            assert speed <= 10.472 and np.abs(d.qvel[wheels]).min() > 9.9, (speed, d.qvel[wheels])     # 指令超过最高转速：按最高转速转
+            assert 0.19 < force <= 0.2, force                      # 起步时顶到最大力矩
+
+
+def test_mujoco_reads_wheel_urdf_as_unlimited(tmp_path):
+    m = car_with_motors(tmp_path)
+    m.plan.meshes.clear()                                          # MuJoCo 读不了 .dae
+    text = urdf_text(m, tmp_path / "out")
+    assert text.count("<limit effort=") == 4
+    mj = mujoco.MjModel.from_xml_string(text)
+    assert mj.njnt == 4 and not mj.jnt_limited.any()
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_mimic_master_with_motor_settles(nested, tmp_path):
+    m = pair(tmp_path, "revolute", nested, 0.03, 0.25, -3.0)
+    next(j for j in m.joints if j.name == "m").motor = dataclasses.replace(SMALL, armature=0.028)
+    assert float(ET.fromstring(mjcf.mjcf_text(m, Diagnostics())).find(".//joint[@name='m']").get("armature")) > 0.028
+    settles(m)

@@ -1,0 +1,8 @@
+<!-- 这个文件每次构建都会重写；要加东西，另建一个文件 include 它（只要机器人、不要地面和光源，就 include `so101.xml`） -->
+<mujoco model="so101_scene">
+  <include file="so101.xml"/>
+  <worldbody>
+    <light name="sun" pos="0 0 3" dir="0 0 -1" directional="true"/>
+    <geom name="floor" type="plane" size="0 0 0.05" pos="0 0 0.000000" rgba="0.6 0.65 0.7 1"/>
+  </worldbody>
+</mujoco>

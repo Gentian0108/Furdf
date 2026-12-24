@@ -173,7 +173,8 @@ def _creationflags(platform: str | None) -> dict:
 def _run_polled(cmd, *, cwd=None, timeout: float = TIMEOUT_S, tick=None, platform: str | None = None, popen=subprocess.Popen,
                 env: dict | None = None, clock=time.monotonic, poll_s: float = POLL_S, tick_s: float = TICK_S) -> SimpleNamespace:
     """起子进程并每秒轮询一次，至少每 tick_s 秒调一次 tick（构建靠它刷新锁和心跳）；超时就杀掉并抛 TimeoutExpired（带上已有的 stderr）。
-    返回 returncode / stdout / stderr。"""
+    返回 returncode / stdout / stderr。子进程的输出一律要 UTF-8：中文 Windows 上默认是 GBK，报错里的中文按 UTF-8 读就成了乱码。"""
+    env = {**(os.environ if env is None else env), "PYTHONIOENCODING": "utf-8:backslashreplace"}
     p = popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", env=env, **_creationflags(platform))
     start = last = clock()
     while True:
@@ -298,17 +299,27 @@ def find_python(which=shutil.which, run=_run_polled, platform: str | None = None
     return None
 
 
+def _homes() -> list[str]:
+    """要找的家目录写法：原样的和解开软链接的（工作文件夹的路径是 resolve 过的），不重复，长的在前。"""
+    try:
+        home = Path.home()
+    except RuntimeError:
+        return []
+    out = [str(home)]
+    try:
+        out.append(str(home.resolve()))
+    except (OSError, RuntimeError):
+        pass
+    return sorted(dict.fromkeys(out), key=len, reverse=True)
+
+
 def tilde(text: str, *, platform: str | None = None, home: str | None = None) -> str:
     """显示用：开头是家目录的换成 ~（不让用户名进报告）。Windows 上不分大小写，/ 和 \\ 都认。"""
-    if home is None:
-        try:
-            home = str(Path.home())
-        except RuntimeError:
-            return text
     win = (platform or sys.platform) == "win32"
-    a, b = (ntpath.normcase(text), ntpath.normcase(home)) if win else (text, home)
-    if b and a.startswith(b) and (len(a) == len(b) or a[len(b)] in "/\\" or a[len(b)] == os.sep):
-        return "~" + text[len(home):]
+    for h in _homes() if home is None else [home]:
+        a, b = (ntpath.normcase(text), ntpath.normcase(h)) if win else (text, h)
+        if b and a.startswith(b) and (len(a) == len(b) or a[len(b)] in "/\\" or a[len(b)] == os.sep):
+            return "~" + text[len(h):]
     return text
 
 
@@ -316,10 +327,9 @@ def hide_home(text: str, *, platform: str | None = None, home: str | None = None
     """显示用：文字里任何位置的家目录都换成 ~（子进程的报错、异常文字里带着路径）。只在路径边界上换：ann 不动 anna；
     Windows 上不分大小写，/ 和 \\ 都认。命令行里要用户照抄的路径不走这里（install_hint 自己处理）。"""
     if home is None:
-        try:
-            home = str(Path.home())
-        except RuntimeError:
-            return text
+        for h in _homes():
+            text = hide_home(text, platform=platform, home=h)
+        return text
     win = (platform or sys.platform) == "win32"
     if win:
         parts = [x for x in re.split(r"[\\/]+", home) if x]
@@ -392,7 +402,7 @@ def mujoco_diagnostics(data: dict) -> Diagnostics:
                "构建的其他输出不受影响；确认 `mujoco` 装得完整，或把 cache/build/mujoco_check.json 反馈")
     elif status == "unstable":
         d.warn("W903", "", f"MuJoCo {SECONDS:g} 秒仿真不稳定：" + "；".join(msgs),
-               "检查关节下面的质量和惯量是否合理、执行器 kp / kv 是否过大，以及网格碰撞体有没有互相穿插")
+               "检查关节下面的质量和惯量是否合理、执行器 kp / kv 是否过大，以及网格碰撞体有没有互相穿插；两个零件本来就嵌在一起的，见使用说明的「两个零件一加载就互相顶」一节")
     return d
 
 

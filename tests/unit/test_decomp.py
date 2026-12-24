@@ -271,7 +271,7 @@ def test_e905_hint_fits_the_reason(tmp_path):
     (tmp_path / "out" / "meshes" / "base_link.dae").write_text("坏的", encoding="utf-8")
     data, d = go(tmp_path, m, Probe())
     bad = next(x.hint for x in d.items if "base_link" in x.where)
-    assert "这个 link 的网格有问题" in bad and "重新运行 Furdf 导出网格" in bad and "coacd_threshold" not in bad
+    assert "这个 link 的网格有问题" in bad and "重新运行 Furdf，选「是（导出并构建）」" in bad and "coacd_threshold" not in bad
 
 
 def test_probe_writes_unknown_when_coacd_has_no_package_metadata(tmp_path, monkeypatch):

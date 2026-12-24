@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from . import frames, mass, vec
@@ -15,8 +15,9 @@ from .kinds.anchors import resolve_anchor
 from .kinds.directions import has_explicit_sign, resolve_axis_line, resolve_direction
 from .kinds.grounds import ground_height
 from .kinds.origins import resolve_origin
-from .model import BuildPlan, JointModel, LinkModel, RobotModel
-from .names import PartPattern
+from .model import BuildPlan, JointModel, LinkModel, MotorUse, RobotModel
+from .motor_lib import MotorEntry
+from .names import PartPattern, similar
 from .schema import get_kind
 from .sensor_lib import SensorEntry, check_entry_use, check_orientation, expand_extra_frames, shell_size
 from .structure import Structure, Target
@@ -184,6 +185,43 @@ def _check_mujoco_overrides(overrides: dict[str, dict], joints: dict[str, JointM
             diags.error("E903", where, f"关节 {name} 是 {j.type}，要写 kp（位置执行器），不能写 kv")
 
 
+def _apply_motors(config: Config, motors: Mapping[str, MotorEntry], joints: dict[str, JointModel], diags: Diagnostics) -> None:
+    """写了 motor 的关节：型号和手写的 limit 合成一份 MotorUse（手写的优先）。joints 里没有的关节（几何没解出来）也照样查。"""
+    unverified: dict[str, list[JointCfg]] = {}
+    for j in config.joints:
+        if j.motor is None:
+            continue
+        where = f"{j.where}.motor"
+        if not get_kind("joint_type", j.type).motor_ok:
+            diags.error("E111", where, f"{j.type} 关节不能写 motor", "motor 只用在 revolute 和 continuous 关节上；滑动关节的最大力写在 limit 的 effort 里")
+            continue
+        if j.mimic is not None:
+            diags.error("E111", where, "mimic 从动关节不能写 motor", f"写在主动关节 {j.mimic.joint} 上")
+            continue
+        entry = motors.get(j.motor)
+        if entry is None:
+            if any(x.code == "E605" and x.where == f"{j.motor}.toml" for x in diags.items):      # 条目文件在、但写坏了：E605 已经报过
+                continue
+            diags.error("E606", where, f"没有这个电机型号 {j.motor!r}",
+                        f"在工作文件夹的 motors/ 里新建 {j.motor}.toml，格式见格式说明第 6 节", candidates=similar(j.motor, motors))
+            continue
+        if entry.status != "verified":
+            unverified.setdefault(entry.name, []).append(j)
+        jm = joints.get(j.name)
+        if jm is None:
+            continue
+        hand = j.limit_written
+        effort = jm.limit.effort if "effort" in hand else entry.effort
+        velocity = jm.limit.velocity if "velocity" in hand else entry.velocity
+        jm.motor = MotorUse(entry.name, entry.status, effort, velocity, "limit" if "effort" in hand else "motor",
+                            "limit" if "velocity" in hand else "motor", entry.armature, entry.source, entry.armature_source)
+        if jm.limit is not None:      # continuous 的 limit 保持 None（别处用它表示不限）
+            jm.limit = dataclasses.replace(jm.limit, effort=effort, velocity=velocity, placeholder=False)
+    for name, used in unverified.items():
+        diags.warn("W602", used[0].where, f"电机条目 {name} 还没核实过（status = unverified），用它的关节：{'、'.join(j.name for j in used)}",
+                   "对照规格书核实后改成 verified")
+
+
 def _resolve_joint(e: _Edge, P: Frame, ctx: _Ctx, owner: dict, diags: Diagnostics) -> tuple[JointModel, Frame] | None:
     j, st = e.joint, ctx.structure
     where = j.where
@@ -332,7 +370,7 @@ def _calibrate(joints: list[JointModel], base_link: str, link_names: list[str], 
 
 
 def resolve_plan(config: Config, structure: Structure, library: dict[str, SensorEntry], calib: Sequence[CalibEntry],
-                 diags: Diagnostics) -> Resolved | None:
+                 diags: Diagnostics, motors: Mapping[str, MotorEntry] | None = None) -> Resolved | None:
     front, up = config.robot.front, config.robot.up
     finder = Finder(structure, diags)
     ctx = _Ctx(structure, diags, front, up, finder)
@@ -412,6 +450,7 @@ def resolve_plan(config: Config, structure: Structure, library: dict[str, Sensor
             leaves = {(t.instance, t.body) for t0 in found for t in (structure.leaves(t0.instance) if t0.body is None else [t0])}
             gt = leaves & set(cres.owner)
 
+    _apply_motors(config, motors or {}, joint_models, diags)
     _check_mujoco_overrides(config.mujoco.overrides, joint_models, diags)
     inertials, mass_report = {}, {}
     if not diags.has_errors:

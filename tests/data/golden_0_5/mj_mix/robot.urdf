@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="utf-8"?>
+<robot name="mj_mix">
+  <link name="base_link">
+    <inertial>
+      <origin xyz="0.000000 0.000000 0.010000" rpy="0 0 0"/>
+      <mass value="1.57"/>
+      <inertia ixx="0.00136067" ixy="0" ixz="0" iyy="0.00136067" iyz="0" izz="0.00261667"/>
+    </inertial>
+    <visual><origin xyz="0.000000 0.000000 0.000000" rpy="0.00000000 0.00000000 0.00000000"/><geometry><mesh filename="meshes/base_link.dae" scale="1 1 1"/></geometry><material name="furdf_base_link"><color rgba="0.9 0.2 0.1 1"/></material></visual>
+    <collision><origin xyz="0.000000 0.000000 0.000000" rpy="0.00000000 0.00000000 0.00000000"/><geometry><mesh filename="meshes/base_link.dae" scale="1 1 1"/></geometry></collision>
+  </link>
+  <link name="shoulder_link">
+    <inertial>
+      <origin xyz="0.000000 0.000000 0.040000" rpy="0 0 0"/>
+      <mass value="0.7536"/>
+      <inertia ixx="0.00032656" ixy="0" ixz="0" iyy="0.00032656" iyz="0" izz="0.00020096"/>
+    </inertial>
+    <visual><origin xyz="0.000000 0.000000 -0.020000" rpy="0.00000000 0.00000000 0.00000000"/><geometry><mesh filename="meshes/shoulder_link.dae" scale="1 1 1"/></geometry><material name="furdf_shoulder_link"><color rgba="0.35 0.35 0.38 1"/></material></visual>
+    <collision><origin xyz="0.000000 0.000000 -0.020000" rpy="0.00000000 0.00000000 0.00000000"/><geometry><mesh filename="meshes/shoulder_link.dae" scale="1 1 1"/></geometry></collision>
+  </link>
+  <link name="slide_link">
+    <inertial>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0"/>
+      <mass value="0.2512"/>
+      <inertia ixx="1.67467e-05" ixy="0" ixz="0" iyy="0.000142347" iyz="0" izz="0.000142347"/>
+    </inertial>
+    <visual><origin xyz="-0.060000 0.000000 -0.070000" rpy="0.00000000 0.00000000 0.00000000"/><geometry><mesh filename="meshes/slide_link.dae" scale="1 1 1"/></geometry><material name="furdf_slide_link"><color rgba="0.55 0.45 0.85 1"/></material></visual>
+    <collision><origin xyz="-0.060000 0.000000 -0.070000" rpy="0.00000000 0.00000000 0.00000000"/><geometry><mesh filename="meshes/slide_link.dae" scale="1 1 1"/></geometry></collision>
+  </link>
+  <link name="mimic_ss_link">
+    <inertial>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0"/>
+      <mass value="0.00785"/>
+      <inertia ixx="1.30833e-07" ixy="0" ixz="0" iyy="1.30833e-07" iyz="0" izz="1.30833e-07"/>
+    </inertial>
+    <visual><origin xyz="-0.060000 -0.030000 -0.070000" rpy="0.00000000 0.00000000 0.00000000"/><geometry><mesh filename="meshes/mimic_ss_link.dae" scale="1 1 1"/></geometry><material name="furdf_mimic_ss_link"><color rgba="0.1 0.7 0.5 1"/></material></visual>
+    <collision><origin xyz="-0.060000 -0.030000 -0.070000" rpy="0.00000000 0.00000000 0.00000000"/><geometry><mesh filename="meshes/mimic_ss_link.dae" scale="1 1 1"/></geometry></collision>
+  </link>
+  <link name="mimic_rs_link">
+    <inertial>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0"/>
+      <mass value="0.00785"/>
+      <inertia ixx="1.30833e-07" ixy="0" ixz="0" iyy="1.30833e-07" iyz="0" izz="1.30833e-07"/>
+    </inertial>
+    <visual><origin xyz="-0.060000 -0.050000 -0.070000" rpy="0.00000000 0.00000000 0.00000000"/><geometry><mesh filename="meshes/mimic_rs_link.dae" scale="1 1 1"/></geometry><material name="furdf_mimic_rs_link"><color rgba="0.9 0.55 0.15 1"/></material></visual>
+    <collision><origin xyz="-0.060000 -0.050000 -0.070000" rpy="0.00000000 0.00000000 0.00000000"/><geometry><mesh filename="meshes/mimic_rs_link.dae" scale="1 1 1"/></geometry></collision>
+  </link>
+  <link name="mimic_sr_link">
+    <inertial>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0"/>
+      <mass value="0.00785"/>
+      <inertia ixx="1.30833e-07" ixy="0" ixz="0" iyy="1.30833e-07" iyz="0" izz="1.30833e-07"/>
+    </inertial>
+    <visual><origin xyz="-0.060000 -0.070000 -0.070000" rpy="0.00000000 0.00000000 0.00000000"/><geometry><mesh filename="meshes/mimic_sr_link.dae" scale="1 1 1"/></geometry><material name="furdf_mimic_sr_link"><color rgba="0.2 0.55 0.9 1"/></material></visual>
+    <collision><origin xyz="-0.060000 -0.070000 -0.070000" rpy="0.00000000 0.00000000 0.00000000"/><geometry><mesh filename="meshes/mimic_sr_link.dae" scale="1 1 1"/></geometry></collision>
+  </link>
+  <link name="wheel_link">
+    <inertial>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0"/>
+      <mass value="0.098646"/>
+      <inertia ixx="1.06867e-05" ixy="0" ixz="0" iyy="1.97292e-05" iyz="0" izz="1.06867e-05"/>
+    </inertial>
+    <visual><origin xyz="0.000000 -0.070000 -0.020000" rpy="0.00000000 0.00000000 0.00000000"/><geometry><mesh filename="meshes/wheel_link.dae" scale="1 1 1"/></geometry><material name="furdf_wheel_link"><color rgba="0.85 0.3 0.35 1"/></material></visual>
+    <collision><origin xyz="0.000000 -0.070000 -0.020000" rpy="0.00000000 0.00000000 0.00000000"/><geometry><mesh filename="meshes/wheel_link.dae" scale="1 1 1"/></geometry></collision>
+  </link>
+  <link name="tool_link">
+    <inertial>
+      <origin xyz="0.050000 0.000000 0.000000" rpy="0 0 0"/>
+      <mass value="0.00785"/>
+      <inertia ixx="1.30833e-07" ixy="0" ixz="0" iyy="1.30833e-07" iyz="0" izz="1.30833e-07"/>
+    </inertial>
+    <visual><origin xyz="-0.060000 0.000000 -0.070000" rpy="0.00000000 0.00000000 0.00000000"/><geometry><mesh filename="meshes/tool_link.dae" scale="1 1 1"/></geometry><material name="furdf_tool_link"><color rgba="0.6 0.75 0.2 1"/></material></visual>
+    <collision><origin xyz="-0.060000 0.000000 -0.070000" rpy="0.00000000 0.00000000 0.00000000"/><geometry><mesh filename="meshes/tool_link.dae" scale="1 1 1"/></geometry></collision>
+  </link>
+  <link name="marker_link"/>
+  <link name="camera_link"/>
+  <joint name="shoulder_joint" type="revolute">
+    <parent link="base_link"/><child link="shoulder_link"/>
+    <origin xyz="0.000000 0.000000 0.020000" rpy="0.00000000 0.00000000 0.00000000"/>
+    <axis xyz="0.00000000 0.00000000 1.00000000"/>
+    <limit lower="-1.57079633" upper="1.57079633" effort="10" velocity="1.57079633"/>
+  </joint>
+  <joint name="slide_joint" type="prismatic">
+    <parent link="shoulder_link"/><child link="slide_link"/>
+    <origin xyz="0.060000 0.000000 0.050000" rpy="0.00000000 0.00000000 0.00000000"/>
+    <axis xyz="1.00000000 0.00000000 0.00000000"/>
+    <limit lower="0.000000" upper="0.040000" effort="100" velocity="1.000000"/>
+  </joint>
+  <joint name="mimic_ss_joint" type="prismatic">
+    <parent link="shoulder_link"/><child link="mimic_ss_link"/>
+    <origin xyz="0.060000 0.030000 0.050000" rpy="0.00000000 0.00000000 0.00000000"/>
+    <axis xyz="1.00000000 0.00000000 0.00000000"/>
+    <limit lower="-0.080000" upper="0.000000" effort="100" velocity="1.000000"/>
+    <mimic joint="slide_joint" multiplier="-2" offset="0.001500"/>
+  </joint>
+  <joint name="mimic_rs_joint" type="revolute">
+    <parent link="shoulder_link"/><child link="mimic_rs_link"/>
+    <origin xyz="0.060000 0.050000 0.050000" rpy="0.00000000 0.00000000 0.00000000"/>
+    <axis xyz="0.00000000 0.00000000 1.00000000"/>
+    <limit lower="-0.78539816" upper="0.78539816" effort="100" velocity="3.14159265"/>
+    <mimic joint="slide_joint" multiplier="8.7266463" offset="0.05235988"/>
+  </joint>
+  <joint name="mimic_sr_joint" type="prismatic">
+    <parent link="shoulder_link"/><child link="mimic_sr_link"/>
+    <origin xyz="0.060000 0.070000 0.050000" rpy="0.00000000 0.00000000 0.00000000"/>
+    <axis xyz="1.00000000 0.00000000 0.00000000"/>
+    <limit lower="0.000000" upper="0.020000" effort="100" velocity="1.000000"/>
+    <mimic joint="shoulder_joint" multiplier="0.22918312" offset="0.002000"/>
+  </joint>
+  <joint name="wheel_joint" type="continuous">
+    <parent link="base_link"/><child link="wheel_link"/>
+    <origin xyz="0.000000 0.070000 0.020000" rpy="0.00000000 0.00000000 0.00000000"/>
+    <axis xyz="0.00000000 1.00000000 0.00000000"/>
+  </joint>
+  <joint name="tool_joint" type="fixed">
+    <parent link="slide_link"/><child link="tool_link"/>
+    <origin xyz="0.000000 0.000000 0.000000" rpy="0.00000000 0.00000000 0.00000000"/>
+  </joint>
+  <joint name="marker_joint" type="fixed">
+    <parent link="base_link"/><child link="marker_link"/>
+    <origin xyz="0.000000 0.000000 0.100000" rpy="0.00000000 0.00000000 0.00000000"/>
+  </joint>
+  <joint name="camera_joint" type="fixed">
+    <parent link="base_link"/><child link="camera_link"/>
+    <origin xyz="0.050000 0.000000 0.040000" rpy="-1.57079633 0.00000000 -1.57079633"/>
+  </joint>
+</robot>

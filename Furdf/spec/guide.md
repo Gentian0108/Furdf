@@ -31,6 +31,7 @@ parts = ["*"]
   <任意名字>.toml       配置（必须含 [robot] 表）
   calib.toml            标定（可选；也可以在 [robot] 里用 calib 指到别处）
   sensors/*.toml        本地传感器条目（可选）
+  motors/*.toml         本地电机条目（可选）
   structure.txt  prompt.md  furdf_format.md  config_template.toml    填写材料
   rerun.command  rerun.bat                                          重跑入口
   cache/                结构清单、网格缓存、构建中间文件
@@ -199,7 +200,7 @@ origin = { feature = "point", xyz_mm = [0, 0, 300] }
 
 ## 6 [[joint]]
 
-通用的键：`name`、`type`、`parent`、`child`（都必填）、`axis`、`origin`、`zero_offset_deg` / `zero_offset_mm`、`limit`、`mimic`、`child_axes`、`axes`、`offset`。
+通用的键：`name`、`type`、`parent`、`child`（都必填）、`axis`、`origin`、`zero_offset_deg` / `zero_offset_mm`、`limit`、`mimic`、`child_axes`、`axes`、`offset`、`motor`。
 
 四种类型各一个例子。`fixed`（固定连接，不需要轴）：
 
@@ -250,11 +251,25 @@ limit = { lower_mm = 0, upper_mm = 40, effort = 50, velocity_mm_s = 200 }
 
 原点 `origin` 的默认值：转动和 continuous 取关节轴线上离「子 link 认领零件的包围盒中心」最近的点；滑动取子 link 认领零件的包围盒中心；fixed 取父 link 的原点。子 link 不带零件又不是 fixed 且没写 `origin`，报 E305；转动的轴只有方向（没有线上一点）又没写 `origin`，也报 E305。写了 `origin` 的转动关节，原点离轴线太远会被投影到轴线上，报 W302。
 
+候选关节轴行尾的「同轴：…」只说明这些零件可能一起转，不等于连在一起。
+
 正方向的默认规则：轴是锚点写法、又没写 `direction` 或 `sense` 时，让轴和父 link 的 +z 点积为正（接近 0 时依次看 +x、+y），并提示 I303。想要确定的正方向，就写 `direction` 或 `sense`。
 
 `zero_offset_deg` / `zero_offset_mm`（默认 0）：CAD 里这个关节画在什么读数的位置；转动用度，滑动用 mm。写了读数、读数又落在这个关节的限位之外时，`check` 和 `build` 只警告（W101），不拦；读数本来有测量误差、略超一点的可以保留。没写读数（默认 0）不查。
 
 `limit` 必填（revolute、prismatic；缺了报 E107）。转动写 `lower_deg`、`upper_deg`、`effort`、`velocity_deg_s`，滑动写 `lower_mm`、`upper_mm`、`effort`、`velocity_mm_s`。`effort`（最大力）和速度不知道时可以不写，工具用占位值并提示 W702：最大力 100.0，转动速度 180 度/秒，滑动速度 1000 mm/秒。
+
+**电机型号** `motor`：给出最大力矩、最高转速、转子惯量；只用于 revolute 和 continuous，mimic 从动关节写在主动关节上。写电机库里的名字（内置的在 `Furdf/motors/`，自己的放工作文件夹 `motors/<型号>.toml`，同名时用自己的）。写了它，`limit` 里就不用写 `effort` 和 `velocity`；写了的优先。continuous 关节没有 `limit`，最大力矩和转速只能靠它。电压不同就是不同型号，别猜。库里没有就新建条目，数字必须有出处：
+
+```toml
+name = "my_servo_12v"     # 示意；等于文件名
+status = "unverified"     # 对照厂家资料核实过才写 verified
+effort = 2.5              # N·m，输出轴，短时最大（不是额定）
+velocity_deg_s = 300      # 输出轴空载最高转速；1 rpm = 6 °/s
+source = "资料名、页码或网址"
+armature_kg_m2 = 0.02     # 可选：转子惯量 × 减速比²
+armature_source = "……"    # 写了上一行就必填
+```
 
 `mimic`（让这个关节跟着另一个走）：`joint` 是主动关节名，`multiplier` 是倍数，转动写 `offset_deg`、滑动写 `offset_mm`。主动和从动都不能是 fixed。
 
@@ -433,7 +448,8 @@ rerun.command calib-add --frame lidar_link --relative-to base_link --xyz-m 0.123
 - E303 这种写法不能用在镜像零件上：见第 9 节：`part_origin` 和 `nearest_own_axis` 不能用在镜像零件上，换成 `bbox_center`、圆柱或平面锚点、`point`、`vector`。
 - E305 关节需要轴线上的点或原点：给 `origin`（例如 `origin = { on_axis_at = … }`），或让子 link 带上零件。
 - E706 找不到 Blender：装 Blender，再设环境变量 `FURDF_BLENDER` 指到它，或在 `[robot]` 里写 `blender`。
-- E707 网格缓存缺失、不完整或精度不够：回 Fusion 里重新运行一次导出，再重跑。
+- E707 网格缓存缺失、不完整或精度不够：在 Fusion 里重新运行 Furdf，选「是（导出并构建）」。
+- E605 电机条目文件格式不对；E606 没有这个电机型号；W602 电机条目还没核实过。
 
 ## 12 这个工具不做什么
 
@@ -551,7 +567,7 @@ self_collide = false
 
 `base = "auto"` 时，`[base]` 里写了 `footprint = true`（带轮底盘）就当自由底座，否则固定（机械臂）。根 body 就是 URDF 的根 link：有 footprint 时是 footprint（保留成不带 geom 的空 body），否则是 base link。MJCF 的世界坐标系和 URDF 根 link 在 CAD 姿态下的坐标系重合；`scene.xml` 里的地面放在算出来的地面高度，`ground = "none"` 时放在 CAD 姿态下全部网格的最低点，报告里会注明。
 
-**执行器**：revolute 和 prismatic 配位置执行器（给目标位置），continuous 配速度执行器（给目标转速）；fixed 和 mimic 的从动关节不配（mimic 用等式约束跟着主动关节走）。默认参数按这个关节带动的东西在最不利姿态下算（含 mimic 从动关节）：I = 绕轴转动惯量（滑动关节用质量 m），G = 自重力矩（滑动关节是重力），都取上界；ω = 2π × `response_hz`。刚度取两个里大的那个：跟得上（`kp = I·ω²`）和撑得住（关节带动的零件的自重压偏不超过 1° 或 1 mm；腿还要扛机身，要写 `kp`）；阻尼 `kv = 2·sqrt(kp·I)`；目标一下跳很远、或几个关节一起大动时会冲过头，要平顺就让目标慢慢变；`response_hz` 调小不会比撑得住更软，想更软就写 `kp`。速度执行器 `kv = I·ω`，不算重力（偏心的会慢慢转）。带 mimic 从动的关节补 `armature`（和从动部分的惯量一样大），免得仿真发散。I 低于 1e-6 kg·m² 或 m 低于 0.001 kg 时用下限并报 W904。控制量范围 `ctrlrange` 是关节限位；配置里写了 `effort` 才会写 `forcerange = ±effort`，没写就不限（URDF 里那个占位的 effort 不算写了）。
+**执行器**：revolute 和 prismatic 配位置执行器（给目标位置），continuous 配速度执行器（给目标转速）；fixed 和 mimic 的从动关节不配（mimic 用等式约束跟着主动关节走）。默认参数按这个关节带动的东西在最不利姿态下算（含 mimic 从动关节）：I = 绕轴转动惯量（含 `motor` 给的转子惯量；滑动关节用质量 m），G = 自重力矩（滑动关节是重力），都取上界；ω = 2π × `response_hz`。刚度取两个里大的那个：跟得上（`kp = I·ω²`）和撑得住（关节带动的零件的自重压偏不超过 1° 或 1 mm；腿还要扛机身，要写 `kp`）；阻尼 `kv = 2·sqrt(kp·I)`；目标一下跳很远、或几个关节一起大动时会冲过头，要平顺就让目标慢慢变；`response_hz` 调小不会比撑得住更软，想更软就写 `kp`。速度执行器 `kv = I·ω`，不算重力（偏心的会慢慢转）。带 mimic 从动的关节补 `armature`（和从动部分的惯量一样大），免得仿真发散；转子惯量也写进关节的 `armature`。I 低于 1e-6 kg·m² 或 m 低于 0.001 kg 时用下限并报 W904。控制量范围 `ctrlrange` 是关节限位，continuous 写了 `motor` 时是 ±最高转速；写了 `effort` 或 `motor` 都会写 `forcerange = ±最大力矩`，都没写就不限（URDF 里那个占位的 effort 不算写了）。
 
 要逐个关节改，写 `[[mujoco.actuator]]`：
 
@@ -583,15 +599,13 @@ kp = 12.0
 - `[robot]` 的 `collision = false` 时，geom 只显示不碰撞（`contype="0" conaffinity="0"`），也不做凸分解（不需要 coacd）；这时 `meshes/collision/` 里旧的碰撞块会被删掉。有碰撞时，每个 link 的 geom 是一个只显示的网格（`group="2"`）加若干碰撞块（`group="3"`，每块一个 `<geom>`）。
 - 传感器坐标系、没有零件的纯坐标系 link，以及名字里带 `camera` 的 link，各写一个 `<site name="<link>_site">`。名字或传感器类型里带 `camera` 的再写一个 `<camera name="<link>_cam">`，按 link 的坐标轴就是相机光学约定（z 向前、x 向右、y 向下）来写，和第 7 节相机例子的写法一致；你的 link 轴不是这样时，相机方向会不对。
 
-**凸分解和胖度**：MuJoCo 只认凸的碰撞体，所以每个有网格的 link 的网格交给 CoACD（把凹网格拆成凸块的开源工具，PyPI 包名 `coacd`）拆开。
+**凸分解和胖度**：MuJoCo 只认凸的碰撞体，所以每个有网格的 link 的网格用 CoACD（把凹网格拆成凸块的开源工具，PyPI 包名 `coacd`）拆开。`coacd_threshold` 越小，块越多、越贴合；URDF 不受影响。
 
-- 写出什么：`meshes/collision/<link>.c<i>.stl`（体积小于 1 mm³ 的薄片丢掉后重新编号）。`coacd_threshold` 越小，块越多、越贴合。URDF 不受影响。
-- CoACD 是必需的：找装了 `coacd` 的 Python，找法同下面的加载检查。找不到报 E904，这一步停下：URDF、预览、渲染图和报告照常输出，MuJoCo 文件不写，上一次的也删掉。E904 的提示里有一条点名那个 Python 的安装命令，装好再构建一次。
-- 不装的两条路：`[mujoco]` 的 `enabled = false`（不要 MuJoCo 文件），或 `[robot]` 的 `collision = false`（要文件、不要碰撞体）。Intel 芯片的 Mac 没有现成的安装包，只能用这两条之一。
-- 某个 link 分解失败报 E905，点名是哪个 link。结果按网格内容缓存在 `cache/coacd/`。
-- 胖度 = 碰撞块体积之和 ÷ 网格体积，超过 2.0 报 W901，说明分得还不够细，块之间的重叠算两遍，所以略偏高。
+- CoACD 是必需的：找不到装了它的 Python 报 E904，URDF、预览和报告照常输出，MuJoCo 文件不写；照提示里的命令装好再构建。
+- 不装的两条路：`[mujoco]` 的 `enabled = false`（不要 MuJoCo 文件），或 `[robot]` 的 `collision = false`（要文件、不要碰撞体）。Intel 芯片的 Mac 没有现成安装包，只能用这两条之一。
+- 胖度 = 碰撞块体积之和 ÷ 网格体积，超过 2.0 报 W901。
 
-**加载检查**：构建最后会依次试 `sys.executable`（构建跑在 Blender 里时就是 Blender 自带的 Python）、PATH 上的 `python3` 和 `python`，macOS 上再试 `/opt/homebrew/bin/python3` 和 `/usr/local/bin/python3`（有才试，按真实路径去重；没装命令行工具时 `/usr/bin` 里的 python3 是个会弹安装窗口的桩，跳过它），Windows 上再试注册表里登记的（没加进 PATH 的也算），找第一个装了 `mujoco` 的。找不到报 I901，跳过这项检查，其他输出不受影响；I901 的提示和报告里会列出试过的 Python（微软商店的占位程序不是 Python，不列），并给一条点名那个 Python 的安装命令（`"<路径>" -m pip install mujoco`；路径在家目录下时写成 `$HOME`，Windows 上是 `%USERPROFILE%` 且要在命令提示符里运行；系统管着的 Python 报 `externally-managed-environment` 时在末尾加 `--break-system-packages`）。找到了就编译 `scene.xml`（失败报 E902，附 MuJoCo 的原话），把网格的位置和 URDF 在 CAD 姿态下的位置对一遍（对不上报 E901），再不给控制量仿真两次、每次 2.0 秒：一次从 CAD 姿态起，一次从加载状态（关节全 0，也就是 `python -m mujoco.viewer --mjcf scene.xml` 打开时的样子）起。任何一次出现 NaN、MuJoCo 自己的不稳定警告、body 速度大得离谱，或自由底座掉到地面以下，报 W903（消息里说明是哪次起跑）。
+**加载检查**：构建最后找装了 `mujoco` 的 Python 加载 `scene.xml` 并试仿真（E901、E902、W903）。找不到报 I901 并跳过，不影响别的输出。
 
 **名字**：MuJoCo 输出开着时，link 不能叫 `world`（和 MuJoCo 的世界 body 重名），机器人不能叫 `scene`（`scene.xml` 会和 `<机器人名>.xml` 重名）；都报 E105，改名字，或写 `[mujoco]` 的 `enabled = false`。
 

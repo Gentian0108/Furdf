@@ -35,6 +35,7 @@ class JointType(Kind):
     urdf_type = ""
     needs = "none"
     limit_required = False
+    motor_ok: bool = False          # 能不能写 motor（电机型号）
     unit = ""
     dof = ""
 
@@ -42,10 +43,10 @@ class JointType(Kind):
         return (Key("lower", "float", unit=self.unit, required=True), Key("upper", "float", unit=self.unit, required=True),
                 Key("effort", "float"), Key("velocity", "float", unit="speed_" + self.unit))
 
-    def read_limit(self, table: dict | None, where: str, diags: Diagnostics) -> Limit | None:
+    def read_limit(self, table: dict | None, where: str, diags: Diagnostics, motor: bool = False) -> Limit | None:
         if not self.limit_required:
             if table is not None:
-                diags.error("E111", where, f"{self.name} 关节没有限位，不能写 limit", "要限位请把 type 改成 revolute")
+                diags.error("E111", where, f"{self.name} 关节没有限位，不能写 limit", "要限位请把 type 改成 revolute" + ("；要写最大力矩和转速，用 motor" if self.motor_ok else ""))
             return None
         if table is None:
             diags.error("E107", where, f"{self.name} 关节必须写限位", "URDF 规定转动和滑动关节要有上下限；轮子这类不限圈数的用 continuous")
@@ -66,7 +67,7 @@ class JointType(Kind):
             diags.error("E111", where, "最大力和最大速度不能是负数")
             return None
         placeholder = effort is None or velocity is None
-        if placeholder:
+        if placeholder and not motor:     # 写了 motor 的关节缺的值由型号补
             diags.warn("W702", where, "最大力或最大速度没写，URDF 里用了占位值", "需要真实值时写 effort 和 velocity")
         return Limit(lower, upper, PLACEHOLDER_EFFORT if effort is None else float(effort), default_v if velocity is None else velocity, placeholder)
 
@@ -126,6 +127,7 @@ class Fixed(JointType):
 class Revolute(JointType):
     name = urdf_type = "revolute"
     needs, limit_required, unit, dof = "line", True, "angle", "rot"
+    motor_ok = True
     doc = "有限位的转动关节：需要一条轴线，限位必填（度）。"
     example = 'limit = { lower_deg = -90, upper_deg = 90, effort = 20, velocity_deg_s = 180 }'
 
@@ -134,6 +136,7 @@ class Revolute(JointType):
 class Continuous(JointType):
     name = urdf_type = "continuous"
     needs, unit, dof = "line", "angle", "rot"
+    motor_ok = True
     doc = "不限圈数的转动关节（轮子、云台）：需要一条轴线，没有限位。"
     example = 'type = "continuous"'
 

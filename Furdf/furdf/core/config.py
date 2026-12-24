@@ -68,6 +68,8 @@ class JointCfg:
     axes: dict | None
     offset: tuple[Vec, Vec] | None  # (xyz mm, rpy 弧度)
     where: str
+    motor: str | None = None
+    limit_written: tuple[str, ...] = ()     # limit 里手写了 "effort"、"velocity" 中的哪几个
 
 
 @dataclass
@@ -142,7 +144,7 @@ BASE_KEYS = (Key("link", "str", required=True), Key("origin", "table"), Key("foo
 LINK_KEYS = (Key("name", "str", required=True), Key("parts", "patterns"), Key("color", "vec3"))
 JOINT_KEYS = (Key("name", "str", required=True), Key("type", "str", required=True), Key("parent", "str", required=True), Key("child", "str", required=True),
               Key("axis", "any"), Key("origin", "table"), Key("zero_offset", "float", unit="angle", default=0.0), Key("limit", "table"), Key("mimic", "table"),
-              Key("child_axes", "str", default="parent"), Key("axes", "table"), Key("offset", "table"))
+              Key("child_axes", "str", default="parent"), Key("axes", "table"), Key("offset", "table"), Key("motor", "str"))
 SENSOR_KEYS = (Key("name", "str", required=True), Key("parent", "str", required=True), Key("part", "pattern"), Key("type", "str"), Key("origin", "table"),
                Key("axes", "table"), Key("offset", "table"), Key("extra_frames", "bool", default=True))
 MASS_KEYS = (Key("parts", "patterns", required=True), Key("mass", "float", unit="mass"), Key("density", "float", unit="density"), Key("source", "str"))
@@ -271,10 +273,11 @@ def _read_mujoco(m: object, present: bool, d: Diagnostics) -> MujocoCfg:
         else:
             cfg.response_hz = float(hz)
     ct = m.get("coacd_threshold")
-    if "coacd_threshold" in m and not (schema.is_number(ct) and 0.01 <= ct <= 1):
-        d.error("E111", "mujoco.coacd_threshold", "coacd_threshold 要在 0.01 到 1 之间", "默认 0.05；越小分得越细、碰撞块越多")
-    elif schema.is_number(ct):
-        cfg.coacd_threshold = float(ct)
+    if schema.is_number(ct):          # 类型不对的 check_keys 已经报过了
+        if 0.01 <= ct <= 1:
+            cfg.coacd_threshold = float(ct)
+        else:
+            d.error("E111", "mujoco.coacd_threshold", "coacd_threshold 要在 0.01 到 1 之间", "默认 0.05；越小分得越细、碰撞块越多")
     acts = m.get("actuator", [])
     if not (isinstance(acts, list) and all(isinstance(t, dict) for t in acts)):
         d.error("E111", "mujoco.actuator", "actuator 要写成 [[mujoco.actuator]] 表数组")
@@ -415,6 +418,8 @@ def _load(path: Path, d: Diagnostics) -> Config | None:
         if isinstance(name, str) and names.check(name, f"{w}.name"):
             names.claim("joint", name, f"{w}.name", w)
         zero, limit, mimic = 0.0, None, None
+        motor = t["motor"] if isinstance(t.get("motor"), str) else None
+        written: tuple[str, ...] = ()
         if isinstance(t.get("type"), str):
             cls = schema.get_kind("joint_type", t["type"])
             if cls is None:
@@ -422,7 +427,9 @@ def _load(path: Path, d: Diagnostics) -> Config | None:
             else:
                 jt = cls()
                 n_err = sum(i.level.value == "error" for i in d.items)
-                limit = jt.read_limit(_tab(t, "limit"), f"{w}.limit", d)
+                limit = jt.read_limit(_tab(t, "limit"), f"{w}.limit", d, motor=jt.motor_ok and motor is not None)
+                got = _tab(t, "limit") or {}
+                written = tuple(k for k in ("effort", "velocity") if any(x == k or x.startswith(k + "_") for x in got))
                 zero = jt.read_zero_offset(t, w, d)
                 if sum(i.level.value == "error" for i in d.items) == n_err:  # 限位或读数没读出来时，零位 0.0 是顶替值，不拿它去比
                     jt.check_zero_in_limit(t, zero, limit, w, d)
@@ -434,7 +441,7 @@ def _load(path: Path, d: Diagnostics) -> Config | None:
         if isinstance(child_axes, str) and child_axes not in ("parent", "z_along_axis"):
             d.error("E108", f"{w}.child_axes", f"未知的取值 {child_axes!r}", candidates=["parent", "z_along_axis"])
         joints.append(JointCfg(name, t.get("type"), t.get("parent"), t.get("child"), axis, _tab(t, "origin"), zero, limit, mimic, child_axes,
-                               _axes(_tab(t, "axes"), f"{w}.axes", d), _offset(_tab(t, "offset"), f"{w}.offset", d), w))
+                               _axes(_tab(t, "axes"), f"{w}.axes", d), _offset(_tab(t, "offset"), f"{w}.offset", d), w, motor, written))
 
     sensors = []
     for n, t in enumerate(data.get("sensor", [])):

@@ -1,0 +1,46 @@
+<mujoco model="wheeled">
+  <compiler angle="radian" eulerseq="XYZ" meshdir="meshes" autolimits="true"/>
+  <option integrator="implicitfast" cone="elliptic" impratio="10"/>
+  <asset>
+    <mesh name="base_link" file="base_link.stl"/>
+    <mesh name="wheel_1" file="wheel_1.stl"/>
+    <mesh name="wheel_2" file="wheel_2.stl"/>
+    <mesh name="wheel_3" file="wheel_3.stl"/>
+    <mesh name="wheel_4" file="wheel_4.stl"/>
+  </asset>
+  <worldbody>
+    <body name="base_footprint" pos="0 0 0">
+      <freejoint/>
+      <body name="base_link" pos="0.000000 0.000000 0.058000" euler="0.00000000 0.00000000 0.00000000">
+        <inertial pos="0.000000 0.000000 0.020000" mass="56.52" fullinertia="0.440856 0.770556 1.1775 0 0 0"/>
+        <geom type="mesh" mesh="base_link" rgba="0.35 0.35 0.38 1" pos="0.000000 0.000000 -0.060000" euler="0.00000000 0.00000000 1.57079633" contype="0" conaffinity="0" group="2"/>
+        <body name="wheel_1" pos="0.150000 0.170000 0.000000" euler="0.00000000 0.00000000 0.00000000">
+          <joint name="wheel_1_joint" type="hinge" axis="0.00000000 1.00000000 0.00000000" limited="false"/>
+          <inertial pos="0.000000 0.000000 0.000000" mass="1.91275" fullinertia="0.00145458 0.00247296 0.00129784 0 0 7.69928e-34"/>
+          <geom type="mesh" mesh="wheel_1" rgba="0.55 0.45 0.85 1" pos="-0.150000 -0.170000 -0.060000" euler="0.00000000 0.00000000 1.57079633" contype="0" conaffinity="0" group="2"/>
+        </body>
+        <body name="wheel_2" pos="-0.150000 0.170000 0.000000" euler="0.00000000 0.00000000 0.00000000">
+          <joint name="wheel_2_joint" type="hinge" axis="0.00000000 1.00000000 0.00000000" limited="false"/>
+          <inertial pos="0.000000 0.000000 0.000000" mass="1.91275" fullinertia="0.00145458 0.00247296 0.00129784 0 0 7.69928e-34"/>
+          <geom type="mesh" mesh="wheel_2" rgba="0.1 0.7 0.5 1" pos="0.150000 -0.170000 -0.060000" euler="0.00000000 0.00000000 1.57079633" contype="0" conaffinity="0" group="2"/>
+        </body>
+        <body name="wheel_3" pos="0.150000 -0.170000 0.000000" euler="0.00000000 0.00000000 0.00000000">
+          <joint name="wheel_3_joint" type="hinge" axis="0.00000000 1.00000000 0.00000000" limited="false"/>
+          <inertial pos="0.000000 0.000000 0.000000" mass="1.91275" fullinertia="0.00145458 0.00247296 0.00129784 0 0 -7.69928e-34"/>
+          <geom type="mesh" mesh="wheel_3" rgba="0.9 0.55 0.15 1" pos="-0.150000 0.170000 -0.060000" euler="0.00000000 0.00000000 1.57079633" contype="0" conaffinity="0" group="2"/>
+        </body>
+        <body name="wheel_4" pos="-0.150000 -0.170000 0.000000" euler="0.00000000 0.00000000 0.00000000">
+          <joint name="wheel_4_joint" type="hinge" axis="0.00000000 1.00000000 0.00000000" limited="false"/>
+          <inertial pos="0.000000 0.000000 0.000000" mass="1.91275" fullinertia="0.00145458 0.00247296 0.00129784 0 0 -7.69928e-34"/>
+          <geom type="mesh" mesh="wheel_4" rgba="0.2 0.55 0.9 1" pos="0.150000 0.170000 -0.060000" euler="0.00000000 0.00000000 1.57079633" contype="0" conaffinity="0" group="2"/>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <velocity name="wheel_1_joint" joint="wheel_1_joint" kv="0.0776905"/>
+    <velocity name="wheel_2_joint" joint="wheel_2_joint" kv="0.0776905"/>
+    <velocity name="wheel_3_joint" joint="wheel_3_joint" kv="0.0776905"/>
+    <velocity name="wheel_4_joint" joint="wheel_4_joint" kv="0.0776905"/>
+  </actuator>
+</mujoco>

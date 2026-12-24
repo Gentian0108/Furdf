@@ -60,3 +60,14 @@ def test_motion():
     assert near(r.origin, (10, 0, 0)) and near(r.z, J.z) and near(r.x, J.y)
     p = jt("prismatic").motion(J, (0.0, 0.0, 1.0), 25.0); assert near(p.origin, (35, 0, 0)) and p.x == J.x
     assert frames_near(jt("continuous").motion(J, (0.0, 0.0, 1.0), 0.0), J) and jt("fixed").motion(J, (0.0, 0.0, 1.0), 1.0) == J
+
+
+def test_motor_ok_kinds_and_no_placeholder_warning_with_motor():
+    assert {n: jt(n).motor_ok for n in ("fixed", "revolute", "continuous", "prismatic")} == {"fixed": False, "revolute": True, "continuous": True, "prismatic": False}
+    d = Diagnostics()
+    got = jt("revolute").read_limit({"lower_deg": -10, "upper_deg": 10}, W + ".limit", d, motor=True)
+    assert got.placeholder and d.codes() == []
+    d = Diagnostics(); jt("continuous").read_limit({"effort": 1}, W + ".limit", d)
+    assert d.codes() == ["E111"] and d.items[0].hint == "要限位请把 type 改成 revolute；要写最大力矩和转速，用 motor"
+    d = Diagnostics(); jt("fixed").read_limit({"effort": 1}, W + ".limit", d)
+    assert d.items[0].hint == "要限位请把 type 改成 revolute"

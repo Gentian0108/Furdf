@@ -28,4 +28,4 @@
 | `Simulation/SO101/assets/wrist_roll_follower_so101_v1.stl` | 复制为 `assets/wrist_roll_follower_so101_v1.stl`（与 URDF 里的相对路径一致） | `4b17b410a12d64ec39554abc3e8054d8a97384b2dc4a8d95a5ecb2a93670f5f4` |
 | `Simulation/SO101/assets/wrist_roll_pitch_so101_v2.stl` | 复制为 `assets/wrist_roll_pitch_so101_v2.stl`（与 URDF 里的相对路径一致） | `6c7ec5525b4d8b9e397a30ab4bb0037156a5d5f38a4adf2c7d943d6c56eda5ae` |
 
-- `structure.json`、`structure.txt`、`report.md` 和 `renders/` 由 Furdf 从上游 STEP（Apache-2.0）生成，按同一许可证再分发。
+- `structure.json`、`structure.txt`、`report.md`、`renders/`，以及示例包 `so101-example.zip` 里的网格和结构清单，由 Furdf 从上游 STEP（Apache-2.0）生成，按同一许可证再分发。

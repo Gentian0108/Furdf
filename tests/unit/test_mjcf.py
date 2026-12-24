@@ -9,7 +9,7 @@ from fakes.scenes import extra, library as L
 from furdf.core import mjcf
 from furdf.core.diag import Diagnostics
 from furdf.core.kinds.joint_types import Limit
-from furdf.core.model import Inertial, MeshRef, Mimic
+from furdf.core.model import Inertial, MeshRef, Mimic, MotorUse
 from furdf.core.urdf import read_urdf, urdf_text
 from furdf.core.vec import Frame, mat4_identity
 from helpers.build import cube_dae, model_of
@@ -756,3 +756,81 @@ def test_contact_section_does_not_cause_structure_diffs(tmp_path):
     m = welded(tmp_path)
     mj, ur = docs(m, tmp_path)
     assert mjcf.structure_diffs(mj, ur, mjcf.min_mass_links(m)) == []
+
+
+# ---------------------------------------------------------------- 电机型号
+
+SERVO = MotorUse("test_servo", "verified", 2.94, math.radians(270), "motor", "motor", 0.028, "测试", "测试")
+OMEGA = 2 * math.pi * 5.0
+
+
+def motored(m, joint, motor=SERVO):
+    next(j for j in m.joints if j.name == joint).motor = motor
+    return m
+
+
+def joint_xml(m, joint):
+    return next(e for e in parse(m).iter("joint") if e.get("name") == joint and e.get("type"))
+
+
+def test_gains_use_inertia_plus_rotor(tmp_path):
+    m = motored(rod(tmp_path), "shoulder_joint")
+    inertia, g = mjcf.joint_load(m, "shoulder_joint")
+    inertia += 0.028
+    row = row_of(m, "shoulder_joint")
+    assert row["kp"] == pytest.approx(max(inertia * OMEGA ** 2, g / mjcf.SAG_ANGLE))
+    assert row["kv"] == pytest.approx(2 * math.sqrt(row["kp"] * inertia))
+    assert row["motor_armature"] == 0.028 and "armature" not in row
+    assert float(joint_xml(m, "shoulder_joint").get("armature")) == pytest.approx(0.028)
+
+
+def test_wheel_gains_and_ranges(tmp_path):
+    m = motored(mix(tmp_path), "wheel_joint")
+    row = row_of(m, "wheel_joint")
+    assert row["kv"] == pytest.approx((mjcf.joint_load(m, "wheel_joint")[0] + 0.028) * OMEGA)
+    assert row["ctrlrange"] == pytest.approx([-4.712389, 4.712389]) and row["forcerange"] == [-2.94, 2.94]
+    act = parse(m).find("actuator/velocity")
+    assert nums(act.get("ctrlrange")) == pytest.approx([-4.712389, 4.712389]) and nums(act.get("forcerange")) == [-2.94, 2.94]
+    assert float(joint_xml(m, "wheel_joint").get("armature")) == pytest.approx(0.028)
+
+
+def test_rotor_inertia_adds_to_mimic_compensation(tmp_path):
+    m = motored(siblings(tmp_path, 0.05, 0.3), "shoulder_joint")
+    comp = mjcf.joint_armature(m)["shoulder_joint"]
+    assert float(joint_xml(m, "shoulder_joint").get("armature")) == pytest.approx(comp + 0.028, rel=1e-5)
+    row = row_of(m, "shoulder_joint")
+    assert row["armature"] == {"shoulder_joint": comp} and row["motor_armature"] == 0.028
+    assert row["kv"] == pytest.approx(2 * math.sqrt(row["kp"] * (mjcf.joint_load(m, "shoulder_joint")[0] + comp + 0.028)))
+
+
+def test_actuators_none_still_writes_rotor_inertia(tmp_path):
+    m = motored(mix(tmp_path), "shoulder_joint")
+    m.plan.mujoco["actuators"] = "none"
+    assert mjcf.motor_armature(m) == {"shoulder_joint": 0.028}
+    assert parse(m).find("actuator") is None and joint_xml(m, "shoulder_joint").get("armature") == "0.028"
+
+
+def test_override_kp_uses_inertia_with_rotor(tmp_path):
+    m = motored(rod(tmp_path), "shoulder_joint")
+    m.plan.mujoco["overrides"] = {"shoulder_joint": {"kp": 100.0}}
+    inertia = mjcf.joint_load(m, "shoulder_joint")[0] + 0.028
+    assert row_of(m, "shoulder_joint")["kv"] == pytest.approx(2 * math.sqrt(100.0 * inertia))
+
+
+def test_rotor_inertia_can_lift_the_floor(tmp_path):
+    m = mix(tmp_path, inertials=False)
+    d = Diagnostics()
+    mjcf.actuator_table(m, d)
+    assert "joint[shoulder_joint]" in [x.where for x in d.items if x.code == "W904"]
+    d = Diagnostics()
+    row = next(r for r in mjcf.actuator_table(motored(m, "shoulder_joint"), d) if r["joint"] == "shoulder_joint")
+    assert "joint[shoulder_joint]" not in [x.where for x in d.items if x.code == "W904"]
+    assert row["source"] == "inertia" and row["kp"] == pytest.approx(0.028 * OMEGA ** 2)
+
+
+def test_motor_without_rotor_inertia_keeps_gains(tmp_path):
+    plain = row_of(rod(tmp_path / "a"), "shoulder_joint")
+    m = motored(rod(tmp_path / "b"), "shoulder_joint", dataclasses.replace(SERVO, armature=None, armature_source=None))
+    row = row_of(m, "shoulder_joint")
+    assert (row["kp"], row["kv"]) == (plain["kp"], plain["kv"]) and "motor_armature" not in row
+    assert mjcf.motor_armature(m) == {} and "armature" not in mjcf.mjcf_text(m, Diagnostics())

@@ -172,7 +172,7 @@ def test_version_1_structure_is_e701_with_rescan_hint():         # Review Focus 
     with pytest.raises(FurdfError) as e:
         structure.loads(d)
     item = e.value.diagnostics.items[0]
-    assert e.value.diagnostics.codes() == ["E701"] and "版本 2" in item.message and "重新生成结构清单" in item.hint and "质量" in item.hint
+    assert e.value.diagnostics.codes() == ["E701"] and "版本 2" in item.message and "否（只生成填写材料）" in item.hint and "质量" in item.hint
 
 
 @pytest.mark.parametrize("drop", ["phys", "default_material", "physics"])

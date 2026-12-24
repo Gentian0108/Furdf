@@ -1,11 +1,12 @@
 import math
+import re
 import pytest
 from fakes.scenes import library as L
 from fakes.scenes.builder import SceneBuilder, box, cyl
 from furdf.core.model import FOOTPRINT_JOINT, FOOTPRINT_LINK
 from furdf.core.tree import fk
 from furdf.core.vec import axes_from_rpy
-from helpers.build import MINI, model_of, near, plan_of
+from helpers.build import MINI, model_of, near, plan_of, write_motor
 
 SCENE_FUNCS = [L.arm3, L.gripper, L.wheeled, L.drone_yup, L.gantry, L.messy]
 
@@ -294,3 +295,96 @@ def test_plan_carries_mujoco(tmp_path):
     assert r.plan.mujoco == {"enabled": True, "base": "auto", "actuators": "auto", "response_hz": 5.0, "coacd_threshold": 0.05, "overrides": {}}
     r, d = plan_of(tmp_path, s, text + '\n[mujoco]\nbase = "free"\nresponse_hz = 3\n' + _act(("joint1", "kp = 7"))[len("\n[mujoco]\n"):])
     assert r.plan.mujoco["base"] == "free" and r.plan.mujoco["response_hz"] == 3.0 and r.plan.mujoco["overrides"] == {"joint1": {"kp": 7.0}}
+
+
+def arm3_motor(joints=("joint1",), name="test_servo"):  # 把指定关节 limit 里手写的力矩、转速删掉，换成 motor
+    s, text, _ = L.arm3()
+    for jn in joints:
+        head, tail = text.split(f'name = "{jn}"\n', 1)
+        tail = re.sub(r", effort = \d+, velocity_deg_s = \d+ }", " }", tail, count=1)
+        text = f'{head}name = "{jn}"\nmotor = "{name}"\n{tail}'
+    return s, text
+
+
+def joints_of(r):
+    return {j.name: j for j in r.plan.joints}
+
+
+def test_motor_fills_effort_and_velocity(tmp_path):
+    write_motor(tmp_path); s, text = arm3_motor()
+    r, d = plan_of(tmp_path, s, text)
+    assert r is not None, d.format_text()
+    j = joints_of(r)["joint1"]
+    assert j.limit.effort == 2.94 and j.limit.velocity == pytest.approx(math.radians(270)) and j.limit.placeholder is False
+    assert (j.limit.lower, j.limit.upper) == pytest.approx((math.radians(-170), math.radians(170))) and "W702" not in d.codes()
+    m = j.motor
+    assert (m.model, m.status, m.effort, m.effort_from, m.velocity_from) == ("test_servo", "verified", 2.94, "motor", "motor")
+    assert (m.armature, m.source, m.armature_source) == (0.028, "测试", "测试") and m.velocity == pytest.approx(math.radians(270))
+    assert joints_of(r)["joint2"].motor is None
+
+
+@pytest.mark.parametrize("written, effort, deg_s, effort_from, velocity_from", [
+    ("effort = 1.5", 1.5, 270, "limit", "motor"), ("velocity_deg_s = 90", 2.94, 90, "motor", "limit")])
+def test_hand_written_values_win_separately(tmp_path, written, effort, deg_s, effort_from, velocity_from):
+    write_motor(tmp_path); s, text = arm3_motor()
+    text = text.replace("upper_deg = 170 }", f"upper_deg = 170, {written} }}")
+    r, d = plan_of(tmp_path, s, text)
+    assert r is not None, d.format_text()
+    j = joints_of(r)["joint1"]
+    assert j.limit.effort == j.motor.effort == effort and j.limit.velocity == j.motor.velocity == pytest.approx(math.radians(deg_s))
+    assert (j.motor.effort_from, j.motor.velocity_from, j.limit.placeholder) == (effort_from, velocity_from, False) and "W702" not in d.codes()
+
+
+def test_continuous_keeps_limit_none(tmp_path):
+    write_motor(tmp_path); s, text, _ = L.wheeled()
+    r, d = plan_of(tmp_path, s, text.replace('name = "wheel_1_joint"\n', 'name = "wheel_1_joint"\nmotor = "test_servo"\n'))
+    assert r is not None, d.format_text()
+    j = joints_of(r)["wheel_1_joint"]
+    assert j.limit is None and j.motor.effort == 2.94 and j.motor.velocity == pytest.approx(math.radians(270))
+    assert (j.motor.effort_from, j.motor.velocity_from) == ("motor", "motor")
+
+
+@pytest.mark.parametrize("case", ["fixed", "prismatic", "mimic"])
+def test_motor_on_wrong_joint_is_e111(tmp_path, case):
+    write_motor(tmp_path)
+    if case == "fixed":
+        s, text, _ = L.arm3(); name = "tool0_joint"
+    elif case == "prismatic":
+        s, text, _ = L.gripper(); name = "finger_left_joint"
+    else:
+        s, text, _ = L.arm3(); name = "joint2"
+        text = text.replace('name = "joint2"\n', 'name = "joint2"\nmimic = { joint = "joint1" }\n')
+    r, d = plan_of(tmp_path, s, text.replace(f'name = "{name}"\n', f'name = "{name}"\nmotor = "test_servo"\n'))
+    e = [i for i in d.items if i.code == "E111"]
+    assert r is None and [i.where for i in e] == [f"joint[{name}].motor"]
+    want = "写在主动关节 joint1 上" if case == "mimic" else "motor 只用在 revolute 和 continuous 关节上；滑动关节的最大力写在 limit 的 effort 里"
+    assert e[0].hint == want
+
+
+def test_unknown_motor_suggests_close_names(tmp_path):  # Review Focus 4
+    write_motor(tmp_path); s, text = arm3_motor(name="TEST-SERVO")
+    r, d = plan_of(tmp_path, s, text)
+    e = [i for i in d.items if i.code == "E606"]
+    assert r is None and len(e) == 1 and e[0].where == "joint[joint1].motor"
+    assert "test_servo" in e[0].candidates and "motors/" in e[0].hint and "TEST-SERVO.toml" in e[0].hint
+
+
+def test_unverified_motor_warns_once_per_model(tmp_path):
+    write_motor(tmp_path, status="unverified"); s, text = arm3_motor(("joint1", "joint2"))
+    r, d = plan_of(tmp_path, s, text)
+    w = [i for i in d.items if i.code == "W602"]
+    assert r is not None and len(w) == 1 and w[0].where == "joint[joint1]" and "joint1" in w[0].message and "joint2" in w[0].message
+    assert joints_of(r)["joint2"].motor.status == "unverified"
+
+
+def test_motor_must_be_text(tmp_path):
+    s, text, _ = L.arm3()
+    r, d = plan_of(tmp_path, s, text.replace('name = "joint1"\n', 'name = "joint1"\nmotor = 3\n'))
+    assert r is None and "E111" in d.codes()
+
+
+def test_no_motor_keeps_w702(tmp_path):
+    s, text = arm3_motor(); text = text.replace('motor = "test_servo"\n', "")
+    r, d = plan_of(tmp_path, s, text)
+    j = joints_of(r)["joint1"]
+    assert j.limit.placeholder and j.motor is None and [i.where for i in d.items if i.code == "W702"] == ["joint[joint1].limit"]

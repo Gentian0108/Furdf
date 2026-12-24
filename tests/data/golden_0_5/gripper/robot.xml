@@ -1,0 +1,35 @@
+<mujoco model="gripper">
+  <compiler angle="radian" eulerseq="XYZ" meshdir="meshes" autolimits="true"/>
+  <option integrator="implicitfast" cone="elliptic" impratio="10"/>
+  <asset>
+    <mesh name="palm" file="palm.stl"/>
+    <mesh name="finger_left" file="finger_left.stl"/>
+    <mesh name="finger_right" file="finger_right.stl"/>
+  </asset>
+  <worldbody>
+    <body name="palm" pos="0 0 0">
+      <inertial pos="0.000000 0.000000 0.010000" mass="0.5024" fullinertia="8.37333e-05 0.000284693 0.000334933 0 0 0"/>
+      <geom type="mesh" mesh="palm" rgba="0.35 0.35 0.38 1" pos="0.000000 0.000000 0.000000" euler="0.00000000 0.00000000 0.00000000" contype="0" conaffinity="0" group="2"/>
+      <body name="finger_left" pos="0.025000 0.000000 0.050000" euler="0.00000000 0.00000000 0.00000000">
+        <joint name="finger_left_joint" type="slide" axis="1.00000000 0.00000000 0.00000000" range="0.000000 0.040000" armature="0.0942"/>
+        <inertial pos="-0.025000 0.000000 0.000000" mass="0.0942" fullinertia="3.14e-05 2.9045e-05 3.925e-06 0 -2.37794e-36 0"/>
+        <geom type="mesh" mesh="finger_left" rgba="0.55 0.45 0.85 1" pos="-0.050000 0.000000 -0.050000" euler="0.00000000 0.00000000 0.00000000" contype="0" conaffinity="0" group="2"/>
+      </body>
+      <body name="finger_right" pos="-0.025000 0.000000 0.050000" euler="0.00000000 0.00000000 0.00000000">
+        <joint name="finger_right_joint" type="slide" axis="1.00000000 0.00000000 0.00000000" range="-0.040000 0.000000"/>
+        <inertial pos="0.025000 0.000000 0.000000" mass="0.0942" fullinertia="3.14e-05 2.9045e-05 3.925e-06 0 2.37794e-36 0"/>
+        <geom type="mesh" mesh="finger_right" rgba="0.1 0.7 0.5 1" pos="0.050000 0.000000 -0.050000" euler="0.00000000 0.00000000 0.00000000" contype="0" conaffinity="0" group="2"/>
+      </body>
+    </body>
+  </worldbody>
+  <contact>
+    <exclude body1="palm" body2="finger_left"/>
+    <exclude body1="palm" body2="finger_right"/>
+  </contact>
+  <equality>
+    <joint joint1="finger_right_joint" joint2="finger_left_joint" polycoef="0.000000 -1 0 0 0"/>
+  </equality>
+  <actuator>
+    <position name="finger_left_joint" joint="finger_left_joint" kp="1848.2" kv="45.7079" ctrlrange="0 0.04" forcerange="-20 20"/>
+  </actuator>
+</mujoco>

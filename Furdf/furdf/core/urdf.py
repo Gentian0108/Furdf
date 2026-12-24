@@ -108,6 +108,8 @@ def _joint(j: JointModel, by_name: dict[str, JointModel]) -> str:
         lim = j.limit
         out += (f'    <limit lower="{f(lim.lower)}" upper="{f(lim.upper)}" effort="{"%g" % lim.effort}" '
                 f'velocity="{f(lim.velocity)}"/>\n')
+    elif j.type == "continuous" and j.motor is not None:     # 没有上下限，只写型号给的最大力矩和转速
+        out += f'    <limit effort="{"%g" % j.motor.effort}" velocity="{f(j.motor.velocity)}"/>\n'
     m = j.mimic
     if m is not None:
         master = by_name.get(m.joint)

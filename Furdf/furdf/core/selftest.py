@@ -137,7 +137,7 @@ enabled = false
 
 
 def make_tiny_work(work_dir: Path) -> Path:
-    """在 work_dir 里现场生成结构清单、网格缓存和配置；返回配置路径。"""
+    """在 work_dir 里现场写出结构清单、网格缓存和配置；返回配置路径。"""
     work_dir = Path(work_dir)
     meshes = work_dir / "cache" / "meshes"
     meshes.mkdir(parents=True, exist_ok=True)

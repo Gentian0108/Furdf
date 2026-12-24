@@ -394,72 +394,20 @@
 
 ## 候选关节轴
 - Bus Servo Adapter (A) v3:1  线索 motor「servo」，建议 revolute；最大圆柱半径 3.9 mm，轴向 (0.0, 0.0, 1.0)，过点 (12.1, 72.7, 36.6)
-- Motor_holder_SO101_Base v6:1  线索 motor「motor」，建议 revolute；最大圆柱半径 8.0 mm，轴向 (0.0, 0.0, 1.0)，过点 (17.9, -49.9, 12.1)
-- Motor_holder_SO101_Wrist v8:1  线索 motor「motor」，建议 revolute；最大圆柱半径 8.0 mm，轴向 (0.0, -1.0, 0.0)，过点 (21.9, 46.6, 141.5)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:1  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (1.0, 0.0, 0.0)，过点 (-11.1, -150.6, 166.8)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:10  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (-1.0, 0.0, 0.0)，过点 (25.2, -140.8, 177.1)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:11  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (-1.0, 0.0, 0.0)，过点 (25.3, -140.7, 167.2)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:12  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (-1.0, 0.0, 0.0)，过点 (25.2, -150.7, 177.0)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:13  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (-1.0, 0.0, 0.0)，过点 (21.8, 68.9, 153.7)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:14  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (-1.0, 0.0, 0.0)，过点 (21.7, 78.8, 153.8)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:15  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (-1.0, 0.0, 0.0)，过点 (21.8, 69.0, 143.8)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:16  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (-1.0, 0.0, 0.0)，过点 (21.8, 78.9, 143.9)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:17  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (-1.0, 0.0, 0.0)，过点 (20.3, -43.5, 114.8)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:18  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (-1.0, 0.0, 0.0)，过点 (20.2, -33.7, 124.8)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:19  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (-1.0, 0.0, 0.0)，过点 (20.3, -43.6, 124.7)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:2  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (1.0, 0.0, 0.0)，过点 (-11.1, -140.7, 166.9)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:20  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (-1.0, 0.0, 0.0)，过点 (20.2, -33.6, 114.9)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:21  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (1.0, 0.0, 0.0)，过点 (-14.6, 68.6, 153.4)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:22  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (1.0, 0.0, 0.0)，过点 (-14.6, 78.6, 143.5)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:23  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (1.0, 0.0, 0.0)，过点 (-14.6, 68.7, 143.5)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:24  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (1.0, 0.0, 0.0)，过点 (-14.7, 78.5, 153.4)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:25  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (1.0, 0.0, 0.0)，过点 (-16.2, -33.9, 114.9)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:26  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (1.0, 0.0, 0.0)，过点 (-16.2, -34.0, 124.7)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:27  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (1.0, 0.0, 0.0)，过点 (-16.1, -43.9, 124.7)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:28  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (1.0, 0.0, 0.0)，过点 (-16.1, -43.8, 114.8)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:29  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (-1.0, 0.0, 0.0)，过点 (23.0, -65.6, 157.8)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:3  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (1.0, 0.0, 0.0)，过点 (-11.2, -150.7, 176.7)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:30  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (-1.0, 0.0, 0.0)，过点 (23.2, -65.5, 147.9)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:31  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (-1.0, 0.0, 0.0)，过点 (23.0, -55.7, 157.9)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:32  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (-1.0, 0.0, 0.0)，过点 (23.2, -55.6, 148.0)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:33  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (0.0, 0.0, 1.0)，过点 (4.9, -12.2, 29.3)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:34  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (0.0, 0.0, 1.0)，过点 (4.9, -2.3, 29.4)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:35  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (0.0, 0.0, 1.0)，过点 (-5.0, -2.3, 29.4)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:36  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (0.0, 0.0, 1.0)，过点 (-5.0, -12.2, 29.3)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:37  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (0.0, 0.0, -1.0)，过点 (4.9, -12.5, 65.7)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:38  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (0.0, 0.0, -1.0)，过点 (-5.0, -2.6, 65.8)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:39  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (0.0, 0.0, -1.0)，过点 (-5.0, -12.5, 65.7)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:4  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (1.0, 0.0, 0.0)，过点 (-11.2, -140.8, 176.8)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:40  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (0.0, 0.0, -1.0)，过点 (4.9, -2.6, 65.8)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:41  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (0.0, 1.0, 0.0)，过点 (12.1, -121.6, 147.2)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:42  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (0.0, 1.0, 0.0)，过点 (2.2, -121.6, 147.0)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:43  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (0.0, 1.0, 0.0)，过点 (2.0, -121.7, 156.9)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:44  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (0.0, 1.0, 0.0)，过点 (11.9, -121.7, 157.1)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:45  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (0.0, 1.0, 0.0)，过点 (7.1, -118.6, 152.1)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:5  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (1.0, 0.0, 0.0)，过点 (-12.1, -65.6, 157.2)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:6  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (1.0, 0.0, 0.0)，过点 (-12.0, -55.6, 147.4)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:7  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (1.0, 0.0, 0.0)，过点 (-12.0, -65.5, 147.3)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:8  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (1.0, 0.0, 0.0)，过点 (-12.1, -55.7, 157.3)
-- Pan Head Screw DIN EN ISO 7045 - M3 x 6 - H Steel 4.6 Plain v1:9  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.5 mm，轴向 (-1.0, 0.0, 0.0)，过点 (25.3, -150.6, 167.1)
-- ST3215 Servo v2 (1):1  线索 motor「servo」，建议 revolute；最大圆柱半径 12.8 mm，轴向 (-1.0, 0.0, 0.0)，过点 (-13.9, -38.9, 119.8)
-- ST3215 Servo v2 (2):1  线索 motor「servo」，建议 revolute；最大圆柱半径 12.8 mm，轴向 (-1.0, 0.0, 0.0)，过点 (-12.4, 73.6, 148.5)
-- ST3215 Servo v2 (3):1  线索 motor「servo」，建议 revolute；最大圆柱半径 12.8 mm，轴向 (-1.0, 0.0, 0.0)，过点 (-10.3, -60.6, 152.3)
-- ST3215 Servo v2 (4):1  线索 motor「servo」，建议 revolute；最大圆柱半径 12.8 mm，轴向 (0.0, -1.0, 0.0)，过点 (7.1, -119.0, 152.1)
-- ST3215 Servo v2 (5):1  线索 motor「servo」，建议 revolute；最大圆柱半径 12.8 mm，轴向 (1.0, 0.0, 0.0)，过点 (23.0, -145.7, 172.1)
-- ST3215 Servo v2:1  线索 motor「servo」，建议 revolute；最大圆柱半径 12.8 mm，轴向 (0.0, 0.0, 1.0)，过点 (-0.1, -7.5, 62.7)
-- Bus Servo Adapter (A) v3:1 > Pan Head Screw DIN EN ISO 7045 - M2.5 x 4 - H Steel 4.6 Plain v1:1  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.2 mm，轴向 (0.0, -1.0, 0.0)，过点 (19.3, 63.7, 36.2)
-- Bus Servo Adapter (A) v3:1 > Pan Head Screw DIN EN ISO 7045 - M2.5 x 4 - H Steel 4.6 Plain v1:2  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.2 mm，轴向 (0.0, -1.0, 0.0)，过点 (19.3, 63.7, 64.2)
-- Bus Servo Adapter (A) v3:1 > Pan Head Screw DIN EN ISO 7045 - M2.5 x 4 - H Steel 4.6 Plain v1:3  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.2 mm，轴向 (0.0, -1.0, 0.0)，过点 (-17.7, 63.7, 36.2)
-- Bus Servo Adapter (A) v3:1 > Pan Head Screw DIN EN ISO 7045 - M2.5 x 4 - H Steel 4.6 Plain v1:4  线索 bearing「7045」，建议 revolute；最大圆柱半径 1.2 mm，轴向 (0.0, -1.0, 0.0)，过点 (-17.7, 63.7, 64.2)
-- ST3215 Servo v2 (1):1 > SCS215 v6_7 (1):1 > MOTOR-1723_3:2  线索 motor「motor」，建议 revolute；最大圆柱半径 8.5 mm，轴向 (-1.0, 0.0, 0.0)，过点 (15.5, -39.6, 94.2)
-- ST3215 Servo v2 (2):1 > SCS215 v6_7 (2):1 > MOTOR-1723_3:3  线索 motor「motor」，建议 revolute；最大圆柱半径 8.5 mm，轴向 (-1.0, 0.0, 0.0)，过点 (17.2, 72.8, 123.2)
-- ST3215 Servo v2 (3):1 > SCS215 v6_7 (3):1 > MOTOR-1723_3:4  线索 motor「motor」，建议 revolute；最大圆柱半径 8.5 mm，轴向 (-1.0, 0.0, 0.0)，过点 (19.1, -35.1, 151.8)
-- ST3215 Servo v2 (4):1 > SCS215 v6_7 (4):1 > MOTOR-1723_3:5  线索 motor「motor」，建议 revolute；最大圆柱半径 8.5 mm，轴向 (0.0, -1.0, 0.0)，过点 (32.5, -89.7, 154.0)
-- ST3215 Servo v2 (5):1 > SCS215 v6_7 (5):1 > MOTOR-1723_3:6  线索 motor「motor」，建议 revolute；最大圆柱半径 8.5 mm，轴向 (1.0, 0.0, 0.0)，过点 (-6.1, -144.2, 146.3)
-- ST3215 Servo v2:1 > SCS215 v6_7:1 > MOTOR-1723_3:1  线索 motor「motor」，建议 revolute；最大圆柱半径 8.5 mm，轴向 (0.0, 0.0, 1.0)，过点 (-1.3, 18.2, 33.6)
-- Bus Servo Adapter (A) v3:1 > C10:1 > C_0603 (2):1 > C_0603-7177_AF0_ASM (2):1  线索 bearing「7177」，建议 revolute；最大圆柱半径 0.1 mm，轴向 (0.0, 1.0, 0.0)，过点 (12.6, 66.2, 53.5)
-- Bus Servo Adapter (A) v3:1 > C7:1 > C_0603:1 > C_0603-7177_AF0_ASM:1  线索 bearing「7177」，建议 revolute；最大圆柱半径 0.1 mm，轴向 (0.0, 1.0, 0.0)，过点 (-15.9, 66.2, 46.7)
-- Bus Servo Adapter (A) v3:1 > C9:1 > C_0603 (1):1 > C_0603-7177_AF0_ASM (1):1  线索 bearing「7177」，建议 revolute；最大圆柱半径 0.1 mm，轴向 (0.0, 1.0, 0.0)，过点 (6.2, 66.2, 56.3)
+- Motor_holder_SO101_Base v6:1  线索 motor「motor」，建议 revolute；最大圆柱半径 8.0 mm，轴向 (0.0, 0.0, 1.0)，过点 (17.9, -49.9, 12.1)；同轴：Rotation_Pitch_SO101 v8
+- Motor_holder_SO101_Wrist v8:1  线索 motor「motor」，建议 revolute；最大圆柱半径 8.0 mm，轴向 (0.0, -1.0, 0.0)，过点 (21.9, 46.6, 141.5)；同轴：Under_arm_SO101 v12
+- ST3215 Servo v2 (1):1  线索 motor「servo」，建议 revolute；最大圆柱半径 12.8 mm，轴向 (-1.0, 0.0, 0.0)，过点 (-13.9, -38.9, 119.8)；同轴：Upper_arm_SO101 v9
+- ST3215 Servo v2 (2):1  线索 motor「servo」，建议 revolute；最大圆柱半径 12.8 mm，轴向 (-1.0, 0.0, 0.0)，过点 (-12.4, 73.6, 148.5)；同轴：Under_arm_SO101 v12
+- ST3215 Servo v2 (3):1  线索 motor「servo」，建议 revolute；最大圆柱半径 12.8 mm，轴向 (-1.0, 0.0, 0.0)，过点 (-10.3, -60.6, 152.3)；同轴：Wrist_Roll_Pitch_SO100 v15
+- ST3215 Servo v2 (4):1  线索 motor「servo」，建议 revolute；最大圆柱半径 12.8 mm，轴向 (0.0, -1.0, 0.0)，过点 (7.1, -119.0, 152.1)；同轴：Wrist_Roll_Follower_SO101 v10
+- ST3215 Servo v2 (5):1  线索 motor「servo」，建议 revolute；最大圆柱半径 12.8 mm，轴向 (1.0, 0.0, 0.0)，过点 (23.0, -145.7, 172.1)；同轴：Moving_Jaw_SO101 v3
+- ST3215 Servo v2:1  线索 motor「servo」，建议 revolute；最大圆柱半径 12.8 mm，轴向 (0.0, 0.0, 1.0)，过点 (-0.1, -7.5, 62.7)；同轴：Rotation_Pitch_SO101 v8
+- ST3215 Servo v2 (1):1 > SCS215 v6_7 (1):1 > MOTOR-1723_3:2  线索 motor「motor」，建议 revolute；最大圆柱半径 8.5 mm，轴向 (-1.0, 0.0, 0.0)，过点 (15.5, -39.6, 94.2)；同轴：ZK_122、PCB-CHAZUO_92、XG-ZIJI_16 等 4 个
+- ST3215 Servo v2 (2):1 > SCS215 v6_7 (2):1 > MOTOR-1723_3:3  线索 motor「motor」，建议 revolute；最大圆柱半径 8.5 mm，轴向 (-1.0, 0.0, 0.0)，过点 (17.2, 72.8, 123.2)；同轴：ZK_122、PCB-CHAZUO_92、XG-ZIJI_16 等 4 个
+- ST3215 Servo v2 (3):1 > SCS215 v6_7 (3):1 > MOTOR-1723_3:4  线索 motor「motor」，建议 revolute；最大圆柱半径 8.5 mm，轴向 (-1.0, 0.0, 0.0)，过点 (19.1, -35.1, 151.8)；同轴：ZK_122、PCB-CHAZUO_92、XG-ZIJI_16 等 4 个
+- ST3215 Servo v2 (4):1 > SCS215 v6_7 (4):1 > MOTOR-1723_3:5  线索 motor「motor」，建议 revolute；最大圆柱半径 8.5 mm，轴向 (0.0, -1.0, 0.0)，过点 (32.5, -89.7, 154.0)；同轴：ZK_122、PCB-CHAZUO_92、XG-ZIJI_16 等 4 个
+- ST3215 Servo v2 (5):1 > SCS215 v6_7 (5):1 > MOTOR-1723_3:6  线索 motor「motor」，建议 revolute；最大圆柱半径 8.5 mm，轴向 (1.0, 0.0, 0.0)，过点 (-6.1, -144.2, 146.3)；同轴：ZK_122、PCB-CHAZUO_92、XG-ZIJI_16 等 4 个
+- ST3215 Servo v2:1 > SCS215 v6_7:1 > MOTOR-1723_3:1  线索 motor「motor」，建议 revolute；最大圆柱半径 8.5 mm，轴向 (0.0, 0.0, 1.0)，过点 (-1.3, 18.2, 33.6)；同轴：ZK_122、PCB-CHAZUO_92、XG-ZIJI_16 等 4 个
 
 ## 候选传感器
 （没有）

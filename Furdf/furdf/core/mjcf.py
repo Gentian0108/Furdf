@@ -235,12 +235,17 @@ def joint_armature(model: RobotModel) -> dict[str, float]:
     return out
 
 
+def motor_armature(model: RobotModel) -> dict[str, float]:
+    """关节 → 电机型号给的转子惯量（kg·m²）。没写 motor 或条目里没有的不在里面。和配不配执行器无关。"""
+    return {j.name: j.motor.armature for j in model.joints if j.motor is not None and j.motor.armature is not None}
+
+
 def actuator_table(model: RobotModel, diags: Diagnostics) -> list[dict]:
     cfg = model.plan.mujoco
     if cfg.get("actuators", "auto") == "none":
         return []
     omega = 2.0 * math.pi * float(cfg.get("response_hz", 5.0))
-    arms = joint_armature(model)
+    arms, rotors = joint_armature(model), motor_armature(model)
     rows = []
     for j in model.joints:
         if j.type == "fixed" or j.mimic is not None:
@@ -251,6 +256,7 @@ def actuator_table(model: RobotModel, diags: Diagnostics) -> list[dict]:
         (inertia, gravity), source = joint_load(model, j.name), "inertia"
         coupled = _coupled(model, j.name)
         inertia += sum(k * k * arms.get(n, 0.0) for n, k in coupled)      # 补的 armature 也要靠执行器带，增益按补完的惯量算
+        inertia += rotors.get(j.name, 0.0)      # 转子惯量同理；只有主动关节能写 motor
         floored = inertia < floor
         if floored:
             inertia, source = floor, "floor"
@@ -269,12 +275,17 @@ def actuator_table(model: RobotModel, diags: Diagnostics) -> list[dict]:
         if floored and (("kv" not in ov) if kind == "velocity" else True):
             diags.warn("W904", f"joint[{j.name}]", f"关节 {j.name} 带动的{'转动惯量' if rot else '质量'}几乎为 0，执行器参数用了下限 {floor:g}",
                        "给关节下面的零件配质量（[[mass]] 或 total_mass），或在 [[mujoco.actuator]] 里直接写 kp / kv")
-        rows.append({"joint": j.name, "kind": kind, "kp": kp, "kv": kv, "source": source,
-                     "ctrlrange": None if kind == "velocity" or lim is None else
-                     [float(_ang(lim.lower)) if rot else float(_len(lim.lower)), float(_ang(lim.upper)) if rot else float(_len(lim.upper))],
-                     "forcerange": None if lim is None or (lim.placeholder and lim.effort == PLACEHOLDER_EFFORT) else [-float(lim.effort), float(lim.effort)]})
+        ctrlrange = None if kind == "velocity" or lim is None else \
+            [float(_ang(lim.lower)) if rot else float(_len(lim.lower)), float(_ang(lim.upper)) if rot else float(_len(lim.upper))]
+        forcerange = None if lim is None or (lim.placeholder and lim.effort == PLACEHOLDER_EFFORT) else [-float(lim.effort), float(lim.effort)]
+        if kind == "velocity" and j.motor is not None:      # continuous 的 limit 是 None，数只在 motor 上
+            top = float(_ang(j.motor.velocity))
+            ctrlrange, forcerange = [-top, top], [-float(j.motor.effort), float(j.motor.effort)]
+        rows.append({"joint": j.name, "kind": kind, "kp": kp, "kv": kv, "source": source, "ctrlrange": ctrlrange, "forcerange": forcerange})
         if j.name in arms:
             rows[-1]["armature"] = {n: arms[n] for n, _ in coupled if n in arms}
+        if j.name in rotors:
+            rows[-1]["motor_armature"] = rotors[j.name]
     return rows
 
 
@@ -399,7 +410,10 @@ def mjcf_text(model: RobotModel, diags: Diagnostics, obj_links: Collection[str] 
             out += "".join(f'    <mesh name={_q(piece_name(n, i))} file={_q(piece_file(n, i))}/>\n' for n in meshed for i in range(pieces.get(n, 0)))
         out += "  </asset>\n"
     mins = set(min_mass_links(model))
-    out += "  <worldbody>\n" + _body(model, links[model.root], None, kids, links, mins, base_kind(model)[0] == "free", diags, 2, pieces, joint_armature(model)) + "  </worldbody>\n"
+    arms = joint_armature(model)
+    for name, v in motor_armature(model).items():      # 关节上写的 armature = mimic 补偿 + 转子惯量
+        arms[name] = arms.get(name, 0.0) + v
+    out += "  <worldbody>\n" + _body(model, links[model.root], None, kids, links, mins, base_kind(model)[0] == "free", diags, 2, pieces, arms) + "  </worldbody>\n"
     ex = contact_excludes(model)
     if ex:
         out += "  <contact>\n" + "".join(f"    <exclude body1={_q(a)} body2={_q(b)}/>\n" for a, b in ex) + "  </contact>\n"

@@ -9,6 +9,7 @@ Furdf 里每一种「写法」都是一个小模块，加一种新的就是加�
 | 新关节类型 | `Furdf/furdf/core/kinds/joint_types.py` | 声明类型并登记；预览里怎么转、怎么动，加到 `Furdf/furdf/blender/preview.py` |
 | 新地面取法（`base.ground` 的新值） | `Furdf/furdf/core/kinds/grounds.py` | 声明新写法并登记 |
 | 新传感器 | `Furdf/sensors/` | 加一个 TOML 条目，格式照已有的那个；不用写代码 |
+| 新电机 | `Furdf/motors/` | 加一个 TOML 条目，写法见使用说明的「本地电机库」；不用写代码 |
 | 新输出（流程里多一个产物） | `Furdf/furdf/core/pipeline.py` | 只在核心层（不用 Blender）里做的步骤：在这里登记一个 `Step`，并把步骤名加进同一个文件里的 `STEP_ORDER`（放在它该跑的位置）；`Furdf/furdf/core/report.py` 里也有一份自己的步骤顺序（`STEP_ORDER`，因为不能 import pipeline），要同步改。`run_pipeline` 和 `--until` 只认 `STEP_ORDER` 里的名字，只登记不加就永远不会运行。要用 Blender 的步骤看下一行 |
 | 新的 Blender 步骤 | `Furdf/furdf/blender/steps.py` | 在这里登记；步骤本身放 `Furdf/furdf/blender/` 下新建一个文件。还要把步骤名加进 `Furdf/furdf/core/pipeline.py` 的 `STEP_ORDER`（放在该跑的位置）和 `BLENDER_STEPS`，并同步改 `Furdf/furdf/core/report.py` 里自己那份 `STEP_ORDER`，否则不会运行 |
 | 新线索词（零件名里出现什么词就列为候选关节轴） | `Furdf/spec/joint_clues.toml` | 往里加一条 `[[clue]]`：`kind`、`suggest`、`words`、`patterns`。只有数字、最后两位是内径代号的轴承型号（6204）写进 `bore_patterns`：零件上有直径不小于内径的圆柱面才算，免得把 ISO 7045 螺丝当成轴承 |

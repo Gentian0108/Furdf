@@ -39,6 +39,20 @@ class LinkModel:
 
 
 @dataclass
+class MotorUse:
+    """关节用的电机型号；要用的数全带在这里，后面的步骤不再读型号库。"""
+    model: str
+    status: str
+    effort: float                   # 最终用的值，N·m
+    velocity: float                 # 最终用的值，rad/s
+    effort_from: str                # "motor" | "limit"（手写的优先）
+    velocity_from: str
+    armature: float | None          # kg·m²
+    source: str
+    armature_source: str | None
+
+
+@dataclass
 class JointModel:
     name: str
     type: str
@@ -51,6 +65,7 @@ class JointModel:
     zero_offset: float
     calibrated: bool
     notes: dict  # 键：direction、origin、off_axis_mm、axis_anchor、origin_anchor（只给报告看）
+    motor: MotorUse | None = None
 
 
 @dataclass
@@ -140,13 +155,15 @@ def _joint(j: JointModel) -> dict:
             "limit": _opt(j.limit, lambda m: {"lower": m.lower, "upper": m.upper, "effort": m.effort, "velocity": m.velocity,
                                               "placeholder": m.placeholder}),
             "mimic": _opt(j.mimic, lambda m: {"joint": m.joint, "multiplier": m.multiplier, "offset": m.offset}),
-            "zero_offset": j.zero_offset, "calibrated": j.calibrated, "notes": j.notes}
+            "zero_offset": j.zero_offset, "calibrated": j.calibrated, "notes": j.notes,
+            "motor": _opt(j.motor, asdict)}
 
 
 def _unjoint(d: dict) -> JointModel:
     return JointModel(d["name"], d["type"], d["parent"], d["child"], _unframe(d["origin"]), _opt(d["axis"], tuple),
                       _opt(d["limit"], lambda m: Limit(m["lower"], m["upper"], m["effort"], m["velocity"], m["placeholder"])),
-                      _opt(d["mimic"], lambda m: Mimic(m["joint"], m["multiplier"], m["offset"])), d["zero_offset"], d["calibrated"], d["notes"])
+                      _opt(d["mimic"], lambda m: Mimic(m["joint"], m["multiplier"], m["offset"])), d["zero_offset"], d["calibrated"], d["notes"],
+                      _opt(d.get("motor"), lambda m: MotorUse(**m)))
 
 
 def _plan(p: BuildPlan) -> dict:

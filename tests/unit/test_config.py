@@ -431,3 +431,49 @@ def test_mujoco_reserved_sensor_name_world_is_e105(tmp_path):
     c, d = cfg(tmp_path, MINI + LINK + '[[sensor]]\nname = "world"\ntype = "imu"\npart = "x"\n')
     assert ("E105", "sensor[world].name") in [(i.code, i.where) for i in d.items], d.format_text()
 
+
+
+def test_motor_key_and_which_limit_values_were_written(tmp_path):
+    text = MINI + '''[base]
+link = "base_link"
+[[link]]
+name = "base_link"
+[[link]]
+name = "a"
+[[link]]
+name = "b"
+[[link]]
+name = "c"
+[[joint]]
+name = "j1"
+type = "revolute"
+parent = "base_link"
+child = "a"
+axis = "+Z"
+motor = "test_servo"
+limit = { lower_deg = -10, upper_deg = 10, velocity_rad_s = 1 }
+[[joint]]
+name = "j2"
+type = "continuous"
+parent = "base_link"
+child = "b"
+axis = "+Z"
+motor = "test_servo"
+[[joint]]
+name = "j3"
+type = "revolute"
+parent = "base_link"
+child = "c"
+axis = "+Z"
+limit = { lower_deg = -10, upper_deg = 10, effort = 3 }
+'''
+    c, d = cfg(tmp_path, text)
+    assert c is not None, d.format_text()
+    assert [(j.motor, j.limit_written) for j in c.joints] == [("test_servo", ("velocity",)), ("test_servo", ()), (None, ("effort",))]
+    assert [i.where for i in d.items if i.code == "W702"] == ["joint[j3].limit"]
+
+
+@pytest.mark.parametrize("value", ['"fine"', "true", "1.5"])
+def test_coacd_threshold_wrong_type_reports_once(tmp_path, value):
+    c, d = cfg(tmp_path, MINI + LINK + f'[mujoco]\ncoacd_threshold = {value}\n')
+    assert [(i.code, i.where) for i in d.items] == [("E111", "mujoco.coacd_threshold")], d.format_text()

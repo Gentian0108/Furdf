@@ -1,9 +1,11 @@
+import re
 from dataclasses import replace
 from pathlib import Path
 import pytest
 from fakes.scenes.builder import SceneBuilder, box, cyl
-from furdf.core import fill
+from furdf.core import fill, structure as structmod
 from furdf.core.diag import Diagnostics
+from furdf.core.motor_lib import MotorEntry
 from furdf.core.sensor_lib import SensorEntry, load_library
 from furdf.core.structure import Structure
 from helpers.tools import TOOL, load_tool
@@ -124,12 +126,21 @@ def _flat_scene(n) -> Structure:
     return b.build()
 
 
-def _fixed_len(lib):
-    return len(fill.prompt_pack(_flat_scene(0), TOOL, lib, fill.PROMPT_MAX_CHARS))
+# 假的电机库：12 个条目，名字和内置条目一样长，给以后添条目留出余量
+MOTOR_NAMES = ("sts3215_7v4", "sts3215_12v", "xl330_w88", "dm_j4310_24v", "go_m8010_6", "xl330_m288_5v", "xl330_m077_5v", "xl430_w250_11v1", "xl430_w250_12v",
+               "sts3215_19v5", "xl430_w350_9v", "dm_j6006_x_24v")
+
+
+def _motors(status="verified"):
+    return {n: MotorEntry(n, status, 987.25, 654.5, "出处甲", 0.028, "出处乙", Path(f"{n}.toml")) for n in MOTOR_NAMES}
+
+
+def _fixed_len(lib, motors=None):
+    return len(fill.prompt_pack(_flat_scene(0), TOOL, lib, fill.PROMPT_MAX_CHARS, motors))
 
 
 def test_fixed_part_leaves_half_the_budget_for_the_part_list():
-    assert _fixed_len(load_library(TOOL / "sensors", None, Diagnostics())) <= fill.PROMPT_MAX_CHARS // 2
+    assert _fixed_len(load_library(TOOL / "sensors", None, Diagnostics()), _motors()) <= fill.PROMPT_MAX_CHARS // 2
 
 
 def test_three_thousand_distinct_parts_fit_and_rules_survive():
@@ -141,3 +152,138 @@ def test_three_thousand_distinct_parts_fit_and_rules_survive():
         pack = fill.prompt_pack(big, TOOL, lib, limit)
         assert len(pack) <= limit, limit
         assert [ln for ln in kept if ln not in pack] == [] and "TODO" in pack, limit
+
+
+def test_motor_library_is_one_line_of_names():
+    motors = _motors()
+    motors["sts3215_12v"] = replace(motors["sts3215_12v"], status="unverified")
+    text = fill.format_text(TOOL, {}, motors)
+    line = text.split("\n## 电机库\n\n")[1].strip()
+    assert "\n" not in line and "`sts3215_12v`（没核实）、" in line and "`sts3215_7v4`、" in line
+    assert [n for n in MOTOR_NAMES if f"`{n}`" not in line] == [] and line.count("没核实") == 1
+    assert not re.search(r"\d", re.sub(r"`[^`]*`", "", line)) and "987.25" not in text and "出处甲" not in text      # 只列名字，不列数字
+    assert line in fill.prompt_pack(_flat_scene(0), TOOL, {}, fill.PROMPT_MAX_CHARS, motors)
+
+
+def test_empty_motor_library_says_so():
+    for text in (fill.format_text(TOOL, {}), fill.format_text(TOOL, {}, {})):
+        assert text.endswith("\n## 电机库\n\n（没有条目）\n")
+        assert text.index("\n## 传感器库\n") < text.index("\n## 电机库\n")
+
+
+# ---------------------------------------------------------------- 同轴提示
+
+SERVO_LINE = "- Servo:1  线索 motor「servo」，建议 revolute；最大圆柱半径 10.0 mm，轴向 (0.0, 0.0, 1.0)，过点 (0.0, 0.0, 0.0)"
+
+
+def _servo(bodies=None):
+    """一个在原点的候选：圆柱 z 从 -10 到 10，最小边长 20。"""
+    b = SceneBuilder("x")
+    b.place(b.component("Servo", [cyl(10, 20)] if bodies is None else bodies), index=1)
+    return b
+
+
+def _put(b, name, radius=10, height=10, xyz=(0, 0, 20), **kw):
+    return b.place(b.component(name, [cyl(radius, height)]), xyz=xyz, **kw)
+
+
+def _servo_line(b):
+    lines = fill.structure_text(b.build(), None, None, fill.load_clues(TOOL), {}).splitlines()
+    return next(l for l in lines if l.startswith("- Servo:1"))
+
+
+def test_coaxial_part_is_named():
+    b = _servo(); _put(b, "Arm")                                       # Arm 占 15～25，和候选隔 5 mm
+    assert _servo_line(b) == SERVO_LINE + "；同轴：Arm"
+    assert SERVO_LINE + "；同轴：Arm\n" in fill.prompt_pack(b.build(), TOOL, {}, fill.PROMPT_MAX_CHARS)
+
+
+@pytest.mark.parametrize("kw, listed", [
+    ({"rpy_deg": (1.5, 0, 0)}, True), ({"rpy_deg": (3, 0, 0)}, False), ({"rpy_deg": (180, 0, 0)}, True),
+    ({"xyz": (0.4, 0, 20)}, True), ({"xyz": (0.8, 0, 20)}, False),
+    ({"xyz": (0, 0, 30)}, True), ({"xyz": (0, 0, 40)}, False), ({"xyz": (0, 0, -30)}, True), ({"xyz": (0, 0, -40)}, False)])
+def test_coaxial_limits(kw, listed):
+    b = _servo(); _put(b, "Arm", **kw)
+    assert _servo_line(b) == SERVO_LINE + ("；同轴：Arm" if listed else "")
+
+
+def test_own_children_and_parents_are_not_listed():
+    b = SceneBuilder("x")
+    module = b.place(b.component("Module", [cyl(10, 10, center=(0, 0, 20))]), index=1)
+    servo = b.place(b.component("Servo"), parent=module, index=1)
+    _put(b, "Inner", 10, 20, (0, 0, 0), parent=servo)                  # 候选的最大圆柱就在内部零件上
+    _put(b, "Horn", parent=module)                                     # 同一装配里的兄弟零件照算
+    s = b.build()
+    got = fill.coaxial_units(s, fill.joint_candidates(s, fill.load_clues(TOOL)))
+    assert got == {servo: ["Horn"]}
+
+
+def test_parts_of_one_subassembly_merge_into_its_name():
+    b = _servo()
+    arm = b.place(b.component("Arm"), index=1)
+    _put(b, "Plate", parent=arm); _put(b, "Cover", parent=arm, xyz=(0, 0, -20))
+    assert _servo_line(b) == SERVO_LINE + "；同轴：Arm"
+
+
+def test_coaxial_parts_are_merged_before_the_size_filter():
+    b = _servo()
+    arm = b.place(b.component("Arm"), index=1)
+    _put(b, "Pin", 3, 4, (0, 0, 16), parent=arm); _put(b, "Cap", 3, 4, (0, 0, 24), parent=arm)    # 各自最大 6 < 10，合起来高 12
+    assert _servo_line(b) == SERVO_LINE + "；同轴：Arm"
+
+
+@pytest.mark.parametrize("ratio, listed", [(0.4, False), (0.6, True)])
+def test_small_parts_are_dropped(ratio, listed):
+    b = _servo(); _put(b, "Washer", radius=20 * ratio / 2, height=2)    # 最大边长 = ratio × 候选最小边长
+    assert _servo_line(b) == SERVO_LINE + ("；同轴：Washer" if listed else "")
+
+
+def test_order_and_cap():
+    b = _servo()
+    for name, radius in (("B", 7), ("E", 10), ("A", 6), ("D", 9), ("C", 8)):
+        _put(b, name, radius)
+    assert _servo_line(b) == SERVO_LINE + "；同轴：E、D、C 等 5 个"
+    b = _servo()
+    washer = b.component("Washer", [cyl(6, 10)])
+    b.place(washer, xyz=(0, 0, 20), index=1); _put(b, "Arm", 10); b.place(washer, xyz=(0, 0, -20), index=2); _put(b, "Horn", 8)
+    assert _servo_line(b) == SERVO_LINE + "；同轴：Washer、Arm、Horn"        # 两个 Washer 面积合起来最大，只写一次、只算 1 个
+    b = _servo(); _put(b, "Second", 8); _put(b, "First", 8)
+    assert _servo_line(b) == SERVO_LINE + "；同轴：Second、First"            # 面积相等按实例编号
+
+
+def test_unnamed_parts_are_counted():
+    b = _servo(); _put(b, "Component3"); _put(b, "零部件12 (1)")
+    assert _servo_line(b) == SERVO_LINE + "；同轴：2 个没起名的零件"
+    b = _servo(); _put(b, "组件 4", 10); _put(b, "Arm", 8); _put(b, "实体2", 6); _put(b, "Component holder", 7)
+    assert _servo_line(b) == SERVO_LINE + "；同轴：Arm、Component holder 等 4 个"
+
+
+def test_no_coaxial_no_suffix():
+    b = _servo(); _put(b, "Arm", xyz=(30, 0, 20))
+    assert _servo_line(b) == SERVO_LINE
+
+
+def test_candidate_without_cylinder_has_no_suffix():
+    b = _servo([box((20, 20, 20))]); _put(b, "Arm")
+    assert _servo_line(b) == "- Servo:1  线索 motor「servo」，建议 revolute；没有圆柱面"
+
+
+def test_so101_hints():
+    s = structmod.load(TOOL.parent / "examples" / "arm" / "structure.json")
+    joints = fill.joint_candidates(s, fill.load_clues(TOOL))
+    units = fill.coaxial_units(s, joints)
+    plain, hinted = fill._joint_lines(joints), fill._joint_lines(joints, units)
+    assert [l.split("；同轴：")[0] for l in hinted] == plain
+    line = {c["path"][-1]: l for c, l in zip(joints, hinted)}
+    for n, part in enumerate(["Rotation_Pitch_SO101 v8", "Upper_arm_SO101 v9", "Under_arm_SO101 v12", "Wrist_Roll_Pitch_SO100 v15",
+                              "Wrist_Roll_Follower_SO101 v10", "Moving_Jaw_SO101 v3"]):
+        servo = "ST3215 Servo v2" + (f" ({n})" if n else "") + ":1"
+        assert part in line[servo].split("；同轴：")[1], servo
+    for c in joints:
+        inside = {s.comp_name(i) for i in s.descendants(c["instance"], include_self=False)}
+        assert inside.isdisjoint(units.get(c["instance"], [])), c["path"]
+
+
+def test_reducer_word_in_chinese():
+    b = SceneBuilder("x"); b.place(b.component("减速箱总成"), index=1)
+    assert [(c["kind"], c["word"]) for c in fill.joint_candidates(b.build(), fill.load_clues(TOOL))] == [("reducer", "减速箱")]

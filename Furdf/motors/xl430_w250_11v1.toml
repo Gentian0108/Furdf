@@ -1,0 +1,6 @@
+# Dynamixel XL430-W250-T，11.1 V
+name = "xl430_w250_11v1"
+status = "verified"
+effort = 1.4           # 堵转
+velocity_deg_s = 342   # 空载 57 rpm
+source = "ROBOTIS e-Manual XL430-W250-T 的 Specifications 表（2026-12-23 查看），https://emanual.robotis.com/docs/en/dxl/x/xl430-w250/"

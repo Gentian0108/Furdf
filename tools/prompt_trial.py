@@ -15,7 +15,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "Furdf"))
 
 import furdf.core.kinds  # noqa: E402,F401  登记全部写法
-from furdf.core import config, fill, resolve, sensor_lib, structure  # noqa: E402
+from furdf.core import config, fill, motor_lib, resolve, sensor_lib, structure  # noqa: E402
 from furdf.core.diag import Diagnostics  # noqa: E402
 from furdf.core.structure import Component, Document, Instance, Structure  # noqa: E402
 
@@ -53,7 +53,8 @@ def extract_toml(reply: str) -> str:
     return joined + "\n" if closed and body else joined
 
 
-def evaluate(reply: str, structure: Structure, tool_dir: Path, local_sensors: Path | None = None) -> dict:
+def evaluate(reply: str, structure: Structure, tool_dir: Path, local_sensors: Path | None = None,
+             local_motors: Path | None = None) -> dict:
     lines = reply.replace("\r\n", "\n").split("\n")
     truncated = sum(1 for ln in lines if ln.strip().startswith(FENCE)) % 2 == 1
     toml_text = extract_toml(reply)
@@ -66,7 +67,8 @@ def evaluate(reply: str, structure: Structure, tool_dir: Path, local_sensors: Pa
         toml_ok = "E102" not in diags.codes()
         if cfg is not None and not diags.has_errors:
             library = sensor_lib.load_library(Path(tool_dir) / "sensors", local_sensors, diags)
-            resolve.resolve_plan(cfg, structure, library, [], diags)
+            motors = motor_lib.load_motors(Path(tool_dir) / "motors", local_motors, diags)
+            resolve.resolve_plan(cfg, structure, library, [], diags, motors)
     codes = dict(Counter(diags.codes()))
     errors = sum(1 for i in diags.items if i.level.name == "ERROR")
     return {"toml_ok": toml_ok, "truncated": truncated, "codes": codes,
@@ -95,18 +97,19 @@ def final_limit(passed: dict[str, int | None]) -> tuple[int | None, list[str]]:
     return (min(ok) if ok else None), [k for k, v in passed.items() if v is None]
 
 
-def _load(work: Path) -> tuple[Structure, dict]:
+def _load(work: Path) -> tuple[Structure, dict, dict]:
     s = structure.load(work / "cache" / "structure.json")
     local = work / "sensors"
-    return s, sensor_lib.load_library(TOOL_DIR / "sensors", local if local.is_dir() else None, Diagnostics())
+    library = sensor_lib.load_library(TOOL_DIR / "sensors", local if local.is_dir() else None, Diagnostics())
+    return s, library, motor_lib.load_motors(TOOL_DIR / "motors", work / "motors", Diagnostics())
 
 
-def _fixed_len(library: dict) -> int:
+def _fixed_len(library: dict, motors: dict) -> int:
     """零件清单为空时提示词包的长度。"""
     ident = (1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
     root = Instance(0, None, "root", "root", (), ident, False, True, True)
     empty = Structure(Document("", True, False, None, None, ""), {"root": Component("root", "root", "", "root", ())}, [root])
-    return len(fill.prompt_pack(empty, TOOL_DIR, library, fill.PROMPT_MAX_CHARS))
+    return len(fill.prompt_pack(empty, TOOL_DIR, library, fill.PROMPT_MAX_CHARS, motors))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -125,18 +128,19 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     work = Path(args.work).expanduser().resolve() if args.cmd != "fixed" else None
     if args.cmd == "fixed":
-        f = _fixed_len(sensor_lib.load_library(TOOL_DIR / "sensors", None, Diagnostics()))
+        f = _fixed_len(sensor_lib.load_library(TOOL_DIR / "sensors", None, Diagnostics()),
+                       motor_lib.load_motors(TOOL_DIR / "motors", None, Diagnostics()))
         print(f"固定部分 {f} 字符；候选上限 {candidate_limits(f)}")
         return 0
-    s, library = _load(work)
+    s, library, motors = _load(work)
     if args.cmd == "make":
-        text = fill.prompt_pack(s, TOOL_DIR, library, args.limit)
+        text = fill.prompt_pack(s, TOOL_DIR, library, args.limit, motors)
         Path(args.out).write_text(text, encoding="utf-8", newline="\n")
         print(f"提示词包 {len(text)} 字符（上限 {args.limit}）→ {args.out}")
     else:
         reply = Path(args.reply).read_text(encoding="utf-8")
         local = work / "sensors"
-        result = evaluate(reply, s, TOOL_DIR, local if local.is_dir() else None)
+        result = evaluate(reply, s, TOOL_DIR, local if local.is_dir() else None, work / "motors")
         print(json.dumps(result, ensure_ascii=False, indent=2))
         print("verdict:", verdict(not args.rejected, result))
     return 0

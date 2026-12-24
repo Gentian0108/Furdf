@@ -8,6 +8,7 @@ from fakes.scenes.extra import write_extra
 from furdf.core import urdf, vec
 from furdf.core.vec import Frame
 from helpers.blender_run import run_furdf, run_in_blender
+from helpers.build import write_motor
 from helpers.outputs import shift_urdf
 
 
@@ -53,6 +54,20 @@ def test_every_scene_passes(tmp_path, scene):
     assert [p["name"] for p in out["poses"]] in (["zero"], ["zero", "cad", "a", "b"])
     assert max(p["max_pos_mm"] for p in out["poses"]) < 0.01 and max(p["max_ang_deg"] for p in out["poses"]) < 0.01
     assert out["mesh_max_mm"] < 0.01 and out["cad_pose_mesh_max_mm"] < 0.01 and out["problems"] == []
+
+
+def test_wheel_with_motor_is_sampled_off_zero(tmp_path):   # 带型号的轮子走完整条流水线（含 URDF 和 MJCF 的结构比对 E901）
+    cfg = library.write_work("wheeled", tmp_path)
+    write_motor(tmp_path)
+    text = cfg.read_text(encoding="utf-8")
+    assert text.count('name = "wheel_1_joint"\n') == 1
+    cfg.write_text(text.replace('name = "wheel_1_joint"\n', 'name = "wheel_1_joint"\nmotor = "test_servo"\n'), encoding="utf-8")
+    r = build(cfg)
+    assert r.returncode == 0, r.stdout[-3000:]
+    out = fk(tmp_path)
+    poses = {p["name"]: p["q"] for p in out["poses"]}
+    assert out["ok"] is True and abs(poses["a"]["wheel_1_joint"]) > 0.1 and abs(poses["b"]["wheel_1_joint"]) > 0.1
+    assert 'effort="2.94"' in (tmp_path / "wheeled.urdf").read_text(encoding="utf-8")
 
 
 def test_cad_pose_check_uses_zero_offset(tmp_path):

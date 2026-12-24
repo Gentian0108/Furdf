@@ -1,0 +1,8 @@
+# 飞特 STS3215 7.4 V 版（ST-3215-C001），减速比 1/345。接 6 V 时只有 16.5 kg·cm、42 rpm
+name = "sts3215_7v4"
+status = "verified"
+effort = 1.91          # 堵转 19.5 kg·cm，7.4 V
+velocity_deg_s = 312   # 空载 52 rpm（0.192 s/60°），7.4 V
+source = "飞特 STS3215 产品规格书 A/0（2020-04-10）第 3 页，PDF 在产品页下载：https://www.feetechrc.com/74v-19-kgcm-plastic-case-metal-tooth-magnetic-code-double-axis-ttl-series-steering-gear"
+armature_kg_m2 = 0.028
+armature_source = "沿用 12 V 版的值，两版减速比相同（规格书第 4 页）：MuJoCo Menagerie 的 robotstudio_so101 仿真模型（Apache-2.0，第三方调出来的值，不是厂家数据）"

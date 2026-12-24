@@ -203,7 +203,7 @@ def test_compare_inertia_when_our_urdf_has_no_inertial_says_so(tmp_path, capsys)
     ours.write_text(re.sub(r"<inertial>.*?</inertial>", "", ours.read_text(encoding="utf-8"), flags=re.S), encoding="utf-8")
     capsys.readouterr(); assert cli.main(["compare", str(ref)] + c) == 1
     out = capsys.readouterr().out
-    assert "E711" in out and "一个 <inertial> 都没有" in out and "重新生成结构清单" in out and "改成和参考" not in out
+    assert "E711" in out and "一个 <inertial> 都没有" in out and "否（只生成填写材料）" in out and "改成和参考" not in out
 
 def test_compare_inertia_anchor_cancels_a_reference_offset(tmp_path, capsys):
     cfg, ours, _truth = _built_arm(tmp_path); c = ["--config", str(cfg), "--mode", "inertia"]

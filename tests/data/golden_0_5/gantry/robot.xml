@@ -1,0 +1,39 @@
+<mujoco model="gantry">
+  <compiler angle="radian" eulerseq="XYZ" meshdir="meshes" autolimits="true"/>
+  <option integrator="implicitfast" cone="elliptic" impratio="10"/>
+  <asset>
+    <mesh name="base_link" file="base_link.stl"/>
+    <mesh name="x_link" file="x_link.stl"/>
+    <mesh name="y_link" file="y_link.stl"/>
+    <mesh name="z_link" file="z_link.stl"/>
+  </asset>
+  <worldbody>
+    <body name="base_link" pos="0 0 0">
+      <inertial pos="0.000000 0.000000 0.010000" mass="37.68" fullinertia="0.503656 1.13166 1.6328 0 0 0"/>
+      <geom type="mesh" mesh="base_link" rgba="0.35 0.35 0.38 1" pos="0.000000 0.000000 0.000000" euler="0.00000000 0.00000000 0.00000000" contype="0" conaffinity="0" group="2"/>
+      <body name="x_link" pos="0.100000 0.000000 0.200000" euler="0.00000000 0.00000000 0.00000000">
+        <joint name="x_joint" type="slide" axis="1.00000000 0.00000000 0.00000000" range="0.000000 0.500000"/>
+        <inertial pos="-0.100000 0.000000 0.000000" mass="5.024" fullinertia="0.0676565 0.00133973 0.0676565 0 0 0"/>
+        <geom type="mesh" mesh="x_link" rgba="0.55 0.45 0.85 1" pos="-0.200000 0.000000 -0.200000" euler="0.00000000 0.00000000 0.00000000" contype="0" conaffinity="0" group="2"/>
+        <body name="y_link" pos="-0.100000 0.050000 0.000000" euler="0.00000000 0.00000000 0.00000000">
+          <joint name="y_joint" type="slide" axis="0.00000000 1.00000000 0.00000000" range="-0.150000 0.150000"/>
+          <inertial pos="0.000000 0.000000 0.000000" mass="1.6956" fullinertia="0.00101736 0.00101736 0.00101736 0 0 0"/>
+          <geom type="mesh" mesh="y_link" rgba="0.1 0.7 0.5 1" pos="-0.100000 -0.050000 -0.200000" euler="0.00000000 0.00000000 0.00000000" contype="0" conaffinity="0" group="2"/>
+          <body name="z_link" pos="0.000000 0.000000 -0.060000" euler="0.00000000 0.00000000 0.00000000">
+            <joint name="z_joint" type="slide" axis="0.00000000 0.00000000 -1.00000000" range="0.000000 0.100000"/>
+            <inertial pos="0.000000 0.000000 0.000000" mass="0.295938" fullinertia="0.000362524 0.000362524 1.47969e-05 0 0 0"/>
+            <geom type="mesh" mesh="z_link" rgba="0.9 0.55 0.15 1" pos="-0.100000 -0.050000 -0.140000" euler="0.00000000 0.00000000 0.00000000" contype="0" conaffinity="0" group="2"/>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <contact>
+    <exclude body1="base_link" body2="x_link"/>
+  </contact>
+  <actuator>
+    <position name="x_joint" joint="x_joint" kp="68822.4" kv="1389.71" ctrlrange="0 0.5" forcerange="-200 200"/>
+    <position name="y_joint" joint="y_joint" kp="19537" kv="394.506" ctrlrange="-0.15 0.15" forcerange="-100 100"/>
+    <position name="z_joint" joint="z_joint" kp="2903.15" kv="58.6226" ctrlrange="0 0.1" forcerange="-100 100"/>
+  </actuator>
+</mujoco>

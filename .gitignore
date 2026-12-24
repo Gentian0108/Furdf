@@ -14,3 +14,4 @@ examples/*/config_template.toml
 examples/*/rerun.command
 examples/*/rerun.bat
 Furdf/.vscode/
+so101-example/

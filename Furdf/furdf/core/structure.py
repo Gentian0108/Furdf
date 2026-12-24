@@ -317,7 +317,7 @@ def loads(data: dict) -> Structure:
     try:
         if data["format"] != "furdf.structure" or data["version"] != VERSION:
             raise fail("E701", "", f"结构清单的格式或版本不符：要 furdf.structure 版本 {VERSION}，实际是 {data['format']} 版本 {data['version']}",
-                       "在 Fusion 里重新生成结构清单（结构清单升级到版本 2，多了质量和惯量）")
+                       "在 Fusion 里重新运行 Furdf，选「否（只生成填写材料）」（结构清单升级到版本 2，多了质量和惯量）")
         doc = data["document"]
         physics = doc["physics"]
         document = Document(doc["name"], doc["saved"], doc["dirty"], doc["data_id"], doc["version_number"], doc["fingerprint"],
@@ -341,7 +341,7 @@ def loads(data: dict) -> Structure:
             raise KeyError("instances")
         return Structure(document, comps, insts)
     except (KeyError, TypeError, IndexError, ValueError, AttributeError) as e:
-        raise fail("E701", "", f"结构清单的内容不完整或格式不对：{e!r}", "在 Fusion 里重新生成结构清单") from None
+        raise fail("E701", "", f"结构清单的内容不完整或格式不对：{e!r}", "在 Fusion 里重新运行 Furdf，选「否（只生成填写材料）」") from None
 
 
 def dumps(s: Structure) -> dict:
@@ -367,7 +367,7 @@ def load(path: Path) -> Structure:
     try:
         text = Path(path).read_text(encoding="utf-8")
     except FileNotFoundError:
-        raise fail("E702", "", f"找不到结构清单：{path}", "先在 Fusion 里运行工具，选「生成结构清单」") from None
+        raise fail("E702", "", f"找不到结构清单：{path}", "先在 Fusion 里运行 Furdf，选「否（只生成填写材料）」") from None
     except UnicodeDecodeError:
         raise fail("E701", "", f"结构清单不是 UTF-8：{path}") from None
     except OSError as e:

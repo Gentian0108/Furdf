@@ -14,7 +14,7 @@ from furdf.core.model import BuildPlan, MeshRef
 from furdf.core.pipeline import BuildContext
 from furdf.core.vec import Vec
 
-_HINT = "回 Fusion 里重新运行「导出网格」"
+_HINT = "回 Fusion 里重新运行 Furdf，选「是（导出并构建）」"
 _STL_VERTS = np.dtype([("n", "<f4", (3,)), ("v", "<f4", (3, 3)), ("a", "<u2")])
 _GRAY = (0.7, 0.7, 0.7, 1.0)
 

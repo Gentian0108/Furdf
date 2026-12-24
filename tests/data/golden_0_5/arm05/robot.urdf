@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<robot name="so101">
+  <link name="base">
+    <inertial>
+      <origin xyz="0.021499 0.011495 0.065591" rpy="0 0 0"/>
+      <mass value="0.307382"/>
+      <inertia ixx="0.000387607" ixy="-3.19281e-07" ixz="-6.16468e-06" iyy="0.000277103" iyz="-3.67631e-05" izz="0.000364749"/>
+    </inertial>
+  </link>
+  <link name="shoulder">
+    <inertial>
+      <origin xyz="-0.000343 -0.031219 0.003989" rpy="0 0 0"/>
+      <mass value="0.157423"/>
+      <inertia ixx="0.00016031" ixy="6.35999e-08" ixz="-1.9354e-06" iyy="0.000160188" iyz="5.89283e-06" izz="4.27357e-05"/>
+    </inertial>
+  </link>
+  <link name="upper_arm">
+    <inertial>
+      <origin xyz="-0.001727 -0.072222 -0.004030" rpy="0 0 0"/>
+      <mass value="0.21195"/>
+      <inertia ixx="0.00035207" ixy="-5.64894e-06" ixz="-1.62414e-07" iyy="9.73e-05" iyz="-3.53605e-05" izz="0.000395142"/>
+    </inertial>
+  </link>
+  <link name="lower_arm">
+    <inertial>
+      <origin xyz="-0.002490 -0.077271 0.001537" rpy="0 0 0"/>
+      <mass value="0.19788"/>
+      <inertia ixx="0.000346402" ixy="-3.95623e-06" ixz="9.56285e-07" iyy="7.10784e-05" iyz="1.3676e-05" izz="0.000392965"/>
+    </inertial>
+  </link>
+  <link name="wrist">
+    <inertial>
+      <origin xyz="-0.003141 -0.034983 0.000314" rpy="0 0 0"/>
+      <mass value="0.111118"/>
+      <inertia ixx="4.86957e-05" ixy="3.13893e-06" ixz="1.11512e-06" iyy="4.3419e-05" iyz="1.01215e-06" izz="7.81182e-05"/>
+    </inertial>
+  </link>
+  <link name="gripper">
+    <inertial>
+      <origin xyz="0.001161 0.025496 -0.003530" rpy="0 0 0"/>
+      <mass value="0.131859"/>
+      <inertia ixx="8.2298e-05" ixy="-7.34847e-07" ixz="-1.56322e-06" iyy="6.12462e-05" iyz="-1.24251e-05" izz="5.75067e-05"/>
+    </inertial>
+  </link>
+  <link name="jaw">
+    <inertial>
+      <origin xyz="-0.001122 -0.030005 -0.001569" rpy="0 0 0"/>
+      <mass value="0.0256589"/>
+      <inertia ixx="1.13124e-05" ixy="5.09881e-08" ixz="2.09726e-08" iyy="4.0347e-06" iyz="-6.85567e-07" izz="1.41423e-05"/>
+    </inertial>
+  </link>
+  <joint name="shoulder_pan" type="revolute">
+    <parent link="base"/><child link="shoulder"/>
+    <origin xyz="0.020701 -0.022751 0.104440" rpy="0.00000000 0.00000000 0.00000000"/>
+    <axis xyz="0.00000000 0.00872654 -0.99996192"/>
+    <limit lower="-1.91986218" upper="1.91986218" effort="10" velocity="10.00073661"/>
+  </joint>
+  <joint name="shoulder_lift" type="revolute">
+    <parent link="shoulder"/><child link="upper_arm"/>
+    <origin xyz="0.003359 -0.031147 0.045018" rpy="0.00000000 0.00000000 0.00000000"/>
+    <axis xyz="0.99987663 -0.01570672 -0.00013707"/>
+    <limit lower="-3.31612558" upper="0.17453293" effort="10" velocity="10.00073661"/>
+  </joint>
+  <joint name="elbow_flex" type="revolute">
+    <parent link="upper_arm"/><child link="lower_arm"/>
+    <origin xyz="0.000671 -0.112596 -0.028281" rpy="0.00000000 0.00000000 0.00000000"/>
+    <axis xyz="0.99983784 -0.01567565 -0.00886355"/>
+    <limit lower="-0.17453293" upper="3.14159265" effort="10" velocity="10.00073661"/>
+  </joint>
+  <joint name="wrist_flex" type="revolute">
+    <parent link="lower_arm"/><child link="wrist"/>
+    <origin xyz="0.007960 -0.134507 0.005128" rpy="0.00000000 0.00000000 0.00000000"/>
+    <axis xyz="0.99970226 -0.02440046 -0.00013667"/>
+    <limit lower="-1.65806279" upper="1.65806279" effort="10" velocity="10.00073661"/>
+  </joint>
+  <joint name="wrist_roll" type="revolute">
+    <parent link="wrist"/><child link="gripper"/>
+    <origin xyz="-0.012318 -0.112996 0.000010" rpy="0.00000000 0.00000000 0.00000000"/>
+    <axis xyz="0.02440045 0.99970226 -0.00007828"/>
+    <limit lower="-2.79252680" upper="2.79252680" effort="10" velocity="10.00073661"/>
+  </joint>
+  <joint name="gripper" type="revolute">
+    <parent link="gripper"/><child link="jaw"/>
+    <origin xyz="0.000350 0.028314 0.020075" rpy="0.00000000 0.00000000 0.00000000"/>
+    <axis xyz="-0.99966298 0.02440019 0.00886320"/>
+    <limit lower="-0.17453293" upper="1.74532925" effort="10" velocity="10.00073661"/>
+  </joint>
+</robot>

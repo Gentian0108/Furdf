@@ -58,7 +58,9 @@ axis = { feature = "largest_cylinder", part = "ST3215 Servo v2", direction = "-Z
 # STEP 整条臂相对参考零位绕竖直轴偏了一个小角度：离肩轴越远横向偏得越多（腕滚转轴 +7.4 mm，约 337 mm 远）。
 # 正方向是 -Z，臂向 +x 偏对应读数 -1.4°（扫 -0.5 到 -2.7，腕滚转轴位置差最小的在 -1.4 附近）。
 zero_offset_deg = -1.4
-limit = { lower_deg = -110.0, upper_deg = 110.0, effort = 10, velocity_deg_s = 573 }
+limit = { lower_deg = -110.0, upper_deg = 110.0 }
+# 6 个舵机都按 12 V 版的力矩和转速算；7.4 V 版改成 sts3215_7v4
+motor = "sts3215_12v"
 
 [[joint]]
 name = "shoulder_lift"
@@ -68,7 +70,8 @@ child = "upper_arm"
 axis = { feature = "largest_cylinder", part = "ST3215 Servo v2 (1)", direction = "+X" }
 # TODO(不确定)：折叠姿态，由肩、肘舵机的位置（0.1 mm 精度）反推，误差约 0.3°。
 zero_offset_deg = -179.7
-limit = { lower_deg = -190.0, upper_deg = 10.0, effort = 10, velocity_deg_s = 573 }
+limit = { lower_deg = -190.0, upper_deg = 10.0 }
+motor = "sts3215_12v"
 
 [[joint]]
 name = "elbow_flex"
@@ -78,7 +81,8 @@ child = "lower_arm"
 axis = { feature = "largest_cylinder", part = "ST3215 Servo v2 (2)", direction = "+X" }
 # TODO(不确定)：同上，180.2 略超参考上限 180。
 zero_offset_deg = 180.2
-limit = { lower_deg = -10.0, upper_deg = 180.0, effort = 10, velocity_deg_s = 573 }
+limit = { lower_deg = -10.0, upper_deg = 180.0 }
+motor = "sts3215_12v"
 
 [[joint]]
 name = "wrist_flex"
@@ -87,7 +91,8 @@ parent = "lower_arm"
 child = "wrist"
 axis = { feature = "largest_cylinder", part = "ST3215 Servo v2 (3)", direction = "+X" }
 # 腕滚转轴在 STEP 里是水平的，读数 0（扫 -1.6 到 0.8，0 时腕滚转轴位置差最小）。
-limit = { lower_deg = -95.0, upper_deg = 95.0, effort = 10, velocity_deg_s = 573 }
+limit = { lower_deg = -95.0, upper_deg = 95.0 }
+motor = "sts3215_12v"
 
 [[joint]]
 name = "wrist_roll"
@@ -95,7 +100,8 @@ type = "revolute"
 parent = "wrist"
 child = "gripper"
 axis = { feature = "largest_cylinder", part = "ST3215 Servo v2 (4)", direction = "+Y" }
-limit = { lower_deg = -160.0, upper_deg = 160.0, effort = 10, velocity_deg_s = 573 }
+limit = { lower_deg = -160.0, upper_deg = 160.0 }
+motor = "sts3215_12v"
 
 [[joint]]
 name = "gripper"
@@ -105,13 +111,14 @@ child = "jaw"
 axis = { feature = "largest_cylinder", part = "ST3215 Servo v2 (5)", direction = "-X" }
 # TODO(不确定)：夹爪张开角按 Moving_Jaw 的包围盒朝向估计为 90°（扫 80 到 100，网格差 90 时最小）。
 zero_offset_deg = 90
-limit = { lower_deg = -10.0, upper_deg = 100.0, effort = 10, velocity_deg_s = 573 }
+limit = { lower_deg = -10.0, upper_deg = 100.0 }
+motor = "sts3215_12v"
 
 # 质量：舵机按规格书，打印件按 PLA 实心密度（没被规则管到的零件按 Fusion 材料算，报告会列出）。
 [[mass]]
 parts = ["ST3215 Servo v2*"]
 mass_g = 55
-source = "飞特 ST-3215-C001（7.4V 19kg·cm）产品页与产品规格书 PDF：重量 55±1 g；https://www.feetechrc.com/74v-19-kgcm-plastic-case-metal-tooth-magnetic-code-double-axis-ttl-series-steering-gear.html"
+source = "飞特 ST-3215-C001（7.4V 19kg·cm）和 ST-3215-C018（12V）两份产品规格书的重量都是 55±1 g；C001 https://www.feetechrc.com/74v-19-kgcm-plastic-case-metal-tooth-magnetic-code-double-axis-ttl-series-steering-gear.html ，C018 https://www.feetechrc.com/525603"
 
 [[mass]]
 parts = ["Base_SO101 v12", "Base_08p v18", "WaveShare_Mounting_Plate_SO101 v4", "Rotation_Pitch_SO101 v8", "Motor_holder_SO101_Base v6", "Upper_arm_SO101 v9", "Under_arm_SO101 v12", "Motor_holder_SO101_Wrist v8", "Wrist_Roll_Pitch_SO100 v15", "Wrist_Roll_Follower_SO101 v10", "Moving_Jaw_SO101 v3"]

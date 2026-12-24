@@ -9,13 +9,13 @@ import os
 import time
 import tomllib
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import furdf
-from . import config, decomp, launcher, meshfmt, meshplan, mjcf, mjcheck, model, report, resolve, sensor_lib, structure, urdf
+from . import config, decomp, launcher, meshfmt, meshplan, mjcf, mjcheck, model, motor_lib, names, report, resolve, sensor_lib, structure, urdf
 from .diag import Diagnostics, FurdfError, Level, fail
 
 STEP_ORDER = ("plan", "mesh", "model", "urdf", "preview", "fk_check", "render", "overlap", "decompose", "mjcf", "mujoco_check", "report")
@@ -268,6 +268,11 @@ def _extra_xml_path(ctx: BuildContext) -> Path | None:
 EXTRA_ROOT = "furdf_extra"
 
 
+def _wrap_extra(text: str) -> ET.Element:
+    """附加 XML 可以有几个并排的元素，外面包一层根元素再解析；写错了抛 ET.ParseError。"""
+    return ET.fromstring(f"<{EXTRA_ROOT}>\n{text}\n</{EXTRA_ROOT}>")
+
+
 def read_extra_xml(path: Path, diags: Diagnostics) -> str | None:
     """读附加 XML 并检查能解析（外面包一层根元素）；成功返回原文（去掉 BOM），出错报 E702 / E802 返回 None。"""
     try:
@@ -279,7 +284,7 @@ def read_extra_xml(path: Path, diags: Diagnostics) -> str | None:
         diags.error("E702", "robot.extra_xml", f"读不了附加 XML：{path}（{e.strerror or e}）", "检查 extra_xml 写的路径")
         return None
     try:
-        root = ET.fromstring(f"<{EXTRA_ROOT}>\n{text}\n</{EXTRA_ROOT}>")
+        root = _wrap_extra(text)
     except ET.ParseError as e:
         line, col = getattr(e, "position", (2, 0))
         line = min(max(line - 1, 1), max(len(text.splitlines()), 1))  # 外面包的那一行不算；没闭合的元素会报到外壳的结尾行，夹回文件最后一行
@@ -292,13 +297,33 @@ def read_extra_xml(path: Path, diags: Diagnostics) -> str | None:
     return text
 
 
+def check_extra_joints(text: str, links: Collection[str], diags: Diagnostics) -> bool:
+    """附加 XML 最外层的 <joint>，两端必须是机器人的 link 或附加 XML 自己带的 <link>；写错了报 E802 返回 False。
+    更里层的同名标签（插件参数之类）不是关节定义，不看。text 是 read_extra_xml 读过的原文。"""
+    root = _wrap_extra(text)
+    known = list(dict.fromkeys([*links, *(x.get("name") for x in root.findall("link") if x.get("name"))]))
+    ok = True
+    for joint in root.findall("joint"):
+        for tag in ("parent", "child"):
+            end = joint.find(tag)
+            link = None if end is None else end.get("link")
+            if link in known:
+                continue
+            what = f"没写 <{tag} link=\"…\"/>" if link is None else f"的 <{tag}> 写的 link「{link}」不存在"
+            near = names.similar(link, known) if link else []
+            hint = f"是不是想写：{'、'.join(near)}" if near else f"可以用的 link：{'、'.join(known[:10])}" + (f" 等 {len(known)} 个" if len(known) > 10 else "")
+            diags.error("E802", "robot.extra_xml", f"附加 XML 里的关节「{joint.get('name', '')}」{what}", hint)
+            ok = False
+    return ok
+
+
 def _plan_inputs(ctx: BuildContext) -> list[Path | str]:
     meshes = ctx.cache_dir / "meshes"
     items: list[Path | str] = [ctx.config_path, *_calib_files(ctx), ctx.cache_dir / "structure.json"]
     extra = _extra_xml_path(ctx)
     if extra is not None:
         items.append(extra)
-    for d in (ctx.tool_dir / "sensors", ctx.work_dir / "sensors"):
+    for d in (ctx.tool_dir / "sensors", ctx.work_dir / "sensors", ctx.tool_dir / "motors", ctx.work_dir / "motors"):
         items.extend(sorted(d.glob("*.toml")) if d.is_dir() else [])
     items += [meshes / "export.json", meshes / "manifest.jsonl"]
     return items
@@ -318,15 +343,18 @@ def _plan_body(ctx: BuildContext, d: Diagnostics) -> None:
         return
     st = structure.load(ctx.cache_dir / "structure.json")
     library = sensor_lib.load_library(ctx.tool_dir / "sensors", ctx.work_dir / "sensors", d)
+    motors = motor_lib.load_motors(ctx.tool_dir / "motors", ctx.work_dir / "motors", d)
     calib_path = Path(cfg.robot.calib) if cfg.robot.calib else ctx.work_dir / "calib.toml"
     calib = config.load_calib(calib_path, d) if (cfg.robot.calib or calib_path.exists()) else []
-    res = resolve.resolve_plan(cfg, st, library, calib, d)
+    res = resolve.resolve_plan(cfg, st, library, calib, d, motors)
     if res is None:
         return
     plan = res.plan
     if cfg.robot.extra_xml is not None:
         plan.extra_xml = read_extra_xml(Path(cfg.robot.extra_xml), d)
         if plan.extra_xml is None:
+            return
+        if not check_extra_joints(plan.extra_xml, [x.name for x in plan.links] + (["base_footprint"] if plan.footprint else []), d):
             return
     meshes_dir = ctx.cache_dir / "meshes"
     if (meshes_dir / "manifest.jsonl").exists() or (meshes_dir / "export.json").exists():
@@ -337,7 +365,7 @@ def _plan_body(ctx: BuildContext, d: Diagnostics) -> None:
         if d.has_errors:
             return
     else:
-        d.info("I704", "", "还没有网格缓存，这次不出网格", "在 Fusion 里导出网格缓存后再构建")
+        d.info("I704", "", "还没有网格缓存，这次不出网格", "要带网格的话，在 Fusion 里重新运行 Furdf，选「是（导出并构建）」")
     for link in plan.links:
         plan.meshes.setdefault(link.name, [])
     meshplan.assign_colors(plan.links)
@@ -657,7 +685,7 @@ def _report_run(ctx: BuildContext) -> None:
         return
     ctx.diags.extend(report.new_diagnostics(r))
     if launcher.read_status(ctx.build_dir) is not None:
-        launcher.write_status(ctx.build_dir, summary=report.summary_text(r))
+        launcher.write_status(ctx.build_dir, summary=report.summary_text(r, ctx.output_dir))
     if ctx.failed_step:  # 出错补跑不走指纹：删掉旧戳，下次成功构建时一定重写报告，不留着这次的失败报告
         stamps = _read_stamps(ctx.build_dir / "stamps.json")
         if stamps.pop("report", None) is not None:
@@ -669,7 +697,7 @@ def _report_skipped(ctx: BuildContext) -> None:
     try:
         if launcher.read_status(ctx.build_dir) is not None:
             r = json.loads((ctx.output_dir / "report.json").read_text(encoding="utf-8"))
-            launcher.write_status(ctx.build_dir, summary=report.summary_text(r))
+            launcher.write_status(ctx.build_dir, summary=report.summary_text(r, ctx.output_dir))
     except Exception:
         pass
 
