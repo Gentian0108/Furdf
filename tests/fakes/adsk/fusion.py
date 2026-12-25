@@ -552,7 +552,8 @@ class BRepBody(_Obj):
     added（临时文档里 bRepBodies.add 得到的）。_key / _idx 是来源（组件 key、实体序号），参考圆柱没有来源。"""
 
     def __init__(self, design, kind, key, idx, data, ref=None):
-        _init(self, _design=design, _kind=kind, _key=key, _idx=idx, _data=data, _ref=ref, _lamp=None, _faces=None, _alive=kind == "added")
+        _init(self, _design=design, _kind=kind, _key=key, _idx=idx, _data=data, _ref=ref, _lamp=None, _faces=None,
+              _alive=kind == "added", _appearance=None, _mat_appearance=None)
 
     @property
     def name(self):
@@ -584,7 +585,17 @@ class BRepBody(_Obj):
         phys = (self._data or {}).get("phys")
         if phys is None or phys["material"] is None:
             raise RuntimeError("读不到材料")
-        return core.Material(phys["material"])
+        mat_app = self._mat_appearance() if callable(self._mat_appearance) else self._mat_appearance
+        return core.Material(phys["material"], mat_app)
+
+    @property
+    def appearance(self):
+        if self._kind == "transient":
+            raise RuntimeError("临时实体没有外观")
+        if self._appearance is not None:
+            return self._appearance() if callable(self._appearance) else self._appearance
+        rgba = (self._data or {}).get("color")
+        return None if rgba is None else core._appearance_from_rgba(rgba)
 
     def getPhysicalProperties(self, accuracy=CalculationAccuracy.LowCalculationAccuracy, /):
         phys = (self._data or {}).get("phys")
@@ -696,7 +707,14 @@ class Component(_Obj):
 
 class Occurrence(_Obj):
     def __init__(self, design, rec):
-        _init(self, _design=design, _rec=rec, _children=Occurrences(design, []), _proxies=None, _lamp=None, _parent=None)
+        _init(self, _design=design, _rec=rec, _children=Occurrences(design, []), _proxies=None, _lamp=None, _parent=None, _appearance=None)
+
+    @property
+    def appearance(self):
+        if self._appearance is not None:
+            return self._appearance() if callable(self._appearance) else self._appearance
+        rgba = self._rec.get("color")
+        return None if rgba is None else core._appearance_from_rgba(rgba)
 
     @property
     def name(self):

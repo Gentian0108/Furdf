@@ -1,0 +1,6 @@
+# 飞特 STS3250 12 V 版（ST-3250-C001），减速比 1/345
+name = "sts3250_12v"
+status = "verified"
+effort = 4.90          # 堵转 50 kg·cm（±10%），12 V
+velocity_deg_s = 450   # 空载 75 rpm（0.133 s/60°，±10%），12 V
+source = "飞特 STS3250（ST-3250-C001）产品规格书 A/0（2024-01-16）第 3 页，产品页 https://www.feetechrc.com/562636"

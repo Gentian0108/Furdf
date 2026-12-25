@@ -15,9 +15,9 @@
 ## 🤖 是什么
 
 - **配置驱动、CAD 只读**：哪些零件归哪个 link、关节轴在哪、质量怎么算都写在 TOML 里；网格在临时文档里导出后自动关闭，原设计不动，同一份配置可随时重跑。
-- **一次出齐 URDF 与检查件**：输出 `<机器人名>.urdf`、按偏差上限减面的 `meshes/`、关节可拖动的 `<机器人名>_preview.blend`、检查报告 `report.md` 和四视角渲染图 `renders/`。
-- **同步输出 MuJoCo 模型**：输出 `<机器人名>.xml` 和 `scene.xml`，碰撞体用 CoACD 拆成凸块（写入 `meshes/collision/`，保留夹爪等凹缝），可动关节默认按所带惯量与自重配执行器，并自动与 URDF 核对结构。
-- **内置电机与传感器库**：关节写 `motor = "sts3215_12v"`、传感器写 `type = "livox_mid360"` 或 `"realsense_d435i"` 即可带入厂家参数（含视场角与内置 IMU）。配置语法与内置清单见 [docs/format.md](docs/format.md)，命令与排错见 [docs/usage.md](docs/usage.md)，扩展开发见 [docs/extending.md](docs/extending.md)。
+- **一次出齐 URDF 与检查件**：输出 `<机器人名>.urdf`、按偏差上限减面的 `meshes/`、关节可拖动的 `<机器人名>_preview.blend`、检查报告 `report.md` 和四视角渲染图 `renders/`（默认保留 CAD 零件外观色，检查图仍按 link 分色核对分组）。
+- **同步输出 MuJoCo 模型**：输出 `<机器人名>.xml` 和 `scene.xml`，碰撞体默认用 CoACD 拆成凸块（写入 `meshes/collision/`，保留夹爪等凹缝；轮子、连杆也可指定圆柱、胶囊体等基础几何体碰撞），支持 `[[pose]]` 预设关键帧，可动关节默认按所带惯量与自重配执行器，并自动与 URDF 核对结构。
+- **内置电机与传感器库**：关节写 `motor = "sts3215_12v"` 或 `"dm_j4340_24v"`、传感器写 `type = "livox_mid360"`、`"realsense_d435i"` 或 `"zed_2i"` 即可带入厂家参数（含力矩转速、转子惯量、视场角与内置 IMU）。配置语法与内置清单见 [docs/format.md](docs/format.md)，命令与排错见 [docs/usage.md](docs/usage.md)，扩展开发见 [docs/extending.md](docs/extending.md)。
 
 | Fusion 原始总装 | Furdf 生成的 Blender 预览（标出各 link 坐标系，关节可拖动） |
 | --- | --- |
@@ -26,7 +26,7 @@
 ## 🧰 需要什么
 
 - **Fusion**（Windows 或 Mac）与 **Blender**（后台做减面和预览，自动查找；自定义路径设环境变量 `FURDF_BLENDER`）。
-- **CoACD**（生成 MuJoCo 碰撞体需要，默认开启）：在终端运行一次 `pip install coacd`。不需要 MuJoCo 模型可在配置写 `[mujoco]` 的 `enabled = false`；不要碰撞体写 `[robot]` 的 `collision = false`（Intel 芯片 Mac 无预编译包，用这两种写法之一或自行编译）。未装时会报 E904 并给出安装命令，URDF、预览和报告仍照常输出。
+- **CoACD**（生成 MuJoCo 网格碰撞体需要，默认开启）：在终端运行一次 `pip install coacd`。不需要 MuJoCo 模型可在配置写 `[mujoco]` 的 `enabled = false`；不要碰撞体写 `[robot]` 的 `collision = false`，或全机碰撞改用基础几何体（Intel 芯片 Mac 无预编译包，用这些写法或自行编译）。未装时会报 E904 并给出安装命令，URDF、预览和报告仍照常输出。
 - **`mujoco`**（可选，`pip install mujoco`）：装了会在构建末尾试跑 2 秒仿真，也能直接用查看器打开模型。
 
 ## 🧪 没有 Fusion，先试试

@@ -15,11 +15,11 @@ from .config import FOOTPRINT_LINK, sensor_prefix
 from .diag import Diagnostics
 from .kinds.joint_types import PLACEHOLDER_EFFORT
 from .meshfmt import dae_triangles
-from .model import JointModel, LinkModel, RobotModel
+from .model import JointModel, LinkModel, PoseModel, RobotModel
 from .tree import fk, mimic_gain
-from .urdf import (MM, UrdfDoc, UrdfInertial, UrdfJoint, UrdfVisual, _ang, _fmt, _is_rot, _len, _root_link, _xyz,
-                   compare_axes, compare_frames, compare_inertia)
-from .vec import Frame, dot, length, norm
+from .urdf import (MM, PrimitiveFit, UrdfDoc, UrdfInertial, UrdfJoint, UrdfVisual, _ang, _fmt, _is_rot, _len, _root_link, _xyz,
+                   axis_rpy, compare_axes, compare_frames, compare_inertia, fit_primitive)
+from .vec import Frame, Vec, add, dot, length, mul, norm, sub
 
 STL_MAX_FACES = 200000     # MuJoCo 的 STL 读取器对每个文件的硬限制（1–200000 个面）；超过的 link 改写 OBJ，OBJ 没有这个上限
 GRAY = (0.7, 0.7, 0.7, 1.0)  # 和 blender/link_meshes._GRAY 相同
@@ -347,8 +347,25 @@ def _joint_xml(j: JointModel, armature: float | None = None) -> str:
     return f'<joint name={_q(j.name)} type="{"hinge" if _is_rot(j) else "slide"}" axis="{ax}"{rng}{arm}{dmp}{frc}/>'
 
 
+def _prim_geom_xml(prim: PrimitiveFit, rgba: str, massless: str) -> str:
+    pos = " ".join(_fmt("%.6f", c) for c in prim.center)
+    if prim.kind == "box":
+        hx, hy, hz = (_fmt("%.6f", s * 0.5) for s in prim.size)
+        return f'<geom type="box" size="{hx} {hy} {hz}" pos="{pos}" rgba="{rgba}" group="3"{massless}/>'
+    if prim.kind == "sphere":
+        r = _fmt("%.6f", prim.size[0])
+        return f'<geom type="sphere" size="{r}" pos="{pos}" rgba="{rgba}" group="3"{massless}/>'
+    eul = _xyz(axis_rpy(prim.axis), _ang)
+    if prim.kind == "cylinder":
+        r, hl = _fmt("%.6f", prim.size[0]), _fmt("%.6f", prim.size[1] * 0.5)
+        return f'<geom type="cylinder" size="{r} {hl}" pos="{pos}" euler="{eul}" rgba="{rgba}" group="3"{massless}/>'
+    r, hl = _fmt("%.6f", prim.size[0]), _fmt("%.6f", prim.size[1])
+    return f'<geom type="capsule" size="{r} {hl}" pos="{pos}" euler="{eul}" rgba="{rgba}" group="3"{massless}/>'
+
+
 def _body(model: RobotModel, k: LinkModel, joint: JointModel | None, kids: dict, links: dict, mins: set[str], free: bool,
-          diags: Diagnostics, depth: int, pieces: Mapping[str, int] | None = None, arms: Mapping[str, float] | None = None) -> str:
+          diags: Diagnostics, depth: int, pieces: Mapping[str, int] | None = None, arms: Mapping[str, float] | None = None,
+          output_dir: Path | None = None) -> str:
     ind = "  " * depth
     pos, eul = ("0 0 0", None) if joint is None else (_pos(joint.origin), _euler(joint.origin))
     out = f'{ind}<body name={_q(k.name)} pos="{pos}"' + (f' euler="{eul}"' if eul is not None else "") + ">\n"
@@ -369,12 +386,19 @@ def _body(model: RobotModel, k: LinkModel, joint: JointModel | None, kids: dict,
         design = Frame.identity().express_in(k.cad_frame)
         rgba = " ".join("%g" % c for c in (k.color or GRAY))
         has_col = model.plan.collision and k.collision
-        split = pieces is not None and has_col      # 0.5 写法：显示 geom 不碰撞（group 2），碰撞交给凸块（group 3）
-        flags = ' contype="0" conaffinity="0" group="2"' if split else ("" if has_col else ' contype="0" conaffinity="0"')
+        is_prim = k.collision_shape != "mesh"
+        prim = fit_primitive(model, k, output_dir) if (has_col and is_prim) else None
+        if is_prim:
+            flags = ' contype="0" conaffinity="0" group="2"' if prim is not None else ' contype="0" conaffinity="0"'
+        else:
+            split = pieces is not None and has_col      # 0.5 写法：显示 geom 不碰撞（group 2），碰撞交给凸块（group 3）
+            flags = ' contype="0" conaffinity="0" group="2"' if split else ("" if has_col else ' contype="0" conaffinity="0"')
         pose = f'pos="{_pos(design)}" euler="{_euler(design)}"'
         massless = ' mass="0"' if inertial is None and k.name not in mins else ""      # 上面没写 <inertial>：不写明质量 0，MuJoCo 会按网格体积给它补一份
         out += f'{ind}  <geom type="mesh" mesh={_q(k.name)} rgba="{rgba}" {pose}{flags}{massless}/>\n'
-        if split:
+        if prim is not None:
+            out += f'{ind}  {_prim_geom_xml(prim, rgba, massless)}\n'
+        elif not is_prim and pieces is not None and has_col:
             for i in range(pieces.get(k.name, 0)):
                 out += f'{ind}  <geom type="mesh" mesh={_q(piece_name(k.name, i))} rgba="{rgba}" {pose} group="3"{massless}/>\n'
     if _is_site(k, joint):
@@ -383,7 +407,7 @@ def _body(model: RobotModel, k: LinkModel, joint: JointModel | None, kids: dict,
             fovy = "" if k.fovy_deg is None else f' fovy="{_g(k.fovy_deg)}"'
             out += f'{ind}  <camera name={_q(k.name + "_cam")} pos="0 0 0" euler="{_ang(math.pi)} 0 0"{fovy}/>\n'
     for j in kids.get(k.name, ()):
-        out += _body(model, links[j.child], j, kids, links, mins, free, diags, depth + 1, pieces, arms)
+        out += _body(model, links[j.child], j, kids, links, mins, free, diags, depth + 1, pieces, arms, output_dir)
     return out + f"{ind}</body>\n"
 
 
@@ -451,13 +475,167 @@ def _sensor_xml(imu_links: list[LinkModel]) -> str:
     return out + "  </sensor>\n"
 
 
-def mjcf_text(model: RobotModel, diags: Diagnostics, obj_links: Collection[str] = (), pieces: Mapping[str, int] | None = None) -> str:
+def ordered_poses(model: RobotModel) -> list[PoseModel]:
+    poses = list(model.plan.poses)
+    return [p for p in poses if p.default] + [p for p in poses if not p.default]
+
+
+def pose_joint_values(model: RobotModel, pose: PoseModel) -> dict[str, float]:
+    """姿态下所有非 fixed 关节的内部单位值（转动 rad，滑动 mm）：未写的主动关节取 0，mimic 从动关节按公式由主动算出。"""
+    by_name = {j.name: j for j in model.joints}
+
+    def val(j: JointModel, seen: tuple[str, ...] = ()) -> float:
+        m = by_name.get(j.mimic.joint) if j.mimic is not None else None
+        if m is None or j.name in seen:
+            return float(pose.joints.get(j.name, 0.0))
+        return mimic_gain(j, m) * val(m, seen + (j.name,)) + j.mimic.offset
+
+    return {j.name: val(j) for j in model.joints if j.type != "fixed"}
+
+
+def _dfs_joints(model: RobotModel) -> list[JointModel]:
+    """MuJoCo <worldbody> 深度优先遍历顺序下的全部非 fixed 关节（与 qpos 向量顺序完全一致）。"""
+    kids = _kids(model)
+    out: list[JointModel] = []
+
+    def walk(link_name: str) -> None:
+        for j in kids.get(link_name, ()):
+            if j.type != "fixed":
+                out.append(j)
+            walk(j.child)
+
+    walk(model.root)
+    return out
+
+
+def _prim_lowest_z_m(prim: PrimitiveFit, fr_mm: Frame) -> float:
+    fr_m = Frame((fr_mm.origin[0] * MM, fr_mm.origin[1] * MM, fr_mm.origin[2] * MM), fr_mm.x, fr_mm.y, fr_mm.z)
+    c_root = fr_m.point(prim.center)
+    if prim.kind == "sphere":
+        return c_root[2] - prim.size[0]
+    if prim.kind == "box":
+        dx, dy, dz = prim.size
+        return c_root[2] - 0.5 * (dx * abs(fr_m.x[2]) + dy * abs(fr_m.y[2]) + dz * abs(fr_m.z[2]))
+    u_root = norm(fr_m.direction(prim.axis))
+    if prim.kind == "cylinder":
+        r, h = prim.size[0], prim.size[1] * 0.5
+        return c_root[2] - h * abs(u_root[2]) - r * math.sqrt(max(0.0, 1.0 - u_root[2] ** 2))
+    r, h = prim.size[0], prim.size[1]
+    p_pos = fr_m.point(add(prim.center, mul(prim.axis, h)))
+    p_neg = fr_m.point(sub(prim.center, mul(prim.axis, h)))
+    return min(p_pos[2], p_neg[2]) - r
+
+
+def _lowest_z_at_pose_m(model: RobotModel, q_internal: Mapping[str, float], output_dir: Path | None,
+                        dae_cache: dict[str, list[Vec]], prim_cache: dict[str, PrimitiveFit | None]) -> float | None:
+    pose_frames = fk([replace(x, mimic=None) for x in model.joints], model.root, dict(q_internal))
+    colliding = [k for k in model.links if model.plan.collision and k.collision and (model.plan.meshes.get(k.name) or k.prim_points)]
+    targets = colliding if colliding else [k for k in model.links if model.plan.meshes.get(k.name) or k.prim_points]
+    lowest: float | None = None
+    for k in targets:
+        fr = pose_frames.get(k.name)
+        if fr is None:
+            continue
+        z_k: float | None = None
+        if model.plan.collision and k.collision and k.collision_shape != "mesh" and model.plan.meshes.get(k.name):
+            if k.name not in prim_cache:
+                prim_cache[k.name] = fit_primitive(model, k, output_dir)
+            prim = prim_cache[k.name]
+            if prim is not None:
+                z_k = _prim_lowest_z_m(prim, fr)
+        if z_k is None:
+            if k.name not in dae_cache:
+                verts_mm: list[Vec] = []
+                if output_dir is not None and model.plan.meshes.get(k.name):
+                    dae = Path(output_dir) / "meshes" / f"{k.name}.dae"
+                    if dae.is_file():
+                        verts, _ = dae_triangles(dae)
+                        inv = k.cad_frame.inverse()
+                        verts_mm = [inv.point((v[0] * 1000.0, v[1] * 1000.0, v[2] * 1000.0)) for v in verts]
+                if not verts_mm and k.prim_points:
+                    verts_mm = list(k.prim_points)
+                dae_cache[k.name] = verts_mm
+            pts_mm = dae_cache[k.name]
+            if pts_mm:
+                z_k = min(fr.point(p)[2] for p in pts_mm) * MM
+        if z_k is not None:
+            lowest = z_k if lowest is None else min(lowest, z_k)
+    return lowest
+
+
+def _keyframe_xml(model: RobotModel, rows: list[dict], free: bool, output_dir: Path | None = None) -> str:
+    poses = ordered_poses(model)
+    if not poses:
+        return ""
+    dfs = _dfs_joints(model)
+    if not free and not dfs:
+        return ""
+    dae_cache: dict[str, list[Vec]] = {}
+    prim_cache: dict[str, PrimitiveFit | None] = {}
+    floor_z = 0.0
+    if free:
+        if model.plan.footprint:
+            floor_z = 0.0
+        elif model.ground_height_mm is not None:
+            root_lk = next(k for k in model.links if k.name == model.root)
+            floor_z = (model.ground_height_mm - dot(root_lk.cad_frame.origin, model.plan.up)) * MM
+        else:
+            cad_q = {x.name: x.zero_offset for x in model.joints}
+            cad_low = _lowest_z_at_pose_m(model, cad_q, output_dir, dae_cache, prim_cache)
+            floor_z = 0.0 if cad_low is None else cad_low
+    by_jn = {j.name: j for j in model.joints}
+    out = "  <keyframe>\n"
+    for p in poses:
+        q_int = pose_joint_values(model, p)
+        qpos_parts: list[str] = []
+        if free:
+            low = _lowest_z_at_pose_m(model, q_int, output_dir, dae_cache, prim_cache)
+            z_base = 0.0 if low is None else (floor_z - low)
+            qpos_parts.append(f"0 0 {_fmt('%.6f', z_base)} 1 0 0 0")
+        q_str: dict[str, str] = {}
+
+        def fmt_joint(j: JointModel, seen: tuple[str, ...] = ()) -> str:
+            if j.name in q_str:
+                return q_str[j.name]
+            f = _ang if _is_rot(j) else _len
+            m = j.mimic
+            master = by_jn.get(m.joint) if m is not None else None
+            if m is None or master is None or j.name in seen:
+                s = f(q_int.get(j.name, 0.0))
+            else:
+                q_m = float(fmt_joint(master, seen + (j.name,)))
+                c0 = float(f(m.offset))
+                c1 = float(_fmt("%.8g", _mimic_coef(j, master)))
+                # c0 + c1 * q_m 已经是 MuJoCo 单位（rad 或 m），直接用 %.8f / %.6f 格式化使等式残差 < 0.5e-8
+                s = _fmt("%.8f" if _is_rot(j) else "%.6f", c0 + c1 * q_m)
+            q_str[j.name] = s
+            return s
+
+        for j in dfs:
+            qpos_parts.append(fmt_joint(j))
+        ctrl_attr = ""
+        if rows:
+            ctrl_parts: list[str] = []
+            for r in rows:
+                if r["kind"] == "velocity":
+                    ctrl_parts.append("0")
+                else:
+                    j = by_jn[r["joint"]]
+                    ctrl_parts.append(fmt_joint(j))
+            ctrl_attr = f' ctrl="{" ".join(ctrl_parts)}"'
+        out += f'    <key name={_q(p.name)} qpos="{" ".join(qpos_parts)}"{ctrl_attr}/>\n'
+    return out + "  </keyframe>\n"
+
+
+def mjcf_text(model: RobotModel, diags: Diagnostics, obj_links: Collection[str] = (), pieces: Mapping[str, int] | None = None,
+              output_dir: Path | None = None) -> str:
     """obj_links：网格写成 .obj 的 link（面数超过 STL_MAX_FACES 的）；其余写 .stl。
     pieces：link → 碰撞块数。只在 pieces 不是 None 且 collision 为真时才用：显示 geom 改成 group 2 不碰撞，再每块写一个 group 3 的碰撞 geom。
     pieces 是 None 或 collision 为假时，输出和 0.4 逐字节相同。"""
     by_name = {j.name: j for j in model.joints}
     links = {k.name: k for k in model.links}
     kids = _kids(model)
+    free = base_kind(model)[0] == "free"
     out = (f'<!-- 由 Furdf {furdf.__version__} 生成。不要手改：改配置后重跑 -->\n'
            f'<mujoco model={_q(model.plan.robot)}>\n'
            f'  {COMPILER}\n  {OPTION}\n')
@@ -466,13 +644,14 @@ def mjcf_text(model: RobotModel, diags: Diagnostics, obj_links: Collection[str] 
         out += "  <asset>\n" + "".join(f'    <mesh name={_q(n)} file={_q(n + (".obj" if n in obj_links else ".stl"))}/>\n' for n in meshed)
         if pieces is not None and model.plan.collision:
             out += "".join(f'    <mesh name={_q(piece_name(n, i))} file={_q(piece_file(n, i))}/>\n'
-                           for n in meshed if links[n].collision for i in range(pieces.get(n, 0)))
+                           for n in meshed if links[n].collision and links[n].collision_shape == "mesh"
+                           for i in range(pieces.get(n, 0)))
         out += "  </asset>\n"
     mins = set(min_mass_links(model))
     arms = joint_armature(model)
     for name, v in motor_armature(model).items():      # 关节上写的 armature = mimic 补偿 + 转子惯量
         arms[name] = arms.get(name, 0.0) + v
-    out += "  <worldbody>\n" + _body(model, links[model.root], None, kids, links, mins, base_kind(model)[0] == "free", diags, 2, pieces, arms) + "  </worldbody>\n"
+    out += "  <worldbody>\n" + _body(model, links[model.root], None, kids, links, mins, free, diags, 2, pieces, arms, output_dir) + "  </worldbody>\n"
     ex = contact_excludes(model)
     if ex:
         out += "  <contact>\n" + "".join(f"    <exclude body1={_q(a)} body2={_q(b)}/>\n" for a, b in ex) + "  </contact>\n"
@@ -497,6 +676,7 @@ def mjcf_text(model: RobotModel, diags: Diagnostics, obj_links: Collection[str] 
     imu_links = [k for k in model.links if k.is_imu]
     if imu_links:
         out += _sensor_xml(imu_links)
+    out += _keyframe_xml(model, rows, free, output_dir)
     return out + "</mujoco>\n"
 
 

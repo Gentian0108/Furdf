@@ -85,6 +85,8 @@ def build_link_meshes(plan: BuildPlan, manifest: Sequence[MeshEntry], meshes_dir
     out_meshes = output_dir / "meshes"
     link_order = [k.name for k in plan.links] + [n for n in plan.meshes if n not in {k.name for k in plan.links}]
     colors = {k.name: k.color for k in plan.links}
+    user_colors = {k.name: bool(getattr(k, "user_color", False)) for k in plan.links}
+    visual_colors = getattr(plan, "visual_colors", "cad")
     link_refs = [(n, plan.meshes.get(n, [])) for n in link_order]
     link_refs = [(n, r) for n, r in link_refs if r]
     all_refs = [r for _, refs in link_refs for r in refs]
@@ -142,10 +144,13 @@ def build_link_meshes(plan: BuildPlan, manifest: Sequence[MeshEntry], meshes_dir
         progress(n_groups, n_groups, f"写 DAE {i}/{len(link_refs)}：{name}")
         final = out_meshes / f"{name}.dae"
         tmp = out_meshes / f"{name}.dae.new"
-        with meshfmt.DaeWriter(tmp, colors.get(name) or _GRAY, 0.001) as w:
+        base_rgba = colors.get(name) or _GRAY
+        use_cad = visual_colors == "cad" and not user_colors.get(name, False)
+        with meshfmt.DaeWriter(tmp, base_rgba, 0.001) as w:
             for r in refs:
                 P, N, T = place(results[(r.key, r.body)], r)
-                w.add(P.tolist(), N.tolist(), T.tolist())
+                part_rgba = (getattr(r, "color", None) or base_rgba) if use_cad else base_rgba
+                w.add(P.tolist(), N.tolist(), T.tolist(), rgba=part_rgba)
             n = w.close()
         if n > 0:
             os.replace(tmp, final)

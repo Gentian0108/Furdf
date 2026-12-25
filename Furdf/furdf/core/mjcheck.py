@@ -155,6 +155,11 @@ def main(args_path, out_path):
     mujoco.mj_forward(m, d)
     bad2, res["sim_load"] = simulate(m, d, args, "从加载状态（关节全 0）起跑：")
     bad += bad2
+    if args.get("default_pose") and m.nkey > 0:
+        mujoco.mj_resetDataKeyframe(m, d, 0)
+        mujoco.mj_forward(m, d)
+        bad3, res["sim_default_pose"] = simulate(m, d, args, f"从默认姿态 {args['default_pose']}（keyframe 0）起跑：")
+        bad += bad3
     if bad:
         res["status"] = "unstable"
         res["messages"] = bad
@@ -429,8 +434,11 @@ def run_check(model: RobotModel, output_dir: Path, build_dir: Path, diags: Diagn
         free = mjcf.base_kind(model)[0] == "free"
         qpos = _cad_values(model)
         ctrl = {r["joint"]: 0.0 if r["kind"] == "velocity" else qpos[r["joint"]] for r in mjcf.actuator_table(model, Diagnostics())}
+        default_pose = next((p.name for p in model.plan.poses if p.default), None)
         args = {"scene": "scene.xml", "qpos": qpos, "ctrl": ctrl, "boxes": boxes, "seconds": SECONDS, "free_base": free,
                 "root": model.root, "floor_z": mjcf.floor_height_m(model, boxes)[0]}
+        if default_pose is not None:
+            args["default_pose"] = default_pose
         build_dir.mkdir(parents=True, exist_ok=True)
         probe, args_path, out_path = build_dir / PROBE_NAME, build_dir / "mujoco_probe_args.json", build_dir / "mujoco_probe_result.json"
         probe.write_text(PROBE_SRC, encoding="utf-8")
@@ -451,9 +459,11 @@ def run_check(model: RobotModel, output_dir: Path, build_dir: Path, diags: Diagn
             elif got is None:
                 data = _crashed(py, ["检查脚本正常退出，却没有写出结果", *tail], tried)
             else:
+                extra_res = {"sim_default_pose": got["sim_default_pose"]} if got.get("sim_default_pose") else {}
                 data = _result(got["status"], py, got.get("mujoco_version"), got.get("messages") or [], tried=tried,
                                box_diffs_mm=got.get("box_diffs_mm") or {}, principal_inertia=got.get("principal_inertia") or {},
-                               mass_kg=got.get("mass_kg") or {}, sim=got.get("sim") or {}, sim_load=got.get("sim_load") or {})
+                               mass_kg=got.get("mass_kg") or {}, sim=got.get("sim") or {}, sim_load=got.get("sim_load") or {},
+                               **extra_res)
     mine = mujoco_diagnostics(data)
     data["diagnostics"] = mine.to_json()
     build_dir.mkdir(parents=True, exist_ok=True)

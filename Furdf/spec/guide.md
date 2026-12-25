@@ -4,7 +4,7 @@
 
 ## 1 这是什么
 
-Furdf 读 Fusion 360 设计导出的「结构清单」（每个零件的名字、尺寸、位置、圆柱面和平面），再读你写的配置，生成 URDF（机器人描述文件）、网格和一份报告。配置只回答三件事：哪些零件归哪个 link（连杆）、link 之间用什么关节连、传感器装在哪。下面是一份最小可用的完整配置：一个底座 link，不带任何关节。
+Furdf 读 Fusion 360 设计导出的「结构清单」（每个零件的名字、尺寸、位置、圆柱面和平面），再读你写的配置，生成 URDF（机器人描述文件）、网格和一份报告。配置只回答三件事：哪些零件归哪个 link（连杆）、link 之间用什么关节连、传感器装在哪。下面是一份最小完整配置（仅一个底座 link）：
 
 ```toml
 [robot]
@@ -75,12 +75,15 @@ blender -b --factory-startup -P cache/rerun_boot.py -- check
 | `total_mass_kg` | 整机称重，kg（也可写 `total_mass_g`）；只缩放没写质量规则的那部分，见第 13 节 | 不写 | `total_mass_kg = 1.05` |
 | `collision` | 是否给有网格的 link 写 `<collision>` 并做穿插检查，见第 14 节 | true | `collision = false` |
 | `extra_xml` | 附加 XML 文件的路径，相对配置所在的文件夹，见第 14 节 | 不写 | `extra_xml = "extra.xml"` |
+| `visual_colors` | 外观配色：`\"cad\"` 保留 CAD 零件外观色，`\"links\"` 按 link 分色 | `"cad"` | `visual_colors = "links"` |
 
 `front` / `up` 的六个取值：`"+X"`、`"-X"`、`"+Y"`、`"-Y"`、`"+Z"`、`"-Z"`，都是设计坐标轴。base 的三轴：x = front，z = up，y = z × x。
 
 `unclaimed` 两种：`"error"`（有零件没人认领就报一条 E204，列出全部路径）和 `"nearest"`（归到距离 ≤ 50 mm 的最近已认领零件所在 link，超过报 E205）。
 
 `mesh_uri` 三种：`"relative"`（`meshes/<link>.dae`，相对 URDF 目录）、`"file"`（输出目录里 `meshes/<link>.dae` 的绝对 `file://` 路径）、其他字符串（写成 `<前缀>/<link>.dae`）。
+
+`visual_colors` 两种：`"cad"`（默认，保留 CAD 零件/实例色写入多材质 `.dae`、`<robot>_preview.blend` 与 URDF/MJCF；`[[link]]` 写了 `color` 优先，无 CAD 色用调色板兜底；有 CAD 色时多拍真彩 `renders/appearance.png`，`renders/{overview,front,left,top,moved}.png` 仍按每 link 一色核对分组）和 `"links"`（全按 link 分色，无 `appearance.png`）。
 
 ```toml
 [robot]
@@ -151,7 +154,7 @@ ground = { height_mm = -16.9 }
 
 ## 5 [[link]] 和零件匹配
 
-每个 `[[link]]` 有 `name`（必填）、`parts`（认领零件的模式列表）、`color`（`[r, g, b]`，0 到 1）、`collision`（默认 `true`；写 `false` 跳过该 link 的碰撞体、穿插检查与凸分解，见第 14、15 节）、`coacd_threshold`（0.01 到 1，单独覆盖该 link 的凸分解阈值）。零件匹配的模式有三种对象：
+每个 `[[link]]` 有 `name`（必填）、`parts`（认领零件的模式列表）、`color`（`[r, g, b]`，0 到 1，优先于 CAD 外观色）、`collision`（默认 `true` 即 `"mesh"`；可写 `false` 跳过碰撞，或写基础几何体 `"cylinder"`、`"box"`、`"capsule"`、`"sphere"`，见第 14、15 节）、`coacd_threshold`（0.01 到 1，仅网格碰撞可用，几何体写了报 E111）。零件匹配的模式有三种对象：
 
 - `name`：匹配组件名（实例名去掉结尾的 `:N`），例如 `"大臂"`。
 - `instance`：匹配实例名（带 `:N`），例如 `"轴承座:2"`。
@@ -159,11 +162,11 @@ ground = { height_mm = -16.9 }
 
 字符串写法怎么判定：含 `+` 或 `/` 的，按这两个符号切成段，当 `path`；否则结尾是 `:数字`、`:*` 或 `:?` 的，当 `instance`；其余当 `name`。
 
-显式写法：`{ name = "…" }`、`{ instance = "…" }`、`{ path = ["…", "…"] }`，三种都可以再加 `body = "实体名"`，只认领零件里的某一个实体。字符串写法后面要加 `body` 时，也写成内联表。
+显式写法：`{ name = "…" }`、`{ instance = "…" }`、`{ path = ["…", "…"] }`，三种都可加 `body = "实体名"` 只认领单个实体（字符串写法加 `body` 也改写内联表）。
 
-规范化：匹配前，模式和名字都先去掉不可见的控制字符，再做 NFKC（把全角半角等写法统一），再去掉首尾空白。区分大小写。通配符只有两个：`*`（任意多个字符）和 `?`（一个字符）。
+规范化：匹配前先去掉控制字符、做 NFKC（统一全角半角）并去首尾空白；区分大小写，通配符仅 `*`（任意多字符）和 `?`（单字符）。
 
-路径写法的规则：从顶层实例起逐段写全，段数必须和实例路径的段数相等；`*` 只占一段（不能只写末尾几段）；中间不关心的层用 `*` 占位。某一段带 `:N` 就匹配实例名，否则匹配组件名。例如三层装配「底座 → 大臂 → 轴承座」，下面三种写法等价：
+路径写法：从顶层实例起逐段写全，段数须与实例路径相等；`*` 只占一段（中间不关心的层用 `*` 占位），段末带 `:N` 匹配实例名，否则匹配组件名。如三层装配「底座 → 大臂 → 轴承座」，下面三种等价：
 
 ```toml
 [[link]]
@@ -356,12 +359,12 @@ offset = { xyz_mm = [0, 0, 2.5] }
 
 锚点表里的键：
 
-- `part`：模式（字符串或带 `body` 的显式表）。不写就用上下文给的默认零件（传感器里就是传感器的 `part`）。
+- `part`：零件模式；不写取上下文默认零件（传感器里即其 `part`）。
 - `radius_mm`（或 `radius_m`）：圆柱按半径选，容差 ±0.05 mm。
 - `pick`：只能取 `"largest"`，用于 `cylinder`，等价于 `largest_cylinder`。
-- `at`：圆柱取哪一点，四个取值：`center`（两端中点）、`end_a`、`end_b`、`front`（离零件包围盒中心更远的那一端；两端一样远报 E302）。
+- `at`：圆柱取点：`center`（中点）、`end_a`、`end_b`、`front`（离包围盒中心更远端；等距报 E302）。
 - `bbox_face`：`+x`、`-x`、`+y`、`-y`、`+z`、`-z`，取包围盒这个面的中心，面按零件自身的轴。
-- `bbox_about`：只用于 `bbox_center`，只能取 `"largest_cylinder"`：包围盒按最大圆柱的轴线对称量（圆柱轴线要和零件自身某根轴平行），用来排除只伸向一侧的接插件。没有圆柱报 E301，并列最大报 E302，轴线不平行或在盒外报 E304。
+- `bbox_about`：仅用于 `bbox_center`，取 `"largest_cylinder"`：按最大圆柱轴线对称量包围盒（轴须平行于零件自身轴），排除单侧凸出接插件；无圆柱报 E301，并列最大报 E302，不平行或在盒外报 E304。
 - `facing`：平面法向要朝哪个方向（方向词），夹角 5° 内。
 - `xyz_mm`：`point` 的坐标，设计坐标里的 mm。
 
@@ -407,11 +410,9 @@ axes = { z = { toward = { part = "镜头" } }, x = { nearest_own_axis = "right" 
 
 ## 9 镜像零件
 
-Fusion 里镜像出来的零件，坐标系是左手系，下面这几种写法在镜像零件上能照常用：方向词、`vector`、`point`、`bbox_center`、圆柱类和平面类锚点（`toward` / `away_from` 也行）。用锚点时会提示 I302，只是告诉你这里是镜像零件，不是错误。
+Fusion 镜像零件自身是左手系。方向词、`vector`、`point`、`bbox_center`、圆柱与平面锚点及 `toward` / `away_from` 均可照常用（用锚点时提示 I302，非错误）。仅两种报错：
 
-两种会报错：
-
-- E303：这种写法不能用在镜像零件上，只有 `part_origin` 和 `nearest_own_axis`（它们依赖零件自身的三根轴，镜像后是左手系）。改用 `bbox_center`、圆柱或平面锚点，或 `point` / `vector`、`toward` / `away_from`。
+- E303：`part_origin` 和 `nearest_own_axis` 依赖零件自身三轴，不能用于镜像零件；改用 `bbox_center`、圆柱/平面锚点、`point` / `vector` 或 `toward` / `away_from`。
 - E603：传感器库条目落在镜像零件上。改成自己写 `origin` + `axes`，或把传感器的 `part` 指到未镜像的那一个。
 
 ## 10 标定文件
@@ -429,7 +430,7 @@ joint_positions = { shoulder_joint = 0.0 }   # relative_to 跨过活动关节时
 source = "手工标定 2026-12-01"
 ```
 
-`joint_positions` 的单位：转动关节填度，滑动关节填 mm。`frame` 必填，`xyz_mm` 或 `xyz_m`、`rpy_deg` 或 `rpy_rad` 各必须给一种。`aliases` 是别名列表（标定工具习惯用的坐标系名）；`relative_to` 不写就是它在 URDF 里的父 link；`source` 记录这个值是怎么来的，只用于报告。
+`joint_positions` 转动填度、滑动填 mm。`frame` 必填，`xyz_mm` / `xyz_m` 与 `rpy_deg` / `rpy_rad` 各必填其一；`aliases` 为别名列表，`relative_to` 默认 URDF 父 link，`source` 仅记入报告。
 
 不想手写时用 `calib-add`，它会核对名字再往文件末尾追加一条：
 
@@ -518,9 +519,9 @@ source = "PLA 实心"
 
 ## 14 碰撞体和附加内容
 
-`[robot]` 的 `collision`（默认 `true`）：给有网格的 link 写 `<collision>`（用同份 DAE 网格）；写 `false` 则整机不写碰撞体与 `<gazebo>`（忽略 `[gazebo]`），也不做穿插检查。只想跳过个别 link（如外壳或装饰件），在该 `[[link]]` 上写 `collision = false`。
+`[robot]` 的 `collision`（默认 `true`）：整机碰撞总开关；写 `false` 则整机不写碰撞体与 `<gazebo>`（忽略 `[gazebo]`），也不做穿插检查。开启时，每个有网格的 `[[link]]` 按自身 `collision` 生成碰撞体：`true` / `"mesh"`（默认，URDF 用同份 DAE，MJCF 用 CoACD 凸块）、`false`（跳过该 link 的碰撞、穿插检查与凸分解），或基础几何体 `"cylinder"`（优先对齐轮轴或主圆柱轴并包裹截面）、`"box"`、`"capsule"`（MJCF 为原生胶囊体，URDF 拆为同位姿 1 圆柱 + 2 球帽；过短自动退化为球）、`"sphere"`。
 
-穿插检查按 CAD 姿态（各关节取零位偏移）两两查碰撞 link 的三角面相交（无容差）：关节直接相连（隔着无网格纯坐标系也算，兄弟不算）提示 I803；不相邻警告 W806，见报告第 10 节。
+穿插检查按 CAD 姿态（各关节取零位偏移）两两查碰撞体（网格或几何体）相交：关节直接相连（隔着无网格纯坐标系也算，兄弟不算）提示 I803；不相邻警告 W806，见报告第 10 节。
 
 `[gazebo]` 只写给了的键：`mu1`、`mu2`（摩擦系数，≥ 0）、`self_collide`（布尔值，写成 `selfCollide`），值不对报 E111。它给每个带碰撞体的 link 写 `<gazebo reference="…">`；个别 link 要不同值时别用 `[gazebo]`，改写在 `extra_xml` 里（否则同一 link 会出现两个块）。
 
@@ -573,6 +574,8 @@ self_collide = false
 
 **闭环连接** `[[mujoco.connect]]`：用于并联或四杆等闭环机构（在 URDF 树断开处闭合）。必填 `body1`、`body2`（两个不同 link 名，不能写 `base_footprint`，不存在报 E404）和 `anchor`（锚点表，写法见第 8 节，定球铰点）。MJCF 在 `<equality>` 写 `<connect>`，并自动把两端加入 `<contact><exclude>`。MuJoCo 在零位（全零读数 `qpos0`）锁定该约束，闭环回路上的关节不能用零位偏移或标定偏离 CAD 姿态（错开 > 0.01 mm 报 E111）。
 
+**预设姿态** `[[pose]]`：顶层表数组，写入 MJCF `<keyframe>`。键：`name`（必填）、`default`（默认 `false`；最多一个设 `true`，排在 keyframe 0）、`joints`（`{ 关节名 = 目标值 }` 非空表，转动填度、滑动填 mm，未列出的按 0；禁写未知、fixed、mimic 从动或超限关节，否则 E111；mimic 从动值自动推算，自由底座自动调整根 Z 使最低点贴地，位置执行器同步写入 `ctrl`）。
+
 ```toml
 [mujoco]
 enabled = true
@@ -589,13 +592,18 @@ kp = 12.0
 body1 = "coupler"
 body2 = "rocker"
 anchor = { feature = "cylinder", part = "销轴:1" }
+
+[[pose]]
+name = "crouch"
+default = true
+joints = { shoulder_pan = 0, elbow = -45 }
 ```
 
 其余对应关系：
 
 - link 嵌套为 `<body>`；revolute / continuous 写 hinge，prismatic 写 slide，fixed 直接焊在父 body 上；`mimic` 写成 `<equality>` 关节约束；关节的 `damping` / `friction` 写成 `damping` / `frictionloss`。
 - `<inertial>` 与 URDF 一致；可动分支上质量为 0 的焊接组自动补 0.001 kg 并报 W902。
-- 整机或该 link `collision = false` 时，geom 只显示不碰撞（`contype="0" conaffinity="0"`），不做凸分解；开启碰撞的 link 由 `group="2"` 显示网格加 `group="3"` 凸碰撞块组成。
+- 整机或该 link `collision = false` 时，geom 只显示不碰撞（`contype="0" conaffinity="0"`），不做凸分解；开启碰撞的 link 由 `group="2"` 显示网格加 `group="3"` 碰撞体（网格碰撞为 CoACD 凸块，几何体碰撞为原生 `cylinder` / `box` / `capsule` / `sphere`）组成。
 - 传感器、纯坐标系、相机及 IMU link 均生成 `<site name="<link>_site">`。带 `fovy_deg`（或名字、类型含 `camera` 且非 IMU）的 link 生成 `<camera name="<link>_cam">`（按光学系 +Z 前、+X 右、+Y 下，带 `fovy_deg` 时写 `fovy`）；`imu = true` 的 link（含内置雷达与带 IMU 相机的 `imu` 附加坐标系）在 `<sensor>` 下生成 `<accelerometer>`、`<gyro>`、`<framequat>`（`<前缀>_accel` / `_gyro` / `_quat`）。
 
-**凸分解和检查**：碰撞体用 CoACD（PyPI 包 `coacd`）拆成凸块；未安装报 E904（URDF 与报告照常输出，不装可设 `[mujoco] enabled = false` 或 `[robot] collision = false`；Intel Mac 无预编译包）。胖度 = 凸块体积和 ÷ 网格体积，> 2.0 报 W901；单 link 分解失败报 E905。装了 `mujoco` 时构建末尾自动编译 `scene.xml` 并试跑 2 秒仿真（E901、E902、W903；未装提示 I901）。MuJoCo 开启时 link 禁叫 `world`、机器人禁叫 `scene`（E105）。
+**凸分解和检查**：网格碰撞（`collision = true` / `"mesh"`）用 CoACD（PyPI 包 `coacd`）拆成凸块；全机碰撞均为几何体或关闭碰撞时无需安装 `coacd`。需凸分解但未安装报 E904（URDF 与报告照常输出，不装可改用几何体碰撞、设 `[mujoco] enabled = false` 或 `[robot] collision = false`；Intel Mac 无预编译包）。胖度 = 凸块体积和 ÷ 网格体积，> 2.0 报 W901；单 link 分解失败报 E905。装了 `mujoco` 时构建末尾自动编译 `scene.xml`，并从 CAD 姿态、加载状态及 `default = true` 的默认姿态（keyframe 0）各试跑 2 秒仿真（E901、E902、W903；未装提示 I901）。MuJoCo 开启时 link 禁叫 `world`、机器人禁叫 `scene`（E105）。

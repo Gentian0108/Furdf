@@ -1,0 +1,8 @@
+# 达妙 DM-J8009P-2EC 减速电机（9:1，交叉滚子轴承），24 V（支持 24–48 V；48 V 下空载 335 rpm）
+name = "dm_j8009p_24v"
+status = "verified"
+effort = 40            # 峰值
+velocity_deg_s = 1008  # 空载最大 168 rpm（24 V）
+source = "DM-J8009P-2EC 减速电机使用说明书 V1.3（2026-09-10）第 5 页，产品页 https://www.mdmbot.com/index.php?c=show&id=105"
+armature_kg_m2 = 0.015795
+armature_source = "2026年-达妙科技-产品选型表（2026-10-28）第 1 页：转子转动惯量 1.95e-4 kg·m² × 减速比 9²，https://gitee.com/kit-miao/damiao"

@@ -30,6 +30,122 @@ _JOINT_TYPE_ATTRS = (
     ("BallJointType", "ball"),
 )
 _JOINT_KINDS = frozenset(kind for _, kind in _JOINT_TYPE_ATTRS)
+_COLOR_PROP_IDS = (
+    "surface_albedo",
+    "opaque_albedo",
+    "color",
+    "metal_f0",
+    "plastic_albedo",
+    "transparent_color",
+    "generic_diffuse",
+)
+
+
+def _color_to_rgba(col) -> list[float] | None:
+    if col is None:
+        return None
+    try:
+        raw = (col.red, col.green, col.blue, getattr(col, "opacity", 255))
+    except Exception:
+        return None
+    out: list[float] = []
+    for v in raw:
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return None
+        fv = float(v)
+        if not math.isfinite(fv) or fv < 0.0 or fv > 255.0:
+            return None
+        out.append(round(fv / 255.0, 4) + 0.0)
+    return out
+
+
+def _prop_rgba(cp) -> list[float] | None:
+    try:
+        col = cp.value
+    except Exception:
+        col = None
+    if col is None:
+        try:
+            vals = getattr(cp, "values", None)
+            col = vals[0] if vals else None
+        except Exception:
+            col = None
+    return _color_to_rgba(col)
+
+
+def _appearance_color(app) -> list[float] | None:
+    if app is None:
+        return None
+    try:
+        props = getattr(app, "appearanceProperties", None)
+    except Exception:
+        props = None
+    if props is not None:
+        for pid in _COLOR_PROP_IDS:
+            try:
+                p = props.itemById(pid)
+                cp = adsk.core.ColorProperty.cast(p) if p is not None else None
+            except Exception:
+                cp = None
+            if cp is not None:
+                rgba = _prop_rgba(cp)
+                if rgba is not None:
+                    return rgba
+        try:
+            items = list(props)
+        except Exception:
+            try:
+                items = [props.item(i) for i in range(int(props.count))]
+            except Exception:
+                items = []
+        by_id: dict[str, list[float]] = {}
+        first_any: list[float] | None = None
+        for p in items:
+            try:
+                cp = adsk.core.ColorProperty.cast(p)
+                if cp is None:
+                    continue
+                rgba = _prop_rgba(cp)
+                if rgba is None:
+                    continue
+                if first_any is None:
+                    first_any = rgba
+                pid = str(cp.id or "").strip().lower()
+                if pid:
+                    by_id.setdefault(pid, rgba)
+            except Exception:
+                continue
+        for pid in _COLOR_PROP_IDS:
+            if pid in by_id:
+                return by_id[pid]
+        if first_any is not None:
+            return first_any
+    try:
+        return _color_to_rgba(getattr(app, "color", None))
+    except Exception:
+        return None
+
+
+def _body_color(body) -> list[float] | None:
+    try:
+        c = _appearance_color(getattr(body, "appearance", None))
+    except Exception:
+        c = None
+    if c is not None:
+        return c
+    try:
+        mat = body.material
+        return _appearance_color(getattr(mat, "appearance", None)) if mat is not None else None
+    except Exception:
+        return None
+
+
+def _occ_color(occ) -> list[float] | None:
+    try:
+        app = getattr(occ, "appearance", None)
+        return _appearance_color(app) if app is not None else None
+    except Exception:
+        return None
 
 
 def _pt(p):
@@ -139,10 +255,14 @@ def _scan_body(body, component, timings=None):
     planes.sort(key=lambda p: -p["area"])
     truncated = len(cyls) > MAX_CYL_PER_BODY or len(planes) > MAX_PLANE_PER_BODY
     bb = body.boundingBox
-    return {"name": body.name, "visible": bool(body.isLightBulbOn and component.isBodiesFolderLightBulbOn),
-            "bbox": [_pt(bb.minPoint), _pt(bb.maxPoint)],
-            "cylinders": cyls[:MAX_CYL_PER_BODY], "planes": planes[:MAX_PLANE_PER_BODY], "truncated": truncated,
-            "phys": _phys(body, timings)}
+    out = {"name": body.name, "visible": bool(body.isLightBulbOn and component.isBodiesFolderLightBulbOn),
+           "bbox": [_pt(bb.minPoint), _pt(bb.maxPoint)],
+           "cylinders": cyls[:MAX_CYL_PER_BODY], "planes": planes[:MAX_PLANE_PER_BODY], "truncated": truncated,
+           "phys": _phys(body, timings)}
+    color = _body_color(body)
+    if color is not None:
+        out["color"] = color
+    return out
 
 
 def _document_info(document):
@@ -469,6 +589,9 @@ def scan_design(design, document, timings: dict | None = None) -> dict:
             rec = {"id": len(instances), "parent": parent_rec["id"], "component": register(occ.component), "name": occ.name,
                    "path": path, "transform": t, "mirrored": _det3(t) < 0,
                    "visible": visible, "effective_visible": visible and parent_rec["effective_visible"]}
+            occ_color = _occ_color(occ)
+            if occ_color is not None:
+                rec["color"] = occ_color
             occ_paths["+".join(path)] = path
             try:
                 fp = occ.fullPathName

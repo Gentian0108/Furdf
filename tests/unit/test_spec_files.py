@@ -13,7 +13,7 @@ KEYS = ("name output front up mesh_max_dev_mm mesh_uri include_hidden unclaimed 
         "mimic joint multiplier offset_deg offset_mm child_axes axes offset xyz_mm rpy_deg part extra_frames keep motor "
         "frame aliases relative_to xyz_m rpy_rad joint_positions source "
         "feature radius_mm pick at bbox_face bbox_about facing direction sense vector toward away_from nearest_own_axis on_axis_at from of height_mm lowest_of total_mass_kg total_mass_g mass_g mass_kg density_g_cm3 density_kg_m3 mass_source collision extra_xml mu1 mu2 self_collide "
-        "coacd_threshold damping friction fovy_deg imu").split()
+        "coacd_threshold damping friction fovy_deg imu visual_colors default joints").split()
 
 
 def read(name):
@@ -68,5 +68,5 @@ def test_prompt_rules_and_clues():
 
 def test_guide_documents_every_mujoco_key():
     g = read("guide.md")
-    names = [k.name for k in config.MUJOCO_KEYS + config.MUJOCO_ACTUATOR_KEYS + config.MUJOCO_CONNECT_KEYS]
+    names = [k.name for k in config.MUJOCO_KEYS + config.MUJOCO_ACTUATOR_KEYS + config.MUJOCO_CONNECT_KEYS + config.POSE_KEYS]
     assert [n for n in names if f"`{n}`" not in g] == []

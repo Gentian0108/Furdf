@@ -305,7 +305,7 @@ def decompose(model: RobotModel, output_dir: Path, cache_dir: Path, build_dir: P
     target = build_dir / FILE_NAME
     target.unlink(missing_ok=True)
     threshold = float(model.plan.mujoco.get("coacd_threshold", 0.05))
-    colliding = [k for k in model.links if model.plan.collision and k.collision and model.plan.meshes.get(k.name)]
+    colliding = [k for k in model.links if model.plan.collision and k.collision and k.collision_shape == "mesh" and model.plan.meshes.get(k.name)]
     names = [k.name for k in colliding]
     thr_of = {k.name: float(k.coacd_threshold) if k.coacd_threshold is not None else threshold for k in colliding}
     py, version = None, None

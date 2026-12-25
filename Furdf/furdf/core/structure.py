@@ -59,6 +59,7 @@ class Body:
     planes: tuple[Plane, ...]
     truncated: bool
     phys: BodyPhys | None = None   # None = 扫描时读不到
+    color: tuple[float, float, float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -81,6 +82,7 @@ class Instance:
     mirrored: bool
     visible: bool
     effective_visible: bool
+    color: tuple[float, float, float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -159,6 +161,12 @@ class Structure:
 
     def component_of(self, inst: int) -> Component:
         return self.components[self.instances[inst].component]
+
+    def part_color(self, inst_id: int, body_index: int) -> tuple[float, float, float, float] | None:
+        inst = self.instances[inst_id]
+        if inst.color is not None:
+            return inst.color
+        return self.component_of(inst_id).bodies[body_index].color
 
     def comp_name(self, inst: int) -> str:
         return normalize(self.component_of(inst).name)
@@ -361,6 +369,17 @@ def _v3_opt(x: Any) -> Vec | None:
     return v
 
 
+def _color_opt(x: Any) -> tuple[float, float, float, float] | None:
+    if x is None:
+        return None
+    if not isinstance(x, (list, tuple)) or len(x) != 4 or any(isinstance(c, bool) for c in x):
+        raise ValueError("color")
+    out = tuple(float(c) for c in x)
+    if not all(math.isfinite(c) and 0.0 <= c <= 1.0 for c in out):
+        raise ValueError("color")
+    return out  # type: ignore[return-value]
+
+
 def _path_tuple(x: Any) -> tuple[str, ...]:
     if not isinstance(x, (list, tuple)) or not all(isinstance(s, str) for s in x):
         raise TypeError("path")
@@ -409,7 +428,8 @@ def loads(data: dict) -> Structure:
         for cid, c in data["components"].items():
             bodies = tuple(Body(b["index"], b["name"], b["visible"], _v(b["bbox"][0]), _v(b["bbox"][1]),
                                 tuple(Cylinder(float(k["radius"]), _v(k["origin"]), _v(k["axis"]), float(k["t_min"]), float(k["t_max"]), float(k["area"])) for k in b["cylinders"]),
-                                tuple(Plane(_v(p["origin"]), _v(p["normal"]), float(p["area"])) for p in b["planes"]), b["truncated"], _phys(b["phys"])) for b in c["bodies"])
+                                tuple(Plane(_v(p["origin"]), _v(p["normal"]), float(p["area"])) for p in b["planes"]), b["truncated"], _phys(b["phys"]),
+                                _color_opt(b.get("color"))) for b in c["bodies"])
             if [b.index for b in bodies] != list(range(len(bodies))):
                 raise KeyError("bodies.index")
             comps[cid] = Component(cid, c["key"], c["revision"], c["name"], bodies)
@@ -419,7 +439,8 @@ def loads(data: dict) -> Structure:
                 ((n == 0 and i["parent"] is None and i["path"] == []) or (n > 0 and isinstance(i["parent"], int) and 0 <= i["parent"] < n))
             if not ok:
                 raise KeyError(f"instances[{n}]")
-            insts.append(Instance(i["id"], i["parent"], i["component"], i["name"], tuple(i["path"]), _v(i["transform"]), i["mirrored"], i["visible"], i["effective_visible"]))
+            insts.append(Instance(i["id"], i["parent"], i["component"], i["name"], tuple(i["path"]), _v(i["transform"]),
+                                  i["mirrored"], i["visible"], i["effective_visible"], _color_opt(i.get("color"))))
         if not insts:
             raise KeyError("instances")
         raw_joints = data.get("fusion_joints", ())
@@ -445,10 +466,12 @@ def dumps(s: Structure) -> dict:
              "cylinders": [{"radius": k.radius, "origin": L(k.origin), "axis": L(k.axis), "t_min": k.t_min, "t_max": k.t_max, "area": k.area} for k in b.cylinders],
              "planes": [{"origin": L(p.origin), "normal": L(p.normal), "area": p.area} for p in b.planes], "truncated": b.truncated,
              "phys": None if b.phys is None else {"solid": b.phys.solid, "material": b.phys.material, "density_g_cm3": b.phys.density_g_cm3,
-                                                  "volume_mm3": b.phys.volume_mm3, **_props_dict(b.phys.props)}} for b in c.bodies]}
+                                                  "volume_mm3": b.phys.volume_mm3, **_props_dict(b.phys.props)},
+             **({} if b.color is None else {"color": L(b.color)})} for b in c.bodies]}
             for cid, c in s.components.items()},
         "instances": [{"id": i.id, "parent": i.parent, "component": i.component, "name": i.name, "path": L(i.path), "transform": L(i.transform),
-                       "mirrored": i.mirrored, "visible": i.visible, "effective_visible": i.effective_visible} for i in s.instances],
+                       "mirrored": i.mirrored, "visible": i.visible, "effective_visible": i.effective_visible,
+                       **({} if i.color is None else {"color": L(i.color)})} for i in s.instances],
         "fusion_joints": [
             {"name": j.name, "kind": j.kind, "occurrence_one": L(j.occurrence_one), "occurrence_two": L(j.occurrence_two),
              "origin_mm": None if j.origin_mm is None else L(j.origin_mm),

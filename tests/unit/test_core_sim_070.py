@@ -151,7 +151,9 @@ def test_link_collision_and_coacd_threshold_config(tmp_path):
     assert [(k.name, k.collision, k.coacd_threshold) for k in c.links] == [
         ("b", False, 0.01), ("c", True, 1.0), ("d", True, None)]
 
-    for bad_col in ('"no"', "0", "1"):
+    c, d = _load_cfg(tmp_path, MINI + '[base]\nlink = "b"\n[[link]]\nname = "b"\ncollision = "no"\n')
+    assert c is None and [(i.code, i.where) for i in d.items] == [("E108", "link[b].collision")]
+    for bad_col in ("0", "1"):
         c, d = _load_cfg(tmp_path, MINI + f'[base]\nlink = "b"\n[[link]]\nname = "b"\ncollision = {bad_col}\n')
         assert c is None and [(i.code, i.where) for i in d.items] == [("E111", "link[b].collision")]
 

@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 import furdf
-from . import decomp, mjcf, mjcheck, model
+from . import decomp, mjcf, mjcheck, model, urdf
 from .diag import Diagnostics, FurdfError, Level
 
 STEP_ORDER = ("plan", "mesh", "model", "urdf", "preview", "fk_check", "render", "overlap", "decompose", "mjcf", "mujoco_check", "report")  # 和 pipeline.STEP_ORDER 一致（报告在它前面，不能 import）
@@ -247,19 +247,73 @@ def _has_collision_links(plan) -> bool:
     return bool(plan is not None and plan.collision and (not any(plan.meshes.values()) or any(k.collision and plan.meshes.get(k.name) for k in plan.links)))
 
 
-def _collision(plan, ov_raw: dict | None) -> dict | None:
+def _has_mesh_collision_links(plan) -> bool:
+    return bool(plan is not None and plan.collision and (
+        not any(plan.meshes.values()) or any(k.collision and k.collision_shape == "mesh" and plan.meshes.get(k.name) for k in plan.links)
+    ))
+
+
+def _primitive_rows(plan, joints, output_dir: Path) -> list[dict]:
+    if plan is None or not plan.collision:
+        return []
+    out: list[dict] = []
+    for k in plan.links:
+        if not k.collision or k.collision_shape in ("mesh", "none") or not plan.meshes.get(k.name):
+            continue
+        prim = urdf.fit_primitive_for_plan(plan, joints, k, output_dir)
+        if prim is None:
+            continue
+        row: dict = {"link": k.name, "shape": prim.kind, "configured_shape": k.collision_shape}
+        if prim.fallback_from:
+            row["fallback_from"] = prim.fallback_from
+        if prim.kind == "box":
+            row["size_mm"] = [round(s * 1000.0, 4) for s in prim.size]
+        elif prim.kind == "sphere":
+            row["radius_mm"] = round(prim.size[0] * 1000.0, 4)
+        elif prim.kind == "cylinder":
+            row["radius_mm"] = round(prim.size[0] * 1000.0, 4)
+            row["length_mm"] = round(prim.size[1] * 1000.0, 4)
+        elif prim.kind == "capsule":
+            r_mm, h_mm = prim.size[0] * 1000.0, prim.size[1] * 1000.0
+            row["radius_mm"] = round(r_mm, 4)
+            row["cylinder_length_mm"] = round(2.0 * h_mm, 4)
+            row["total_length_mm"] = round(2.0 * (h_mm + r_mm), 4)
+        out.append(row)
+    return out
+
+
+def _pose_rows(plan, joints) -> list[dict]:
+    if plan is None or not getattr(plan, "poses", None):
+        return []
+    ordered = [p for p in plan.poses if p.default] + [p for p in plan.poses if not p.default]
+    by_jn = {j.name: j for j in joints}
+    out: list[dict] = []
+    for idx, p in enumerate(ordered):
+        jvals: dict[str, float] = {}
+        for jname, v_int in p.joints.items():
+            j = by_jn.get(jname)
+            rot = j is not None and j.type in ("revolute", "continuous")
+            jvals[jname] = round(math.degrees(v_int) if rot else float(v_int), 4)
+        out.append({"keyframe": idx, "name": p.name, "default": p.default, "joints": jvals})
+    return out
+
+
+def _collision(plan, ov_raw: dict | None, primitives: list[dict] | None = None) -> dict | None:
     if plan is None:
         return None
     if not plan.collision:
         return {"enabled": False}
-    out = {"enabled": True, "links": sum(1 for k in plan.links if k.collision and plan.meshes.get(k.name)), "pairs": None}
+    out: dict = {"enabled": True, "links": sum(1 for k in plan.links if k.collision and plan.meshes.get(k.name)), "pairs": None}
+    if primitives:
+        out["primitives"] = primitives
     if ov_raw is not None:
         out["pairs"] = [p for p in _dicts(ov_raw.get("pairs")) if isinstance(p.get("a"), str) and isinstance(p.get("b"), str)]      # 和 overlap_diagnostics 一样跳过残缺的对
         out["seconds"] = _num(ov_raw.get("seconds"))
     return out
 
 
-def _mujoco(plan, mj_raw: dict | None, dec_raw: dict | None, chk_raw: dict | None) -> dict | None:
+def _mujoco(plan, mj_raw: dict | None, dec_raw: dict | None, chk_raw: dict | None,
+            primitives: list[dict] | None = None, poses: list[dict] | None = None) -> dict | None:
     """报告里「MuJoCo」一节的数据。关掉输出时只有 enabled = false；三个中间文件的原样内容不进 report.json，只留要显示的字段。"""
     if plan is None:
         return None
@@ -273,8 +327,13 @@ def _mujoco(plan, mj_raw: dict | None, dec_raw: dict | None, chk_raw: dict | Non
         and isinstance(c.get("anchor_mm"), (list, tuple)) and len(c["anchor_mm"]) == 3
         and all(_num(x) is not None for x in c["anchor_mm"])
     ]
-    out = {"enabled": True, "actuators_cfg": cfg.get("actuators", "auto"), "collision": _has_collision_links(plan),
-           "connects": connects, "mjcf": None, "decompose": None, "check": None}
+    out: dict = {"enabled": True, "actuators_cfg": cfg.get("actuators", "auto"), "collision": _has_collision_links(plan),
+                 "connects": connects, "mjcf": None, "decompose": None, "check": None}
+    if primitives:
+        out["primitives"] = primitives
+        out["mesh_collision"] = _has_mesh_collision_links(plan)
+    if poses:
+        out["poses"] = poses
     if mj_raw is not None:
         out["mjcf"] = {k: mj_raw.get(k) for k in ("base", "base_reason", "floor_z_m", "floor_source")}
         out["mjcf"]["files"] = [x for x in mj_raw.get("files") or [] if isinstance(x, str)] if isinstance(mj_raw.get("files"), list) else []
@@ -300,6 +359,7 @@ def _mujoco(plan, mj_raw: dict | None, dec_raw: dict | None, chk_raw: dict | Non
                         "box_diff_max_mm": max(diffs, default=None),
                         "sim_seconds": _num((chk_raw.get("sim") or {}).get("seconds")) if isinstance(chk_raw.get("sim"), dict) else None,
                         "has_load": isinstance(chk_raw.get("sim_load"), dict) and bool(chk_raw["sim_load"]),
+                        "has_default_pose": isinstance(chk_raw.get("sim_default_pose"), dict) and bool(chk_raw["sim_default_pose"]),
                         "tried": [x for x in chk_raw["tried"] if isinstance(x, str)] if isinstance(chk_raw.get("tried"), list) else None,
                         "prefer": chk_raw.get("prefer") if isinstance(chk_raw.get("prefer"), str) else None}
     return out
@@ -354,6 +414,9 @@ def build_report(build_dir: Path, output_dir: Path, run_diags: Diagnostics | Non
     renders_dir = output_dir / "renders"
     renders = sorted(p.name for p in renders_dir.glob("*.png")) if renders_dir.is_dir() else []
     motors = _motors(m) if m is not None else []
+    joints_for_meta = m.joints if m is not None else (plan.joints if plan is not None else [])
+    prims = _primitive_rows(plan, joints_for_meta, output_dir)
+    poses = _pose_rows(plan, joints_for_meta)
     return {
         "format": "furdf.report", "version": 1,
         "robot": plan.robot if plan is not None else None,
@@ -368,8 +431,8 @@ def build_report(build_dir: Path, output_dir: Path, run_diags: Diagnostics | Non
         "sensors": sensors,
         "calib": plan.calib_diffs if plan is not None else None,
         "mesh": mesh, "ground": _ground(m, stats),
-        "collision": _collision(plan, ov_raw),
-        "mujoco": _mujoco(plan, mj_raw, dec_raw, chk_raw),
+        "collision": _collision(plan, ov_raw, prims),
+        "mujoco": _mujoco(plan, mj_raw, dec_raw, chk_raw, prims, poses),
         "mirror": _mirror(plan) if plan is not None else None, "mass": (plan.mass_report or None) if plan is not None else None, "hints": list(HINTS),
         "renders": renders,
         "output_dir": str(output_dir),
@@ -606,15 +669,38 @@ def _mass_lines(rep: dict) -> list[str]:
     return out
 
 
+def _prim_line(p: dict) -> str:
+    shape = p.get("shape")
+    note = f"（由短粗 {p['fallback_from']} 自动退化）" if p.get("fallback_from") else ""
+    if shape == "box":
+        detail = f"尺寸 {_vec(p.get('size_mm'))} mm"
+    elif shape == "sphere":
+        detail = f"半径 {_g(p.get('radius_mm'), 2)} mm"
+    elif shape == "cylinder":
+        detail = f"半径 {_g(p.get('radius_mm'), 2)} mm，长 {_g(p.get('length_mm'), 2)} mm"
+    elif shape == "capsule":
+        detail = f"半径 {_g(p.get('radius_mm'), 2)} mm，圆柱段长 {_g(p.get('cylinder_length_mm'), 2)} mm（总长 {_g(p.get('total_length_mm'), 2)} mm）"
+    else:
+        detail = str(shape)
+    return f"- {p.get('link')}（{shape}{note}）：{detail}"
+
+
 def _collision_lines(rep: dict) -> list[str]:
     c = rep.get("collision")
     if c is None:
         return [_missing(rep)]
     if not c.get("enabled"):
         return ["没有输出碰撞体（[robot] collision = false），也没有做穿插检查。"]
+    prims = _dicts(c.get("primitives"))
     if c.get("pairs") is None:
-        return [_missing(rep, blender=True)]
-    out = [f"{_int(c.get('links'))} 个 link 带碰撞体，和显示用同一个网格。CAD 姿态下的穿插检查用了 {_g(c.get('seconds'), 2)} 秒。"]
+        out = [_missing(rep, blender=True)]
+        if prims:
+            out += ["", "几何体碰撞形状：", *(_prim_line(p) for p in prims)]
+        return out
+    mesh_note = "其中部分使用几何体碰撞形状（见下），其余和显示用同一个网格" if prims else "和显示用同一个网格"
+    out = [f"{_int(c.get('links'))} 个 link 带碰撞体，{mesh_note}。CAD 姿态下的穿插检查用了 {_g(c.get('seconds'), 2)} 秒。"]
+    if prims:
+        out += ["", "几何体碰撞形状：", *(_prim_line(p) for p in prims)]
     for adjacent, title in ((True, "相邻 link 的穿插（运动规划软件里可以把这些对设成不查碰撞）："), (False, "不相邻 link 的穿插（请核对）：")):
         rows = [f"- {p.get('a')} — {p.get('b')}：{_int(p.get('tri_pairs'))} 对三角形" for p in c["pairs"] if (p.get("adjacent") is True) == adjacent]
         out += ["", title, *(rows or ["没有。"])]
@@ -685,9 +771,23 @@ def _mujoco_lines(rep: dict) -> list[str]:
     if conns:
         out += ["", "闭环连接（[[mujoco.connect]]，锚点在 body1 坐标系下，单位 mm）：",
                 *(f"- {c.get('body1')} — {c.get('body2')}：锚点 {_vec(c.get('anchor_mm'))} mm" for c in conns)]
+    prims = _dicts(mj.get("primitives"))
+    if prims:
+        out += ["", "几何体碰撞形状（group 3）：", *(_prim_line(p) for p in prims)]
+    poses = _dicts(mj.get("poses"))
+    if poses:
+        out += ["", "预设姿态（<keyframe>）："]
+        for p in poses:
+            tag = "（默认姿态，keyframe 0）" if p.get("default") else f"（keyframe {_int(p.get('keyframe'))}）"
+            jtxt = "、".join(f"{jn}={_g(jv, 2)}" for jn, jv in (p.get("joints") or {}).items()) if isinstance(p.get("joints"), dict) else ""
+            out.append(f"- {p.get('name')}{tag}" + (f"：{jtxt}" if jtxt else ""))
+        if any(p.get("default") for p in poses):
+            out.append("说明：qpos0 保持 URDF 零位；启动载入默认姿态可在代码中调用 `mujoco.mj_resetDataKeyframe(model, data, 0)`，或在 `mujoco.viewer` 右侧 Keyframe 面板加载 Key 0。")
     h = mj.get("decompose")
     if not mj.get("collision"):
         out += ["", "碰撞关掉了，没有做凸分解。"]
+    elif prims and not mj.get("mesh_collision", True) and h is None:
+        out += ["", "全部碰撞 link 使用几何体碰撞形状，无需 CoACD 凸分解。"]
     elif h is None:
         out += ["", "凸分解：", _missing(rep, blender=True)]        # 缺文件时留着标题，不然那一句看不出缺的是什么
     else:
@@ -713,7 +813,12 @@ def _mujoco_lines(rep: dict) -> list[str]:
         diff = c.get("box_diff_max_mm")
         diff = f"（最大差 {_g(diff, 4)} mm）" if diff is not None else ""
         secs = _g(c.get("sim_seconds"), 2) if c.get("sim_seconds") is not None else "2"
-        both = "（从 CAD 姿态和从加载状态各跑一次）" if c.get("has_load") else ""
+        if c.get("has_default_pose") and c.get("has_load"):
+            both = "（从 CAD 姿态、加载状态及默认姿态 keyframe 0 各跑一次）"
+        elif c.get("has_load"):
+            both = "（从 CAD 姿态和从加载状态各跑一次）"
+        else:
+            both = ""
         out += [f"通过{where}。网格位置和 URDF 一致{diff}，{secs} 秒仿真稳定{both}。"]
     elif st == "skipped":
         out += [f"跳过：{mjcheck.I901_MESSAGE}。", mjcheck.install_hint(c.get("tried"), prefer=c.get("prefer")) + "。"]

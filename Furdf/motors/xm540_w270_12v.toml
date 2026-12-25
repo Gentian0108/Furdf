@@ -1,0 +1,6 @@
+# Dynamixel XM540-W270-T/R（272.5:1），12.0 V
+name = "xm540_w270_12v"
+status = "verified"
+effort = 10.6          # 堵转，12.0 V
+velocity_deg_s = 180   # 空载 30 rpm，12.0 V
+source = "ROBOTIS e-Manual XM540-W270-T/R 的 Specifications 表（2026-12-25 查看），https://emanual.robotis.com/docs/en/dxl/x/xm540-w270/"

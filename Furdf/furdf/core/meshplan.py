@@ -111,7 +111,9 @@ def plan_meshes(structure: Structure, owner: dict[tuple[int, int], str], manifes
             (failed if e.visible else hidden).append(_label(structure, inst_id, body))
         else:
             ground = ground_targets is None or (inst_id, body) in ground_targets
-            out.setdefault(owner[(inst_id, body)], []).append(MeshRef(e.key, body, e.file, e.unit_mm, inst.transform, inst.mirrored, inst.path, ground))
+            c = structure.part_color(inst_id, body)
+            kw = {"color": c} if "color" in MeshRef.__dataclass_fields__ else {}
+            out.setdefault(owner[(inst_id, body)], []).append(MeshRef(e.key, body, e.file, e.unit_mm, inst.transform, inst.mirrored, inst.path, ground, **kw))
     if missing:
         diags.error("E707", "", f"网格缓存里缺 {len(missing)} 个实体的网格", _HINT, missing)
     if hidden or failed:

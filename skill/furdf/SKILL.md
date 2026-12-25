@@ -51,13 +51,13 @@ description: 为 Fusion 里的机器人总装起草并调通 Furdf 配置文件�
 
 ### 4. 构建
 
-第一次构建前先问用户要不要 MuJoCo 文件（默认会输出）。要的话，MuJoCo 输出需要一个装了 CoACD 的 Python：先问用户，同意了再运行 `pip install coacd`（不要自己决定安装）；不确定装在哪个 Python 上，就先构建一次，报错 E904 时照它给的那条命令装。用户不想装，或在 Intel 芯片的 Mac 上（没有现成的安装包），就在配置里写 `[mujoco]` 的 `enabled = false`。
+第一次构建前先问用户要不要 MuJoCo 文件（默认会输出）。要的话，默认网格碰撞需要一个装了 CoACD 的 Python（若各碰撞 link 全改用 `"cylinder"`、`"box"`、`"capsule"`、`"sphere"` 基础几何体或 `collision = false`，则无需 CoACD）：先问用户，同意了再运行 `pip install coacd`（不要自己决定安装）；不确定装在哪个 Python 上，就先构建一次，报错 E904 时照它给的那条命令装。用户不想装，或在 Intel 芯片的 Mac 上（没有现成的安装包），就改用基础几何体碰撞，或在配置里写 `[mujoco]` 的 `enabled = false`。
 
 运行 `./rerun.command`。提示没有网格缓存时，请用户在 Fusion 里再运行 Furdf，弹窗选「是」（导出网格）。没装 CoACD 时构建在「凸分解」这一步报 E904，URDF 和报告照常输出，只是没有 MuJoCo 文件；装好后直接再构建一次。
 
 ### 5. 看渲染图和报告
 
-读 `report.md`：自查结果、每个 link 含哪些零件、关节正方向、警告。再看 `renders/` 里的图（你看不了图就请用户看）：每种颜色应该正好是一起动的那些零件。
+读 `report.md`：自查结果、每个 link 含哪些零件、关节正方向、警告。再看 `renders/` 里的图（你看不了图就请用户看）：`overview.png` 等检查图里每种颜色应该正好是一起动的那些零件（有 CAD 外观色时还会多一张真彩 `appearance.png`）。
 
 ### 6. 核对质量
 
@@ -94,4 +94,4 @@ description: 为 Fusion 里的机器人总装起草并调通 Furdf 配置文件�
 - 不改 CAD，不写 `cache/` 下的任何文件。
 - link 和关节的名字只用英文字母、数字、下划线。
 - 长度单位毫米，角度单位度。
-- `[mujoco]` 默认不写；只有用户明确要改底座、执行器、碰撞块的粗细（`coacd_threshold`，默认不写，用户嫌碰撞块太粗或太多时才在 `[mujoco]` 或单个 `[[link]]` 上写；不需碰撞的单个 `[[link]]` 可写 `collision = false`）、排除碰撞对（`exclude_contacts`）、闭环铰接（`[[mujoco.connect]]`，回路关节零位须保持 CAD 姿态）或关掉 MuJoCo 输出（`enabled = false`）时才写。
+- `[mujoco]` 默认不写；只有用户明确要改底座、执行器、碰撞块的粗细（`coacd_threshold`，默认不写，用户嫌碰撞块太粗或太多时才在 `[mujoco]` 或单个 `[[link]]` 上写；轮子、连杆等可按需在 `[[link]]` 写 `collision = "cylinder" | "box" | "capsule" | "sphere"`，不需碰撞的写 `collision = false`）、排除碰撞对（`exclude_contacts`）、闭环铰接（`[[mujoco.connect]]`，回路关节零位须保持 CAD 姿态）或关掉 MuJoCo 输出（`enabled = false`）时才写。外观默认保留 CAD 配色，只有用户明确要求按 link 分色时才在 `[robot]` 写 `visual_colors = "links"`；预设关键帧姿态按用户需求写顶层 `[[pose]]`。

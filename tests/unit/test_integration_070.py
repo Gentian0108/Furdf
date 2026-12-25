@@ -257,7 +257,7 @@ anchor = { feature = "cylinder", part = "LoopPin*" }
     assert frozenset(("coupler", "crank_b")) in excludes
 
     report_txt = (work / "report.md").read_text(encoding="utf-8")
-    assert "furdf 0.7.0" in report_txt
+    assert f"furdf {furdf.__version__}" in report_txt
 
 
 @pytest.mark.real_mujoco

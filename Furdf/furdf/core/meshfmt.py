@@ -105,20 +105,40 @@ class DaeWriter:
             self._cleanup()
             raise
         self.np = self.nn = self.nt = 0
+        self._colors: list[str] = []
+        self._color_id: dict[str, int] = {}
+        self._counts: list[int] = []
+        self._batches: list[int] = []
 
-    def add(self, P: Sequence[Vec], N: Sequence[Vec], T: Sequence[tuple[tuple[int, int], tuple[int, int], tuple[int, int]]]) -> None:
+    def add(self, P: Sequence[Vec], N: Sequence[Vec], T: Sequence[tuple[tuple[int, int], tuple[int, int], tuple[int, int]]],
+            rgba: tuple[float, float, float, float] | None = None) -> None:
         """追加一批；出错时先 abort（删临时文件）再抛，之后这个写入器不能再用。"""
         if self._state != "open":
             raise ValueError("DaeWriter 已经关闭或中止，不能再 add")
         try:
+            col = tuple(float(c) for c in (self.rgba if rgba is None else rgba))
+            if len(col) != 4 or not all(math.isfinite(c) for c in col):
+                raise ValueError("rgba 必须是 4 个有限数字")
             s = self.to_m
             op, on = self.np, self.nn
-            pos = " ".join(f"{x * s:.6f} {y * s:.6f} {z * s:.6f}" for x, y, z in P) + " "
-            nrm = " ".join(f"{x:g} {y:g} {z:g}" for x, y, z in N) + " "
-            idx = " ".join(f"{v + op} {n + on}" for tri in T for v, n in tri) + " "
-            self._f["pos"].write(pos)
-            self._f["nrm"].write(nrm)
-            self._f["idx"].write(idx)
+            pos = (" ".join(f"{x * s:.6f} {y * s:.6f} {z * s:.6f}" for x, y, z in P) + " ") if len(P) else ""
+            nrm = (" ".join(f"{x:g} {y:g} {z:g}" for x, y, z in N) + " ") if len(N) else ""
+            idx = (" ".join(f"{v + op} {n + on}" for tri in T for v, n in tri) + " ") if len(T) else ""
+            if pos:
+                self._f["pos"].write(pos)
+            if nrm:
+                self._f["nrm"].write(nrm)
+            if len(T):
+                self._f["idx"].write(idx + "\n")
+                rgba_str = " ".join(f"{c:g}" for c in col)
+                cid = self._color_id.get(rgba_str)
+                if cid is None:
+                    cid = len(self._colors)
+                    self._color_id[rgba_str] = cid
+                    self._colors.append(rgba_str)
+                    self._counts.append(0)
+                self._counts[cid] += len(T)
+                self._batches.append(cid)
         except BaseException:
             self.abort()
             raise
@@ -174,11 +194,41 @@ class DaeWriter:
 
     def _assemble(self, dest: Path) -> None:
         xyz = '<param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/>'
-        rgba = " ".join(f"{c:g}" for c in self.rgba)
+        tri_in = '<input semantic="VERTEX" source="#mesh-vtx" offset="0"/><input semantic="NORMAL" source="#mesh-nrm" offset="1"/>'
+        single = len(self._colors) <= 1
 
         def copy(out, k):
             with open(self._tmp[k], encoding="utf-8") as src:
                 shutil.copyfileobj(src, out)
+
+        def copy_idx(out, want_cid: int | None):
+            with open(self._tmp["idx"], encoding="utf-8") as src:
+                for cid, line in zip(self._batches, src):
+                    if want_cid is None or cid == want_cid:
+                        out.write(line.rstrip("\n"))
+
+        if single:
+            rgba = self._colors[0] if self._colors else " ".join(f"{c:g}" for c in self.rgba)
+            effects = ('<effect id="fx"><profile_COMMON><technique sid="common"><phong>'
+                       f'<diffuse><color>{rgba}</color></diffuse><specular><color>0.2 0.2 0.2 1</color></specular>'
+                       '<shininess><float>20</float></shininess></phong></technique></profile_COMMON></effect>')
+            materials = '<material id="mat" name="mat"><instance_effect url="#fx"/></material>'
+            binds = '<instance_material symbol="mat" target="#mat"/>'
+        else:
+            effects = "".join(
+                f'<effect id="fx_{k}"><profile_COMMON><technique sid="common"><phong>'
+                f'<diffuse><color>{c}</color></diffuse><specular><color>0.2 0.2 0.2 1</color></specular>'
+                '<shininess><float>20</float></shininess></phong></technique></profile_COMMON></effect>'
+                for k, c in enumerate(self._colors)
+            )
+            materials = "".join(
+                f'<material id="mat_{k}" name="mat_{k}"><instance_effect url="#fx_{k}"/></material>'
+                for k in range(len(self._colors))
+            )
+            binds = "".join(
+                f'<instance_material symbol="mat_{k}" target="#mat_{k}"/>'
+                for k in range(len(self._colors))
+            )
 
         with open(dest, "w", encoding="utf-8") as out:
             out.write('<?xml version="1.0" encoding="utf-8"?>\n'
@@ -186,10 +236,8 @@ class DaeWriter:
                       '<asset><contributor><authoring_tool>Furdf</authoring_tool></contributor>'
                       f'<created>{_TIME}</created><modified>{_TIME}</modified>'
                       '<unit name="meter" meter="1"/><up_axis>Z_UP</up_axis></asset>\n'
-                      '<library_effects><effect id="fx"><profile_COMMON><technique sid="common"><phong>'
-                      f'<diffuse><color>{rgba}</color></diffuse><specular><color>0.2 0.2 0.2 1</color></specular>'
-                      '<shininess><float>20</float></shininess></phong></technique></profile_COMMON></effect></library_effects>\n'
-                      '<library_materials><material id="mat" name="mat"><instance_effect url="#fx"/></material></library_materials>\n'
+                      f'<library_effects>{effects}</library_effects>\n'
+                      f'<library_materials>{materials}</library_materials>\n'
                       '<library_geometries><geometry id="mesh" name="mesh"><mesh>\n'
                       f'<source id="mesh-pos"><float_array id="mesh-pos-a" count="{3 * self.np}">')
             copy(out, "pos")
@@ -197,13 +245,19 @@ class DaeWriter:
                       f'<source id="mesh-nrm"><float_array id="mesh-nrm-a" count="{3 * self.nn}">')
             copy(out, "nrm")
             out.write(f'</float_array><technique_common><accessor source="#mesh-nrm-a" count="{self.nn}" stride="3">{xyz}</accessor></technique_common></source>\n'
-                      '<vertices id="mesh-vtx"><input semantic="POSITION" source="#mesh-pos"/></vertices>\n'
-                      f'<triangles material="mat" count="{self.nt}"><input semantic="VERTEX" source="#mesh-vtx" offset="0"/>'
-                      '<input semantic="NORMAL" source="#mesh-nrm" offset="1"/><p>')
-            copy(out, "idx")
-            out.write('</p></triangles>\n</mesh></geometry></library_geometries>\n'
+                      '<vertices id="mesh-vtx"><input semantic="POSITION" source="#mesh-pos"/></vertices>\n')
+            if single:
+                out.write(f'<triangles material="mat" count="{self.nt}">{tri_in}<p>')
+                copy_idx(out, None)
+                out.write('</p></triangles>\n')
+            else:
+                for k, cnt in enumerate(self._counts):
+                    out.write(f'<triangles material="mat_{k}" count="{cnt}">{tri_in}<p>')
+                    copy_idx(out, k)
+                    out.write('</p></triangles>\n')
+            out.write('</mesh></geometry></library_geometries>\n'
                       '<library_visual_scenes><visual_scene id="scene" name="scene"><node id="node" name="node">'
-                      '<instance_geometry url="#mesh"><bind_material><technique_common><instance_material symbol="mat" target="#mat"/>'
+                      f'<instance_geometry url="#mesh"><bind_material><technique_common>{binds}'
                       '</technique_common></bind_material></instance_geometry></node></visual_scene></library_visual_scenes>\n'
                       '<scene><instance_visual_scene url="#scene"/></scene>\n</COLLADA>\n')
 
@@ -220,12 +274,16 @@ def _slice(t: str, tag: str) -> str:
 
 
 def dae_text_arrays(path: Path) -> tuple[str, str, str, tuple[float, float, float, float], float]:
-    """DaeWriter 写出的 DAE 的文本切片：顶点文本、法向文本、索引文本、颜色、单位（米）。"""
+    """DaeWriter 写出的 DAE 的文本切片：顶点文本、法向文本、索引文本（多材质时按顺序拼接）、首个漫反射颜色、单位（米）。"""
+    path = Path(path)
     try:
-        t = Path(path).read_text(encoding="utf-8")
+        t = path.read_text(encoding="utf-8")
         pos = _slice(t, '<float_array id="mesh-pos-a"')
         nrm = _slice(t, '<float_array id="mesh-nrm-a"')
-        idx = _slice(t, "<p>")
+        ps = re.findall(r"<p>([^<]*)</p>", t)
+        if not ps:
+            raise ValueError("找不到 <p>")
+        idx = ps[0] if len(ps) == 1 else " ".join(p.strip() for p in ps if p.strip())
         m = re.search(r"<diffuse><color>([^<]+)</color>", t)
         col = tuple(float(x) for x in m.group(1).split()) if m else (0.7, 0.7, 0.7, 1.0)
         um = re.search(r'<unit[^>]*meter="([^"]+)"', t)
@@ -235,6 +293,63 @@ def dae_text_arrays(path: Path) -> tuple[str, str, str, tuple[float, float, floa
     except (OSError, ValueError) as e:
         raise ValueError(f"{path.name}：DAE 读不了或不是 Furdf 写的格式（{e}）") from e
     return pos, nrm, idx, col, unit  # type: ignore[return-value]
+
+
+def dae_material_groups(path: Path) -> list[tuple[tuple[float, float, float, float], slice]]:
+    """读出 DAE 里每个 <triangles> 块的 (rgba, tri_slice)；单材质与多材质都适用。"""
+    path = Path(path)
+    try:
+        root = ET.fromstring(path.read_text(encoding="utf-8"))
+        ns = root.tag[:root.tag.index("}") + 1] if root.tag.startswith("{") else ""
+        effect_colors: dict[str, tuple[float, float, float, float]] = {}
+        for fx in root.iter(ns + "effect"):
+            fid = fx.get("id")
+            col_el = fx.find(f".//{ns}diffuse/{ns}color")
+            if fid and col_el is not None and col_el.text:
+                vals = tuple(float(x) for x in col_el.text.split())
+                if len(vals) != 4:
+                    raise ValueError("颜色不是四个数")
+                effect_colors[fid] = vals  # type: ignore[assignment]
+        mat_colors: dict[str, tuple[float, float, float, float]] = {}
+        for mat in root.iter(ns + "material"):
+            mid = mat.get("id")
+            ie = mat.find(ns + "instance_effect")
+            url = (ie.get("url") or "") if ie is not None else ""
+            if mid and url.startswith("#") and url[1:] in effect_colors:
+                mat_colors[mid] = effect_colors[url[1:]]
+        symbol_colors = dict(mat_colors)
+        for im in root.iter(ns + "instance_material"):
+            sym = im.get("symbol")
+            tgt = im.get("target") or ""
+            if sym and tgt.startswith("#") and tgt[1:] in mat_colors:
+                symbol_colors[sym] = mat_colors[tgt[1:]]
+        groups: list[tuple[tuple[float, float, float, float], slice]] = []
+        offset = 0
+        tri_els = list(root.iter(ns + "triangles"))
+        if not tri_els:
+            raise ValueError("找不到 <triangles>")
+        for tri_el in tri_els:
+            inputs = tri_el.findall(ns + "input")
+            stride = max((int(inp.get("offset", "0")) for inp in inputs), default=0) + 1
+            p_el = tri_el.find(ns + "p")
+            if p_el is None:
+                raise ValueError("找不到 <p>")
+            tokens = (p_el.text or "").split()
+            for tok in tokens:
+                int(tok)
+            if len(tokens) % (3 * stride):
+                raise ValueError("<p> 里的索引个数不对")
+            cnt = len(tokens) // (3 * stride)
+            raw_cnt = tri_el.get("count")
+            if raw_cnt is not None and int(raw_cnt) != cnt:
+                raise ValueError("<triangles> 的 count 和 <p> 不一致")
+            sym = tri_el.get("material") or ""
+            rgba = symbol_colors.get(sym, (0.7, 0.7, 0.7, 1.0))
+            groups.append((rgba, slice(offset, offset + cnt)))
+            offset += cnt
+    except (OSError, ValueError, ET.ParseError) as e:
+        raise ValueError(f"{path.name}：DAE 读不了或不是 Furdf 写的格式（{e}）") from e
+    return groups
 
 
 def dae_triangles(path: Path) -> tuple[list[Vec], list[tuple[int, int, int]]]:

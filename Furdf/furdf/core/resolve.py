@@ -3,25 +3,27 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from . import frames, mass, vec
 from .calib import apply_calib, entry_from_json, entry_to_json
 from .claim import Finder, claim, claimed_bbox
-from .config import FOOTPRINT_JOINT, FOOTPRINT_LINK, CalibEntry, Config, JointCfg, SensorCfg, sensor_joint_name
+from .config import FOOTPRINT_JOINT, FOOTPRINT_LINK, PRIMITIVE_SHAPES, CalibEntry, Config, JointCfg, SensorCfg, sensor_joint_name
 from .diag import Diagnostics
 from .kinds.anchors import resolve_anchor
 from .kinds.directions import has_explicit_sign, resolve_axis_line, resolve_direction
 from .kinds.grounds import ground_height
+from .kinds.joint_types import ZERO_LIMIT_EPS
 from .kinds.origins import resolve_origin
-from .model import BuildPlan, JointModel, LinkModel, MotorUse, RobotModel
+from .model import BuildPlan, JointModel, LinkModel, MotorUse, PoseModel, RobotModel
 from .motor_lib import MotorEntry
 from .names import PartPattern, similar
 from .schema import get_kind
 from .sensor_lib import SensorEntry, check_entry_use, check_orientation, expand_extra_frames, shell_size
-from .structure import Structure, Target
-from .tree import check_mimic, check_tree, fk, path_between
+from .structure import AXIS_PARALLEL_COS, Cylinder, Structure, Target, merge_cylinders
+from .tree import check_mimic, check_tree, fk, mimic_gain, path_between
 from .vec import Frame, Line, Vec
 
 AXIS_EPS = 1e-6
@@ -171,6 +173,149 @@ def _placeholder(e: _Edge) -> JointModel:
 
 def _color(c: tuple[float, float, float] | None) -> tuple[float, float, float, float] | None:
     return None if c is None else (c[0], c[1], c[2], 1.0)
+
+
+def _perp_basis(a: Vec) -> tuple[Vec, Vec]:
+    ref = (1.0, 0.0, 0.0) if abs(a[0]) < 0.9 else (0.0, 1.0, 0.0)
+    u2 = vec.norm(vec.cross(a, ref))
+    u1 = vec.cross(u2, a)
+    return u1, u2
+
+
+def _body_sample_local(body) -> list[Vec]:
+    """实体局部采样点（mm）：若是单轴包络圆柱则采样两端圆周 32 点（避免 AABB 角点把半径放大 √2），否则取局部包围盒 8 角点。"""
+    if body.cylinders:
+        local_cyls = merge_cylinders(list(body.cylinders))
+        if len(local_cyls) == 1:
+            c = local_cyls[0]
+            a = vec.norm(c.axis)
+            p0 = vec.add(c.origin, vec.mul(a, c.t_min))
+            p1 = vec.add(c.origin, vec.mul(a, c.t_max))
+            tol = max(0.1, 1e-3 * c.radius)
+            ok = True
+            for i in range(3):
+                rp = c.radius * math.sqrt(max(0.0, 1.0 - a[i] * a[i]))
+                lo_i, hi_i = min(p0[i], p1[i]) - rp, max(p0[i], p1[i]) + rp
+                if abs(lo_i - body.bbox_min[i]) > tol or abs(hi_i - body.bbox_max[i]) > tol:
+                    ok = False
+                    break
+            if ok:
+                u1, u2 = _perp_basis(a)
+                pts: list[Vec] = []
+                for k in range(16):
+                    ang = 2.0 * math.pi * k / 16.0
+                    rim = vec.add(vec.mul(u1, c.radius * math.cos(ang)), vec.mul(u2, c.radius * math.sin(ang)))
+                    pts.append(vec.add(p0, rim))
+                    pts.append(vec.add(p1, rim))
+                return pts
+    lo, hi = body.bbox_min, body.bbox_max
+    return [(x, y, z) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
+
+
+def _link_prim_fallback(structure: Structure, owner: Mapping[tuple[int, int], str], link_name: str,
+                        cad_frame: Frame, shape: str) -> tuple[Vec | None, tuple[Vec, ...]]:
+    """无 DAE 时的几何兜底与主圆柱轴（都在 link 的 cad_frame 下，长度 mm）。"""
+    leaves = [(inst_id, body_idx) for (inst_id, body_idx), who in sorted(owner.items()) if who == link_name]
+    if not leaves:
+        return None, ()
+    inv = cad_frame.inverse()
+    raw_cyls: list[Cylinder] = []
+    pts: list[Vec] = []
+    for inst_id, body_idx in leaves:
+        m = structure.instances[inst_id].transform
+        body = structure.component_of(inst_id).bodies[body_idx]
+        for c in body.cylinders:
+            ax = vec.mat4_rotate(m, c.axis)
+            if vec.length(ax) > 0:
+                raw_cyls.append(Cylinder(c.radius, vec.mat4_apply(m, c.origin), vec.norm(ax), c.t_min, c.t_max, c.area))
+        for lp in _body_sample_local(body):
+            pts.append(inv.point(vec.mat4_apply(m, lp)))
+    prim_axis: Vec | None = None
+    merged = merge_cylinders(raw_cyls)
+    if merged:
+        ranked = sorted(merged, key=lambda c: (-c.area, -c.radius))
+        top = ranked[0]
+        tied = any(abs(vec.dot(c.axis, top.axis)) < AXIS_PARALLEL_COS and c.area >= top.area * 0.95 for c in ranked[1:])
+        if not tied:
+            local_ax = inv.direction(top.axis)
+            if vec.length(local_ax) > 0:
+                prim_axis = vec.norm(local_ax)
+    if shape not in PRIMITIVE_SHAPES and len(leaves) > 16 and pts:
+        lo = tuple(min(p[i] for p in pts) for i in range(3))
+        hi = tuple(max(p[i] for p in pts) for i in range(3))
+        pts = [(x, y, z) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
+    return prim_axis, tuple(pts)
+
+
+def _resolve_poses(config: Config, joint_models: Mapping[str, JointModel], all_known_joints: Mapping[str, str],
+                   diags: Diagnostics) -> list[PoseModel]:
+    """[[pose]] 语义校验与单位换算（度/mm → rad/mm，补齐默认 0 与 mimic 从动关节值）。"""
+    if not config.poses:
+        return []
+    active_masters = [j.name for j in joint_models.values() if j.type != "fixed" and j.mimic is None]
+
+    def ultimate_master(j: JointModel) -> str:
+        cur, seen = j, {j.name}
+        while cur.mimic is not None:
+            nxt = joint_models.get(cur.mimic.joint)
+            if nxt is None or nxt.name in seen:
+                return cur.mimic.joint
+            seen.add(nxt.name)
+            cur = nxt
+        return cur.name
+
+    out: list[PoseModel] = []
+    for p in config.poses:
+        q_master: dict[str, float] = {}
+        ok = True
+        for jname, val_cfg in p.joints.items():
+            loc = f"{p.where}.joints.{jname}"
+            jm = joint_models.get(jname)
+            if jm is None:
+                kind = all_known_joints.get(jname)
+                if kind == "fixed":
+                    diags.error("E111", loc, f"关节 {jname} 是 fixed 固定关节，没有自由度，不能在 [[pose]] 里设值",
+                                "只给 revolute、continuous 或 prismatic 的主动关节设值", candidates=active_masters[:10])
+                else:
+                    diags.error("E111", loc, f"[[pose]] 引用了不存在的关节 {jname}", "检查关节名拼写；只能写活动的主动关节",
+                                candidates=similar(jname, active_masters) or active_masters[:10])
+                ok = False
+                continue
+            if jm.type == "fixed":
+                diags.error("E111", loc, f"关节 {jname} 是 fixed 固定关节，没有自由度，不能在 [[pose]] 里设值",
+                            "只给 revolute、continuous 或 prismatic 的主动关节设值", candidates=active_masters[:10])
+                ok = False
+                continue
+            if jm.mimic is not None:
+                mname = ultimate_master(jm)
+                diags.error("E111", loc, f"关节 {jname} 是 mimic 从动关节，它的值由主动关节自动算出，不能在 [[pose]] 里直接设",
+                            f"改给它的主动关节 {mname} 设值")
+                ok = False
+                continue
+            rot = jm.type in ("revolute", "continuous")
+            q_int = math.radians(val_cfg) if rot else float(val_cfg)
+            if jm.limit is not None:
+                if not (jm.limit.lower - ZERO_LIMIT_EPS <= q_int <= jm.limit.upper + ZERO_LIMIT_EPS):
+                    k_u, u_str = (math.degrees(1.0), "°") if rot else (1.0, " mm")
+                    diags.error("E111", loc,
+                                f"关节 {jname} 的目标值 {val_cfg:g}{u_str} 超出限位 [{jm.limit.lower * k_u:.6g}, {jm.limit.upper * k_u:.6g}]{u_str}",
+                                "把目标值调回限位范围内，或修改该关节的 limit")
+                    ok = False
+                    continue
+                q_int = min(max(q_int, jm.limit.lower), jm.limit.upper)
+            q_master[jname] = q_int
+        if not ok:
+            continue
+
+        def eval_joint(j: JointModel, seen: tuple[str, ...] = ()) -> float:
+            m = joint_models.get(j.mimic.joint) if j.mimic is not None else None
+            if m is None or j.name in seen:
+                return q_master.get(j.name, 0.0)
+            return mimic_gain(j, m) * eval_joint(m, seen + (j.name,)) + j.mimic.offset
+
+        full_q = {j.name: eval_joint(j) for j in joint_models.values() if j.type != "fixed"}
+        out.append(PoseModel(p.name, p.default, full_q))
+    return out
 
 
 def _check_mujoco_overrides(overrides: dict[str, dict], joints: dict[str, JointModel], diags: Diagnostics) -> None:
@@ -384,7 +529,7 @@ def _resolve_joint(e: _Edge, P: Frame, ctx: _Ctx, owner: dict, diags: Diagnostic
 
 
 def _resolve_sensor(e: _Edge, P: Frame, finder: Finder, front: Vec, up: Vec, structure: Structure,
-                    diags: Diagnostics) -> tuple[JointModel, LinkModel, Frame] | None:
+                    owner: Mapping[tuple[int, int], str], diags: Diagnostics) -> tuple[JointModel, LinkModel, Frame] | None:
     s, entry, target = e.sensor, e.entry, e.target
     part = s.part
 
@@ -429,7 +574,9 @@ def _resolve_sensor(e: _Edge, P: Frame, finder: Finder, front: Vec, up: Vec, str
     fovy_deg = s.fovy_deg if s.fovy_deg is not None else entry_fovy
     entry_imu = bool(getattr(entry, "imu", False)) if entry is not None else False
     is_imu = s.imu if s.imu is not None else entry_imu
-    link = LinkModel(s.name, F, None, part is None, s.type, fovy_deg=fovy_deg, is_imu=is_imu)
+    prim_axis, prim_points = _link_prim_fallback(structure, owner, s.name, F, "mesh") if part is not None else (None, ())
+    link = LinkModel(s.name, F, None, part is None, s.type, fovy_deg=fovy_deg, is_imu=is_imu,
+                     prim_axis=prim_axis, prim_points=prim_points)
     return JointModel(e.name, "fixed", s.parent, s.name, F.express_in(P), None, None, None, 0.0, False, {}), link, F
 
 
@@ -487,8 +634,12 @@ def resolve_plan(config: Config, structure: Structure, library: dict[str, Sensor
 
     def link_model(name: str, f: Frame) -> LinkModel:
         lk = link_cfg.get(name)
+        shape = lk.collision_shape if lk else "mesh"
+        prim_axis, prim_points = _link_prim_fallback(structure, cres.owner, name, f, shape)
         return LinkModel(name, f, _color(lk.color) if lk else None, not (lk and lk.parts), None,
-                         lk.collision if lk else True, lk.coacd_threshold if lk else None)
+                         lk.collision if lk else True, lk.coacd_threshold if lk else None,
+                         user_color=bool(lk and lk.color is not None), collision_shape=shape,
+                         prim_axis=prim_axis, prim_points=prim_points)
 
     cad: dict[str, Frame] = {base.link: frame0}
     link_models: dict[str, LinkModel] = {base.link: link_model(base.link, frame0)}
@@ -510,7 +661,7 @@ def resolve_plan(config: Config, structure: Structure, library: dict[str, Sensor
                 jm, f = r
                 lm = link_model(e.child, f)
             elif e.kind == "sensor":
-                r = _resolve_sensor(e, P, finder, front, up, structure, diags)
+                r = _resolve_sensor(e, P, finder, front, up, structure, cres.owner, diags)
                 if r is None:
                     continue
                 jm, lm, f = r
@@ -539,6 +690,10 @@ def resolve_plan(config: Config, structure: Structure, library: dict[str, Sensor
 
     _apply_motors(config, motors or {}, joint_models, diags)
     _check_mujoco_overrides(config.mujoco.overrides, joint_models, diags)
+    known_joints = {e.name: (e.joint.type if e.joint is not None else "fixed") for e in edges}
+    if config.base.footprint:
+        known_joints.setdefault(FOOTPRINT_JOINT, "fixed")
+    resolved_poses = _resolve_poses(config, joint_models, known_joints, diags)
     resolved_connects, connect_wheres = _resolve_mujoco_contacts_and_connects(config, names, link_models, ctx, diags)
     inertials, mass_report = {}, {}
     if not diags.has_errors:
@@ -549,7 +704,8 @@ def resolve_plan(config: Config, structure: Structure, library: dict[str, Sensor
     mj_dict["connects"] = resolved_connects
     plan = BuildPlan(config.robot.name, front, up, config.robot.mesh_max_dev_mm, config.robot.mesh_uri, base.link, base.footprint, spec,
                      links, joints, {n.name: [] for n in links}, cres.report, [], diags, [], sens.checks,
-                     inertials=inertials, mass_report=mass_report, collision=config.robot.collision, gazebo=dict(config.gazebo), mujoco=mj_dict)
+                     inertials=inertials, mass_report=mass_report, collision=config.robot.collision, gazebo=dict(config.gazebo), mujoco=mj_dict,
+                     visual_colors=config.robot.visual_colors, poses=resolved_poses)
     _calibrate(joints, base.link, [n.name for n in links], base.footprint, calib, diags, plan)
     _check_connect_qpos0(resolved_connects, link_models, joints, base.link, diags, connect_wheres)
     if diags.has_errors:

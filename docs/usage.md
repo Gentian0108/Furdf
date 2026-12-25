@@ -103,7 +103,7 @@ parts = ["*"]
 - 第 11 节「MuJoCo」：底座、执行器表、补了最小质量的 link、每个 link 的碰撞块数和胖度、加载检查的结果。
 - 第 12 节「提醒」：需要你知道但不算错的事。
 
-再打开 `renders/` 里的图：每种颜色应该正好是一起动的那些零件。最后打开 `<机器人名>_preview.blend` 拖动关节，确认方向对。
+再打开 `renders/` 里的图：`overview.png` 等检查图始终按每个 link 一种颜色渲染，每种颜色应该正好是一起动的那些零件；若设计里带有零件外观色（默认 `visual_colors = "cad"`），还会多出一张保留真实 CAD 配色的 `appearance.png`，`.dae` 和 `<机器人名>_preview.blend` 也保留逐零件外观色（想一律按 link 上调色板色可在 `[robot]` 写 `visual_colors = "links"`）。最后打开 `<机器人名>_preview.blend` 拖动关节，确认方向对。
 
 ## 标定
 
@@ -161,12 +161,13 @@ pip install coacd
 
 构建在「凸分解」这一步停下，报 E904。URDF、`meshes/`、Blender 预览、`renders/` 和 `report.md` 照常输出；MuJoCo 文件不写，上一次构建留下的 MuJoCo 文件（`<机器人名>.xml`、`scene.xml`、显示用的网格、`meshes/collision/`）也会被删掉，免得你拿着旧模型当新的用。装好以后什么都不用改，再构建一次，凸分解会自动重跑。
 
-不想装的两条路：
+不想装的三条路：
 
+- 改用基础几何体碰撞：给各 `[[link]]` 写 `collision = "cylinder"`、`"box"`、`"capsule"` 或 `"sphere"`（不碰撞的件写 `false`）；只要没有 link 用默认的网格碰撞（`true` / `"mesh"`），输出 MuJoCo 文件不需要 CoACD。
 - 不要 MuJoCo 文件：`[mujoco]` 里写 `enabled = false`。关掉以后，Furdf 只删上一次自己写出的 MuJoCo 文件；输出文件夹里你自己放的同名文件不会被动。
 - 要 MuJoCo 文件但不要碰撞体（只看或只做运动学）：`[robot]` 里写 `collision = false`。这也会去掉 URDF 里的 `<collision>`，这时不需要 CoACD。
 
-Intel 芯片的 Mac：CoACD 没有现成的安装包，`pip install coacd` 会退到从源码编译，大概率失败。用上面两条路之一，或自己编译 CoACD。
+Intel 芯片的 Mac：CoACD 没有现成的安装包，`pip install coacd` 会退到从源码编译，大概率失败。用上面三条路之一，或自己编译 CoACD。
 
 ### 输出什么、怎么打开
 
@@ -207,11 +208,12 @@ python -m mujoco.viewer --mjcf scene.xml
 - 测过的 MuJoCo 版本：4.2.0（Python 3.11 和 3.14）。最低要 3.1.0：Furdf 给位置执行器写的 `kv` 属性是 3.1.0 才有的。
 - 能动的关节默认带执行器，底座、执行器、`response_hz`、`coacd_threshold`、关节阻尼 `damping` 与静摩擦 `friction`、闭环铰接 `[[mujoco.connect]]` 怎么写见 [docs/format.md](format.md) 第 6、15 节；不想要这项输出就写 `[mujoco]` 的 `enabled = false`。
 - 并联或四杆等闭环机构：URDF 只能表达树，先断开回路里的一处关节，再在 `[mujoco]` 下写 `[[mujoco.connect]]`（指定 `body1`、`body2` 和球铰 `anchor`）在 MuJoCo 里闭合；闭环回路上的关节在零位读数（`qpos0`）下必须保持 CAD 装配姿态。
-- 相机与 IMU：库条目或 `[[sensor]]` 带 `fovy_deg` 时，MJCF 的 `<camera>` 自动写入垂直视场角 `fovy`；带 `imu = true`（如内置 `livox_*` 和 `realsense_d435i` 的 `imu` 附加坐标系，或手写 `imu = true`）时，自动在 `<sensor>` 下生成三轴加速度计、陀螺仪和四元数传感器。
+- 相机与 IMU：库条目或 `[[sensor]]` 带 `fovy_deg` 时，MJCF 的 `<camera>` 自动写入垂直视场角 `fovy`；带 `imu = true`（如内置 `livox_*`、`realsense_d435i` 和 `orbbec_gemini_335*` 的 `imu` 附加坐标系，或手写 `imu = true`）时，自动在 `<sensor>` 下生成三轴加速度计、陀螺仪和四元数传感器。
+- 预设姿态：需要站立、下蹲或收拢等关键帧时，在顶层写 `[[pose]]`（给 `name`、`joints = { 关节名 = 度或mm }`，可选 `default = true` 排到 keyframe 0；mimic 从动值与自由底座贴地高度自动推算）。
 - 默认的位置执行器能撑住关节带动的那些零件的自重（机械臂、云台）；腿式机器人站着时腿还要扛机身，默认值不够，要写 `kp`。`continuous` 关节用速度执行器，不算重力，偏心的会被自重带着慢慢转，要更有劲就写 `kv`。默认值也不知道真实电机多大力：写了 `effort` 或 `motor` 才会限制最大力，都不写的话目标离得越远推得越狠，可能压进别的东西里；要像真电机，在关节上写 `motor`（见下面「本地电机库」）；只想让关节更硬或更软，用 `[[mujoco.actuator]]` 写 `kp`。
 - 夹东西：MJCF 里的 `cone="elliptic" impratio="10"` 是给夹爪写的。MuJoCo 默认的摩擦算法会让夹住的东西慢慢滑出去：SO-101（`sts3215_12v`）夹一个边长 20 mm 的方块 10 秒，量方块相对夹爪移动了多少：这样写，10 g、200 g、500 g 的分别约 1.8、0.7、1.9 mm；换回默认算法，10 g 的滑约 14 mm，200 g 的约 9 秒、500 g 的约 5 秒就滑脱掉下去。代价是有接触时仿真一般慢一成左右，轮子持续打滑时最多慢三分之一；几个零件一开始就深深嵌在一起时也更容易发散（报 W903，先按报告里的穿插表 W806 处理）。不夹东西、想用回默认的，在自己的场景里 include 后面写 `<option cone="pyramidal" impratio="1"/>`。
 - 轮子的默认值只按轮子自己的惯量算，不知道整车多重，起步偏慢、停在坡上会往下溜（车越重、轮子越轻溜得越快）；要更有劲就给轮子写 `kv`。
-- 装了 `mujoco` 的 Python 时，构建最后会真的加载 `scene.xml`：编译失败报 E902，附 MuJoCo 的原话；把网格的位置和 URDF 在 CAD 姿态下的位置对一遍（对不上报 E901）；再不给控制量仿真两次、每次 2.0 秒，一次从 CAD 姿态起，一次从加载状态（关节全 0，也就是 `python -m mujoco.viewer --mjcf scene.xml` 打开时的样子）起。任何一次出现 NaN、MuJoCo 自己的不稳定警告、body 速度大得离谱，或自由底座掉到地面以下，报 W903，消息里说明是哪次起跑。没装就跳过这项检查，报告里给一条提示 I901，列出试过的 Python。找 Python 的顺序同上（按真实路径去重；Mac 没装命令行工具时，`/usr/bin` 里的 python3 是个会弹安装窗口的桩，跳过它；Windows 上注册表里登记的也算）；点名的安装命令是 `"<路径>" -m pip install mujoco`，写法和 coacd 那条一样，优先点名已经装了 coacd 的那个 Python。
+- 装了 `mujoco` 的 Python 时，构建最后会真的加载 `scene.xml`：编译失败报 E902，附 MuJoCo 的原话；把网格的位置和 URDF 在 CAD 姿态下的位置对一遍（对不上报 E901）；再不给控制量仿真两次、每次 2.0 秒，一次从 CAD 姿态起，一次从加载状态（关节全 0，也就是 `python -m mujoco.viewer --mjcf scene.xml` 打开时的样子）起（若设了 `default = true` 的 `[[pose]]`，还会从 keyframe 0 再跑一次 2.0 秒）。任何一次出现 NaN、MuJoCo 自己的不稳定警告、body 速度大得离谱，或自由底座掉到地面以下，报 W903，消息里说明是哪次起跑。没装就跳过这项检查，报告里给一条提示 I901，列出试过的 Python。找 Python 的顺序同上（按真实路径去重；Mac 没装命令行工具时，`/usr/bin` 里的 python3 是个会弹安装窗口的桩，跳过它；Windows 上注册表里登记的也算）；点名的安装命令是 `"<路径>" -m pip install mujoco`，写法和 coacd 那条一样，优先点名已经装了 coacd 的那个 Python。
 - 凸分解的结果按网格内容缓存在工作文件夹的 `cache/coacd/` 里，网格和 `coacd_threshold` 都没变时再构建不会重新分解；SO-101（7 个零件）第一次约 1 分钟，之后用缓存几秒；大网格更久，请耐心等（终端里每个 link 开始分解时会打印一行「凸分解 <link>（第几个/共几个）…」）。升级了 `coacd` 会重算；升级 Furdf 小版本不再无故重算（只有缓存格式或参数含义变了才会重算）。缓存默认保留最近使用的 64 份，删掉 `cache/coacd/` 只是让下次重算，不会出错。
 - 看碰撞体分得好不好：读报告第 11 节的碰撞块表（体积小于 1 mm³ 的薄片丢掉后，碰撞块重新编号）。「胖度」是碰撞块体积之和 ÷ 网格体积，越接近 1 越贴合；块之间有重叠时重叠部分算两遍，所以会略偏高；超过 2.0 报 W901。网格不封闭时没有体积，胖度写「量不出」，不报错。例如 SO-101 的活动夹爪（jaw）在默认的 `coacd_threshold` 下分成 37 块，胖度 1.06；同一个网格整个包成一个凸包是 2.33，夹爪的缝就被填平了。块太粗或太多时调 `coacd_threshold`（整机在 `[mujoco]` 调，个别 link 可在对应 `[[link]]` 里单独写 `coacd_threshold`），越小块越多、越贴合。
 - 碰撞块是凸的，所以 MuJoCo 里的碰撞只是原网格的近似，凹处是用若干凸块拼出来的，仍会比原网格略粗。URDF 不受影响，它的碰撞网格仍是原网格。网格不是单个干净封闭实体的 link（多个零件拼成的一般都是），碰撞块还会整体向外胖出最长边的 0.5% 左右（150 mm 长的 link 约 0.8 mm），因为 CoACD 会先把网格重新包一层；单个封闭的零件（比如 SO-101 的活动夹爪）没有这个偏差。做很小间隙的配合或夹取时要留意。
@@ -249,7 +251,7 @@ CAD 里本来就叠在一起的两个零件，在 MuJoCo 里一加载就会互�
 
 ## 碰撞体
 
-默认每个有网格的 link 都带 `<collision>`，用的网格和显示是同一个（按 `mesh_max_dev_mm` 减过面，默认 0.1 mm）。整机不要碰撞就在 `[robot]` 里写 `collision = false`，这时不做穿插检查，也不写 `<gazebo>` 块（`[gazebo]` 表被忽略），附加 XML 照旧贴进去；只想关掉个别装饰件或护罩的碰撞，在对应 `[[link]]` 里写 `collision = false`。`[gazebo]` 的摩擦系数和 `extra_xml` 的写法见 [docs/format.md](format.md) 第 14 节。
+默认每个有网格的 link 都带 `<collision>`，用的网格和显示是同一个（`collision = true` 或 `"mesh"`，按 `mesh_max_dev_mm` 减过面，默认 0.1 mm）；轮子、连杆等也可在对应 `[[link]]` 写 `collision = "cylinder"`、`"box"`、`"capsule"` 或 `"sphere"` 拟合成基础几何体（MuJoCo 里直接用原生几何体，省去该 link 的凸分解），装饰件或护罩写 `collision = false`。整机不要碰撞就在 `[robot]` 里写 `collision = false`，这时不做穿插检查，也不写 `<gazebo>` 块（`[gazebo]` 表被忽略），附加 XML 照旧贴进去。`[gazebo]` 的摩擦系数和 `extra_xml` 的写法见 [docs/format.md](format.md) 第 14 节。
 
 已知限制：
 
@@ -295,7 +297,7 @@ rerun.command compare reference.urdf --mode axes --tol-mm 1.0 --tol-deg 0.1 --me
 
 ## 本地传感器库
 
-传感器的原点和轴向只能来自内置库或厂家手册。内置库是 `Furdf/sensors/` 里的 TOML 条目（目前有 `livox_mid360`、`livox_mid360s`、`livox_avia`、`realsense_d435`、`realsense_d435i`、`realsense_d405`）；你自己的传感器可以在工作文件夹的 `sensors/` 里放一份同格式的 `<名字>.toml`，配置里 `[[sensor]]` 的 `type` 写它的 `name`。条目的字段（`part_hints`、`manual`、`[shell]`、`[origin]`、`[axes]`、`[offset]`，以及可选的 `fovy_deg`、`imu`、`[[extra_frame]]`）照 `Furdf/sensors/` 里已有的条目写；`status` 写 `unverified` 表示还没对过手册，报告里会提醒。内置传感器列表见 [format.md](format.md) 的「传感器库」一节。
+传感器的原点和轴向只能来自内置库或厂家手册。内置库是 `Furdf/sensors/` 里的 TOML 条目（目前有 `livox_mid360`、`livox_mid360s`、`livox_avia`、`realsense_d435`、`realsense_d435i`、`realsense_d405`、`zed_2i`、`orbbec_gemini_335`、`orbbec_gemini_335l`）；你自己的传感器可以在工作文件夹的 `sensors/` 里放一份同格式的 `<名字>.toml`，配置里 `[[sensor]]` 的 `type` 写它的 `name`。条目的字段（`part_hints`、`manual`、`[shell]`、`[origin]`、`[axes]`、`[offset]`，以及可选的 `fovy_deg`、`imu`、`[[extra_frame]]`）照 `Furdf/sensors/` 里已有的条目写；`status` 写 `unverified` 表示还没对过手册，报告里会提醒。内置传感器列表见 [format.md](format.md) 的「传感器库」一节。
 
 ## 本地电机库
 

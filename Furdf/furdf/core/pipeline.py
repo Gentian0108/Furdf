@@ -431,6 +431,15 @@ def _plan_body(ctx: BuildContext, d: Diagnostics) -> None:
         d.info("I704", "", "还没有网格缓存，这次不出网格", "要带网格的话，在 Fusion 里重新运行 Furdf，选「是（导出并构建）」")
     for link in plan.links:
         plan.meshes.setdefault(link.name, [])
+    if plan.visual_colors == "cad":
+        for link in plan.links:
+            if not link.frame_only and not link.user_color and link.color is None:
+                cad_colors = [r.color for r in plan.meshes.get(link.name, ()) if r.color is not None]
+                if cad_colors:
+                    color_counts: dict[tuple[float, float, float, float], int] = {}
+                    for c in cad_colors:
+                        color_counts[c] = color_counts.get(c, 0) + 1
+                    link.color = max(color_counts, key=lambda c: color_counts[c])
     meshplan.assign_colors(plan.links)
     plan.diagnostics = d
     ctx.build_dir.mkdir(parents=True, exist_ok=True)
@@ -475,6 +484,21 @@ def _urdf_run(ctx: BuildContext) -> None:
     _remove_stale_mujoco(ctx)      # URDF 刚变，MuJoCo 文件还没跟上：马上删旧的（之后被中断、被杀掉也不会留下和新 URDF 对不上的旧模型）
 
 
+def _urdf_inputs(ctx: BuildContext) -> list[Path | str]:
+    items: list[Path | str] = [ctx.build_dir / "model.json"]
+    try:
+        links = json.loads((ctx.build_dir / "model.json").read_text(encoding="utf-8"))["links"]
+        for lk in links if isinstance(links, list) else ():
+            if isinstance(lk, dict) and lk.get("collision", True) and lk.get("collision_shape", "mesh") not in ("mesh", "none"):
+                name = lk.get("name")
+                if isinstance(name, str) and name:
+                    items.append(ctx.output_dir / "meshes" / f"{name}.dae")
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    items.append(str(ctx.output_dir))
+    return items
+
+
 def _urdf_outputs(ctx: BuildContext) -> list[Path]:
     try:
         robot = json.loads((ctx.build_dir / "model.json").read_text(encoding="utf-8"))["plan"]["robot"]
@@ -504,11 +528,11 @@ def _mjcf_inputs(ctx: BuildContext) -> list[Path | str]:
 
 
 def _piece_links(ctx: BuildContext, m: model.RobotModel) -> list[str]:
-    """带碰撞体的 link：配了网格且开启碰撞的全部 link。一个 DAE 都没有（没有 Blender 的核心层构建）时是空表；只缺一部分，decompose 会对缺的那个报 E905。"""
+    """要做凸分解碰撞块的 link：配了网格、开启碰撞且碰撞形状为 mesh 的全部 link。一个 DAE 都没有（没有 Blender 的核心层构建）时是空表；只缺一部分，decompose 会对缺的那个报 E905。"""
     meshed = [k.name for k in m.links if m.plan.meshes.get(k.name)]
     if not any((ctx.output_dir / "meshes" / f"{n}.dae").is_file() for n in meshed):
         return []
-    return [k.name for k in m.links if k.collision and m.plan.meshes.get(k.name)]
+    return [k.name for k in m.links if k.collision and k.collision_shape == "mesh" and m.plan.meshes.get(k.name)]
 
 
 def _decompose_links(ctx: BuildContext) -> list[str] | None:
@@ -654,7 +678,7 @@ def _mjcf_run(ctx: BuildContext) -> None:
         _remove_mujoco_outputs(ctx, m)
         ctx.diags.extend(d)
         return
-    text = mjcf.mjcf_text(m, d, obj_links=obj_links, pieces=counts)       # W902 / W904 在这里报，只此一次
+    text = mjcf.mjcf_text(m, d, obj_links=obj_links, pieces=counts, output_dir=out)       # W902 / W904 在这里报，只此一次
     rows = mjcf.actuator_table(m, Diagnostics())    # 同一张表再要一份，诊断丢掉
     mins = mjcf.min_mass_links(m)
     boxes = mjcf.link_boxes(m, out, progress=lambda name: ctx.progress("mjcf", 0, 1, f"量网格 {name}"))
@@ -771,7 +795,7 @@ def register_core_steps() -> None:
     register(Step("plan", _plan_run, _plan_inputs, False, lambda c: [c.build_dir / "plan.json"]))
     register(Step("model", _model_run, lambda c: [c.build_dir / "plan.json", c.build_dir / "mesh_stats.json"], False,
                   lambda c: [c.build_dir / "model.json"]))
-    register(Step("urdf", _urdf_run, lambda c: [c.build_dir / "model.json", str(c.output_dir)], False, _urdf_outputs))
+    register(Step("urdf", _urdf_run, _urdf_inputs, False, _urdf_outputs))
     register(Step("decompose", _decompose_run, _decompose_inputs, False, _decompose_outputs))
     register(Step("mjcf", _mjcf_run, _mjcf_inputs, False, _mjcf_outputs))
     register(Step("mujoco_check", _mc_run, _mc_inputs, False, _mc_outputs))

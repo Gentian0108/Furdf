@@ -40,7 +40,7 @@ def axis_basis(axis: Vec):
 
 def load_dae(path: Path):
     """读 Furdf 写的 DAE → (P, N, T, color, unit)：P、N 是 (n, 3) float64，T 是 (三角形数, 3, 2) int32（每角：顶点号、法向号），
-    color 是 RGBA 元组，unit 是一个 DAE 单位等于多少米。预览和 fk_check 共用这一个。读不了抛 ValueError。"""
+    color 是首个漫反射 RGBA 元组，unit 是一个 DAE 单位等于多少米。预览和 fk_check 共用这一个。读不了抛 ValueError。"""
     pos, nrm, idx, color, unit = meshfmt.dae_text_arrays(Path(path))
     try:
         P = np.array(pos.split(), dtype=np.float64).reshape(-1, 3)
@@ -53,15 +53,31 @@ def load_dae(path: Path):
     return P, N, T, tuple(color), float(unit)
 
 
-def make_mesh(name: str, P, N, T):
+def load_dae_materials(path: Path):
+    """读 Furdf 写的 DAE → (P, N, T, groups, unit)，其中 groups 是 [(rgba, slice), ...]。"""
+    P, N, T, color, unit = load_dae(path)
+    groups = meshfmt.dae_material_groups(Path(path))
+    if not groups:
+        groups = [(color, slice(0, len(T)))]
+    return P, N, T, groups, unit
+
+
+def make_mesh(name: str, P, N, T, mat_indices=None):
     """numpy 数组 → 网格数据。先去掉退化和重复的三角形（否则 validate 会删面，法向就对不上了）；法向用 DAE 自带的。"""
     T = np.asarray(T, dtype=np.int32)
+    mi = None if mat_indices is None else np.asarray(mat_indices, dtype=np.int32)
     if len(T):
         v = T[:, :, 0]
-        T = T[(v[:, 0] != v[:, 1]) & (v[:, 1] != v[:, 2]) & (v[:, 0] != v[:, 2])]
+        keep_nondeg = (v[:, 0] != v[:, 1]) & (v[:, 1] != v[:, 2]) & (v[:, 0] != v[:, 2])
+        T = T[keep_nondeg]
+        if mi is not None:
+            mi = mi[keep_nondeg]
     if len(T):
         _, keep = np.unique(np.sort(T[:, :, 0], axis=1), axis=0, return_index=True)
-        T = T[np.sort(keep)]
+        order = np.sort(keep)
+        T = T[order]
+        if mi is not None:
+            mi = mi[order]
     nt = len(T)
     me = bpy.data.meshes.new(name)
     me.vertices.add(len(P))
@@ -75,6 +91,8 @@ def make_mesh(name: str, P, N, T):
     if nt:
         compat.set_custom_normals(me, np.asarray(N, dtype=np.float64)[T[:, :, 1]].reshape(-1, 3))
     me.validate(clean_customdata=False)
+    if nt and mi is not None and len(me.polygons) == len(mi):
+        me.polygons.foreach_set("material_index", mi)
     return me
 
 
@@ -169,12 +187,22 @@ def build_scene(doc: urdf.UrdfDoc, meshes_dir: Path, progress=None) -> SceneInfo
         for v in (v for v in doc.visuals if v.link == name):
             path = _find_dae(meshes_dir, v.filename)
             if path.name not in cache:
-                cache[path.name] = load_dae(path)
-            P, N, T, color, unit = cache[path.name]
-            me = make_mesh(path.stem, P, N, T)
-            if color not in materials:
-                materials[color] = compat.new_material(f"mat_{len(materials)}", color)
-            me.materials.append(materials[color])
+                cache[path.name] = load_dae_materials(path)
+            P, N, T, groups, unit = cache[path.name]
+            slot_colors: list[tuple[float, float, float, float]] = []
+            slot_of: dict[tuple[float, float, float, float], int] = {}
+            mat_idx = np.zeros(len(T), dtype=np.int32)
+            for rgba, sl in groups:
+                key = tuple(float(c) for c in rgba)
+                if key not in slot_of:
+                    slot_of[key] = len(slot_colors)
+                    slot_colors.append(key)  # type: ignore[arg-type]
+                mat_idx[sl] = slot_of[key]
+            me = make_mesh(path.stem, P, N, T, mat_idx if len(slot_colors) > 1 else None)
+            for rgba in slot_colors:
+                if rgba not in materials:
+                    materials[rgba] = compat.new_material(f"mat_{len(materials)}", rgba)
+                me.materials.append(materials[rgba])
             ob = bpy.data.objects.new(path.stem + ".dae", me)
             coll.objects.link(ob)
             _tag(ob, "mesh", name)

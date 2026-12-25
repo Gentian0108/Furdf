@@ -40,6 +40,10 @@ class LinkModel:
     coacd_threshold: float | None = None
     fovy_deg: float | None = None
     is_imu: bool = False
+    user_color: bool = False
+    collision_shape: str = "mesh"
+    prim_axis: Vec | None = None
+    prim_points: tuple[Vec, ...] = ()
 
 
 @dataclass
@@ -84,6 +88,14 @@ class MeshRef:
     mirrored: bool
     instance_path: tuple[str, ...]
     ground: bool
+    color: tuple[float, float, float, float] | None = None
+
+
+@dataclass
+class PoseModel:
+    name: str
+    default: bool = False
+    joints: dict[str, float] = field(default_factory=dict)  # 内部单位（转动 rad，滑动 mm）
 
 
 @dataclass
@@ -124,6 +136,8 @@ class BuildPlan:
     gazebo: dict = field(default_factory=dict)  # 计划 8：只含配置里写了的键
     extra_xml: str | None = None  # 计划 8：附加 XML 文件的原文
     mujoco: dict = field(default_factory=_mujoco_default)  # 计划 9：MujocoCfg 的 asdict
+    visual_colors: str = "cad"
+    poses: list[PoseModel] = field(default_factory=list)
 
 
 @dataclass
@@ -148,14 +162,23 @@ def _opt(v: T | None, fn: Callable[[T], U]) -> U | None:
 
 
 def _link(k: LinkModel) -> dict:
-    return {"name": k.name, "cad_frame": _frame(k.cad_frame), "color": _opt(k.color, list), "frame_only": k.frame_only,
-            "sensor_type": k.sensor_type, "collision": k.collision, "coacd_threshold": k.coacd_threshold,
-            "fovy_deg": k.fovy_deg, "is_imu": k.is_imu}
+    out = {"name": k.name, "cad_frame": _frame(k.cad_frame), "color": _opt(k.color, list), "frame_only": k.frame_only,
+           "sensor_type": k.sensor_type, "collision": k.collision, "coacd_threshold": k.coacd_threshold,
+           "fovy_deg": k.fovy_deg, "is_imu": k.is_imu, "user_color": k.user_color, "collision_shape": k.collision_shape}
+    if k.prim_axis is not None:
+        out["prim_axis"] = list(k.prim_axis)
+    if k.prim_points:
+        out["prim_points"] = [list(p) for p in k.prim_points]
+    return out
 
 
 def _unlink(d: dict) -> LinkModel:
+    col = d.get("collision", True)
+    default_shape = "mesh" if col else "none"
     return LinkModel(d["name"], _unframe(d["cad_frame"]), _opt(d["color"], tuple), d["frame_only"], d["sensor_type"],
-                     d.get("collision", True), d.get("coacd_threshold"), d.get("fovy_deg"), d.get("is_imu", False))
+                     col, d.get("coacd_threshold"), d.get("fovy_deg"), d.get("is_imu", False),
+                     d.get("user_color", False), d.get("collision_shape", default_shape),
+                     _opt(d.get("prim_axis"), tuple), tuple(tuple(p) for p in d.get("prim_points", ())))
 
 
 def _joint(j: JointModel) -> dict:
@@ -183,7 +206,8 @@ def _plan(p: BuildPlan) -> dict:
                        "height_mm": g.height_mm},
             "links": [_link(k) for k in p.links], "joints": [_joint(j) for j in p.joints],
             "meshes": {name: [{"key": m.key, "body": m.body, "file": m.file, "unit_mm": m.unit_mm, "transform": list(m.transform),
-                               "mirrored": m.mirrored, "instance_path": list(m.instance_path), "ground": m.ground} for m in refs]
+                               "mirrored": m.mirrored, "instance_path": list(m.instance_path), "ground": m.ground,
+                               "color": _opt(m.color, list)} for m in refs]
                        for name, refs in p.meshes.items()},
             "claims": {"per_link": c.per_link, "overridden": c.overridden, "spatial": c.spatial, "excluded": c.excluded,
                        "unclaimed": c.unclaimed, "zero_hit": c.zero_hit},
@@ -191,7 +215,8 @@ def _plan(p: BuildPlan) -> dict:
             "sensor_checks": p.sensor_checks,
             "inertials": {k: {"mass_kg": i.mass_kg, "com": list(i.com), "inertia": list(i.inertia)} for k, i in p.inertials.items()},
             "mass_report": p.mass_report, "collision": p.collision, "gazebo": p.gazebo, "extra_xml": p.extra_xml,
-            "mujoco": p.mujoco}
+            "mujoco": p.mujoco, "visual_colors": p.visual_colors,
+            "poses": [{"name": x.name, "default": x.default, "joints": dict(x.joints)} for x in p.poses]}
 
 
 def _unplan(d: dict) -> BuildPlan:
@@ -201,13 +226,16 @@ def _unplan(d: dict) -> BuildPlan:
                                 g["height_mm"]),
                      [_unlink(k) for k in d["links"]], [_unjoint(j) for j in d["joints"]],
                      {name: [MeshRef(m["key"], m["body"], m["file"], m["unit_mm"], tuple(m["transform"]), m["mirrored"],
-                                     tuple(m["instance_path"]), m["ground"]) for m in refs]
+                                     tuple(m["instance_path"]), m["ground"], _opt(m.get("color"), tuple)) for m in refs]
                       for name, refs in d["meshes"].items()},
                      ClaimReport(c["per_link"], c["overridden"], c["spatial"], c["excluded"], c["unclaimed"], c["zero_hit"]),
                      d["calib_diffs"], Diagnostics.from_json(d["diagnostics"]), d["deferred_calib"], d["sensor_checks"],
                      {k: Inertial(i["mass_kg"], tuple(i["com"]), tuple(i["inertia"])) for k, i in d["inertials"].items()},
                      d["mass_report"], d["collision"], d["gazebo"], d["extra_xml"],
-                     {**_mujoco_default(), **d["mujoco"]} if "mujoco" in d else _mujoco_default())
+                     {**_mujoco_default(), **d["mujoco"]} if "mujoco" in d else _mujoco_default(),
+                     d.get("visual_colors", "cad"),
+                     [PoseModel(x["name"], bool(x.get("default", False)), {k: float(v) for k, v in x.get("joints", {}).items()})
+                      for x in d.get("poses", ())])
 
 
 def _write(path: Path, fmt: str, body: dict) -> None:

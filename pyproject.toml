@@ -1,6 +1,6 @@
 [project]
 name = "furdf"
-version = "0.7.0"
+version = "0.8.0"
 description = "Turn a robot assembly in Autodesk Fusion into a URDF and a MuJoCo model, driven by a TOML config"
 readme = "README.md"
 license = "Apache-2.0"

@@ -23,7 +23,9 @@ def test_builtin_entry_matches_the_manual():
     assert e.path == BUILTIN / "livox_mid360.toml" and e.part_hints[0] == "MID-360*" and e.z_along_origin_face is True
     assert sorted(p.name for p in BUILTIN.iterdir()) == [
         "livox_avia.toml", "livox_mid360.toml", "livox_mid360s.toml",
+        "orbbec_gemini_335.toml", "orbbec_gemini_335l.toml",
         "realsense_d405.toml", "realsense_d435.toml", "realsense_d435i.toml",
+        "zed_2i.toml",
     ]
 
 def test_local_overrides_builtin_and_bad_files_are_E604(tmp_path):
@@ -33,7 +35,12 @@ def test_local_overrides_builtin_and_bad_files_are_E604(tmp_path):
     (loc / "broken.toml").write_text('name = "broken"\nstatus = "verified"\n', encoding="utf-8")  # 缺 origin、axes
     (loc / "wrong_name.toml").write_text(src, encoding="utf-8")  # name 和文件名不一致
     d = Diagnostics(); lib = load_library(BUILTIN, loc, d)
-    want_names = ["livox_avia", "livox_mid360", "livox_mid360s", "my_cam", "realsense_d405", "realsense_d435", "realsense_d435i"]
+    want_names = [
+        "livox_avia", "livox_mid360", "livox_mid360s", "my_cam",
+        "orbbec_gemini_335", "orbbec_gemini_335l",
+        "realsense_d405", "realsense_d435", "realsense_d435i",
+        "zed_2i",
+    ]
     assert sorted(lib) == want_names and lib["livox_mid360"].path.parent == loc and lib["livox_mid360"].status == "unverified"
     assert d.codes() == ["E604", "E604"] and all(".toml" in x.message for x in d.items)
     (loc / "gbk.toml").write_bytes(b'name = "gbk"\nmanual = "\xff\xfe\x80"\n')  # 非 UTF-8

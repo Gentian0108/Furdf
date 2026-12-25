@@ -2,20 +2,22 @@
 from __future__ import annotations
 
 import math
+import random
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 from xml.sax.saxutils import quoteattr
 
 import furdf
 
-from .meshfmt import REC, read_dae_positions, read_stl
+from .meshfmt import REC, dae_triangles, read_dae_positions, read_stl
 from .mass import principal_moments
-from .model import Inertial, JointModel, LinkModel, RobotModel, Sym6
+from .model import BuildPlan, Inertial, JointModel, LinkModel, RobotModel, Sym6
 from .tree import mimic_gain
-from .vec import Frame, Line, Vec, cross, dot, length, norm, sub
+from .vec import Frame, Line, Vec, add, cross, dot, length, mul, norm, rpy_from_axes, sub
 
 MM = 0.001
 
@@ -74,8 +76,338 @@ def _visual(model: RobotModel, k: LinkModel, output_dir: Path) -> str:
     return f'    <visual>{_mesh_geometry(model, k, output_dir)}{mat}</visual>\n'
 
 
+PRIM_MIN_M = 1e-4
+CAPSULE_MIN_HALF_M = 1e-5
+
+
+@dataclass(frozen=True)
+class PrimitiveFit:
+    kind: str  # "box" | "cylinder" | "capsule" | "sphere"
+    center: Vec  # link 的 cad_frame 下，单位米
+    axis: Vec  # link 的 cad_frame 下单位向量（box / sphere 为 (0, 0, 1)）
+    size: tuple[float, ...]  # box: (dx, dy, dz) 全长；sphere: (r,)；cylinder: (r, length) 全长；capsule: (r, half_len) 圆柱段半长
+    fallback_from: str | None = None
+
+
+def canonical_axis(u: Vec) -> Vec:
+    u = norm(u)
+    best = max((2, 0, 1), key=lambda i: abs(u[i]))
+    return mul(u, -1.0) if u[best] < 0 else u
+
+
+def axis_basis_vecs(u: Vec) -> tuple[Vec, Vec, Vec]:
+    u = canonical_axis(u)
+    ref = (1.0, 0.0, 0.0) if abs(u[0]) < 0.9 else (0.0, 1.0, 0.0)
+    e2 = norm(cross(u, ref))
+    e1 = cross(e2, u)
+    return e1, e2, u
+
+
+def axis_rpy(u: Vec) -> Vec:
+    e1, e2, e3 = axis_basis_vecs(u)
+    return rpy_from_axes(e1, e2, e3)
+
+
+def _origin_m(xyz_m: Vec, rpy: Vec) -> str:
+    xyz_s = " ".join(_fmt("%.6f", c) for c in xyz_m)
+    return f'<origin xyz="{xyz_s}" rpy="{_xyz(rpy, _ang)}"/>'
+
+
+def _sym3_eigvecs(xx: float, yy: float, zz: float, xy: float, yz: float, xz: float) -> list[Vec]:
+    a = [[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]]
+    v = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    trace = abs(xx) + abs(yy) + abs(zz)
+    if trace <= 0.0:
+        return []
+    for _ in range(50):
+        off = a[0][1] ** 2 + a[0][2] ** 2 + a[1][2] ** 2
+        if off < 1e-30 * trace * trace:
+            break
+        for p, q in ((0, 1), (0, 2), (1, 2)):
+            if a[p][q] == 0.0:
+                continue
+            theta = (a[q][q] - a[p][p]) / (2.0 * a[p][q])
+            t = math.copysign(1.0, theta) / (abs(theta) + math.sqrt(theta * theta + 1.0))
+            c = 1.0 / math.sqrt(t * t + 1.0)
+            s = t * c
+            for r in range(3):
+                arp, arq = a[r][p], a[r][q]
+                a[r][p], a[r][q] = c * arp - s * arq, s * arp + c * arq
+                vrp, vrq = v[r][p], v[r][q]
+                v[r][p], v[r][q] = c * vrp - s * vrq, s * vrp + c * vrq
+            for r in range(3):
+                apr, aqr = a[p][r], a[q][r]
+                a[p][r], a[q][r] = c * apr - s * aqr, s * apr + c * aqr
+    cols = [(a[c][c], (v[0][c], v[1][c], v[2][c])) for c in range(3)]
+    cols.sort(key=lambda item: -item[0])
+    return [canonical_axis(vec_col) for _, vec_col in cols if length(vec_col) > 0]
+
+
+def _circle_2pt(a: tuple[float, float], b: tuple[float, float]) -> tuple[float, float, float]:
+    cx, cy = (a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5
+    dx, dy = a[0] - cx, a[1] - cy
+    return cx, cy, dx * dx + dy * dy
+
+
+def _circle_3pt(a: tuple[float, float], b: tuple[float, float], c: tuple[float, float]) -> tuple[float, float, float]:
+    ax, ay = a
+    bx, by = b[0] - ax, b[1] - ay
+    cx, cy = c[0] - ax, c[1] - ay
+    d = 2.0 * (bx * cy - by * cx)
+    if abs(d) < 1e-24:
+        return max((_circle_2pt(a, b), _circle_2pt(a, c), _circle_2pt(b, c)), key=lambda item: item[2])
+    b2, c2 = bx * bx + by * by, cx * cx + cy * cy
+    ux = (cy * b2 - by * c2) / d
+    uy = (bx * c2 - cx * b2) / d
+    return ax + ux, ay + uy, ux * ux + uy * uy
+
+
+def _min_enclosing_circle_2d(pts: list[tuple[float, float]]) -> tuple[float, float, float]:
+    if not pts:
+        return 0.0, 0.0, 0.0
+    shuffled = list(pts)
+    random.Random(0).shuffle(shuffled)
+    cx, cy, r2 = shuffled[0][0], shuffled[0][1], 0.0
+    eps = 1e-13
+    for i, p in enumerate(shuffled):
+        if (p[0] - cx) ** 2 + (p[1] - cy) ** 2 <= r2 * (1.0 + eps) + 1e-24:
+            continue
+        cx, cy, r2 = p[0], p[1], 0.0
+        for j in range(i):
+            q = shuffled[j]
+            if (q[0] - cx) ** 2 + (q[1] - cy) ** 2 <= r2 * (1.0 + eps) + 1e-24:
+                continue
+            cx, cy, r2 = _circle_2pt(p, q)
+            for k in range(j):
+                s = shuffled[k]
+                if (s[0] - cx) ** 2 + (s[1] - cy) ** 2 <= r2 * (1.0 + eps) + 1e-24:
+                    continue
+                cx, cy, r2 = _circle_3pt(p, q, s)
+    return cx, cy, max(math.hypot(x - cx, y - cy) for x, y in pts)
+
+
+def _fit_along_axis(pts: Sequence[Vec], u: Vec) -> tuple[Vec, Vec, float, float]:
+    """沿单位轴 u 拟合紧致包络圆柱截面，返回 (center_m, canonical_u, span_m, radius_m)。"""
+    e1, e2, e3 = axis_basis_vecs(u)
+    t_min = float("inf")
+    t_max = float("-inf")
+    pts_2d: list[tuple[float, float]] = []
+    for p in pts:
+        t = dot(p, e3)
+        if t < t_min:
+            t_min = t
+        if t > t_max:
+            t_max = t
+        pts_2d.append((dot(p, e1), dot(p, e2)))
+    c1, c2, r = _min_enclosing_circle_2d(pts_2d)
+    t_mid = (t_min + t_max) * 0.5
+    center = add(add(mul(e1, c1), mul(e2, c2)), mul(e3, t_mid))
+    return center, e3, max(0.0, t_max - t_min), r
+
+
+def _candidate_axes(pts: Sequence[Vec], k: LinkModel, inertial: Inertial | None) -> list[Vec]:
+    cands: list[Vec] = []
+
+    def push(v: Vec | None) -> None:
+        if v is None or length(v) <= 0:
+            return
+        u = canonical_axis(v)
+        if not any(abs(dot(u, prev)) > 1.0 - 1e-7 for prev in cands):
+            cands.append(u)
+
+    push(k.prim_axis)
+    push((1.0, 0.0, 0.0))
+    push((0.0, 1.0, 0.0))
+    push((0.0, 0.0, 1.0))
+    if inertial is not None:
+        ixx, iyy, izz, ixy, iyz, ixz = inertial.inertia
+        for ev in _sym3_eigvecs(ixx, iyy, izz, ixy, iyz, ixz):
+            push(ev)
+    n = len(pts)
+    if n >= 2:
+        mx = sum(p[0] for p in pts) / n
+        my = sum(p[1] for p in pts) / n
+        mz = sum(p[2] for p in pts) / n
+        cxx = cyy = czz = cxy = cyz = cxz = 0.0
+        for px, py, pz in pts:
+            dx, dy, dz = px - mx, py - my, pz - mz
+            cxx += dx * dx
+            cyy += dy * dy
+            czz += dz * dz
+            cxy += dx * dy
+            cyz += dy * dz
+            cxz += dx * dz
+        for ev in _sym3_eigvecs(cxx, cyy, czz, cxy, cyz, cxz):
+            push(ev)
+    return cands
+
+
+def _source_points_m(plan: BuildPlan, k: LinkModel, output_dir: Path | None) -> list[Vec]:
+    if not plan.meshes.get(k.name, []):
+        return []
+    if output_dir is not None:
+        dae = Path(output_dir) / "meshes" / f"{k.name}.dae"
+        if dae.is_file():
+            verts, _ = dae_triangles(dae)
+            if not verts:
+                return []
+            ox, oy, oz = k.cad_frame.origin[0] * MM, k.cad_frame.origin[1] * MM, k.cad_frame.origin[2] * MM
+            return [k.cad_frame._local((v[0] - ox, v[1] - oy, v[2] - oz)) for v in verts]
+    if k.prim_points:
+        return [(p[0] * MM, p[1] * MM, p[2] * MM) for p in k.prim_points]
+    return []
+
+
+def fit_primitive_for_plan(plan: BuildPlan, joints: Sequence[JointModel], k: LinkModel,
+                           output_dir: Path | None = None) -> PrimitiveFit | None:
+    shape = k.collision_shape
+    if not k.collision or shape in ("mesh", "none"):
+        return None
+    pts = _source_points_m(plan, k, output_dir)
+    if not pts:
+        return None
+    lo = (min(p[0] for p in pts), min(p[1] for p in pts), min(p[2] for p in pts))
+    hi = (max(p[0] for p in pts), max(p[1] for p in pts), max(p[2] for p in pts))
+    box_center = ((lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5)
+    if shape == "box":
+        sizes = (max(hi[0] - lo[0], PRIM_MIN_M), max(hi[1] - lo[1], PRIM_MIN_M), max(hi[2] - lo[2], PRIM_MIN_M))
+        return PrimitiveFit("box", box_center, (0.0, 0.0, 1.0), sizes)
+    if shape == "sphere":
+        r = max(max(length(sub(p, box_center)) for p in pts), PRIM_MIN_M)
+        return PrimitiveFit("sphere", box_center, (0.0, 0.0, 1.0), (r,))
+    if shape == "cylinder":
+        in_joint = next((j for j in joints if j.child == k.name), None)
+        if in_joint is not None and _is_rot(in_joint) and in_joint.axis is not None and length(in_joint.axis) > 0:
+            center, u, span, raw_r = _fit_along_axis(pts, in_joint.axis)
+        elif k.prim_axis is not None and length(k.prim_axis) > 0:
+            center, u, span, raw_r = _fit_along_axis(pts, k.prim_axis)
+        else:
+            cands = _candidate_axes(pts, k, plan.inertials.get(k.name))
+            fits = [_fit_along_axis(pts, ax) for ax in cands]
+            center, u, span, raw_r = min(fits, key=lambda f: max(f[3], PRIM_MIN_M) ** 2 * max(f[2], PRIM_MIN_M))
+        return PrimitiveFit("cylinder", center, u, (max(raw_r, PRIM_MIN_M), max(span, PRIM_MIN_M)))
+    if shape == "capsule":
+        cands = _candidate_axes(pts, k, plan.inertials.get(k.name))
+        fits = [_fit_along_axis(pts, ax) for ax in cands]
+
+        def cap_score(f: tuple[Vec, Vec, float, float]) -> tuple[bool, float, float]:
+            _ctr, _ax, sp, rr = f
+            r_eff = max(rr, PRIM_MIN_M)
+            hl = (sp - 2.0 * r_eff) * 0.5
+            if hl > CAPSULE_MIN_HALF_M:
+                vol = math.pi * r_eff * r_eff * (2.0 * hl + (4.0 / 3.0) * r_eff)
+                return (False, vol, -sp)
+            rs = max(r_eff, sp * 0.5, PRIM_MIN_M)
+            return (True, (4.0 / 3.0) * math.pi * rs ** 3, -sp)
+
+        center, u, span, raw_r = min(fits, key=cap_score)
+        r = max(raw_r, PRIM_MIN_M)
+        half_len = (span - 2.0 * r) * 0.5
+        if half_len <= CAPSULE_MIN_HALF_M:
+            max_dist = max(length(sub(p, center)) for p in pts)
+            rs = max(r, span * 0.5, max_dist, PRIM_MIN_M)
+            return PrimitiveFit("sphere", center, (0.0, 0.0, 1.0), (rs,), fallback_from="capsule")
+        return PrimitiveFit("capsule", center, u, (r, half_len))
+    return None
+
+
+def fit_primitive(model: RobotModel, k: LinkModel, output_dir: Path | None = None) -> PrimitiveFit | None:
+    return fit_primitive_for_plan(model.plan, model.joints, k, output_dir)
+
+
+def primitive_triangles_mm(prim: PrimitiveFit, n_seg: int = 24, n_hemi: int = 6) -> tuple[list[Vec], list[tuple[int, int, int]]]:
+    """将拟合好的几何体（米）离散成闭合三角网格（link 的 cad_frame 下，单位 mm），供 overlap 穿插检查使用。"""
+    cx, cy, cz = prim.center[0] * 1000.0, prim.center[1] * 1000.0, prim.center[2] * 1000.0
+    if prim.kind == "box":
+        hx, hy, hz = prim.size[0] * 500.0, prim.size[1] * 500.0, prim.size[2] * 500.0
+        verts = [(cx + sx, cy + sy, cz + sz) for sx in (-hx, hx) for sy in (-hy, hy) for sz in (-hz, hz)]
+        tris = [(0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1),
+                (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3)]
+        return verts, tris
+    e1, e2, e3 = axis_basis_vecs(prim.axis)
+    c_mm = (cx, cy, cz)
+
+    def to_link(lx: float, ly: float, lz: float) -> Vec:
+        return add(c_mm, add(add(mul(e1, lx), mul(e2, ly)), mul(e3, lz)))
+
+    if prim.kind == "cylinder":
+        r_mm, h_mm = prim.size[0] * 1000.0, prim.size[1] * 500.0
+        verts = [to_link(0.0, 0.0, -h_mm), to_link(0.0, 0.0, h_mm)]
+        for i in range(n_seg):
+            ang = 2.0 * math.pi * i / n_seg
+            rx, ry = r_mm * math.cos(ang), r_mm * math.sin(ang)
+            verts.append(to_link(rx, ry, -h_mm))
+            verts.append(to_link(rx, ry, h_mm))
+        tris = []
+        for i in range(n_seg):
+            j = (i + 1) % n_seg
+            b0, t0 = 2 + 2 * i, 3 + 2 * i
+            b1, t1 = 2 + 2 * j, 3 + 2 * j
+            tris.extend(((b0, b1, t1), (b0, t1, t0), (0, b1, b0), (1, t0, t1)))
+        return verts, tris
+
+    r_mm = prim.size[0] * 1000.0
+    h_mm = 0.0 if prim.kind == "sphere" else prim.size[1] * 1000.0
+    rings: list[tuple[float, float]] = []
+    for k_ring in range(1, n_hemi + 1):
+        phi = -0.5 * math.pi + (0.5 * math.pi * k_ring / n_hemi)
+        rings.append((r_mm * math.cos(phi), -h_mm + r_mm * math.sin(phi)))
+    if h_mm > 0.0:
+        rings.append((r_mm, h_mm))
+    for k_ring in range(1, n_hemi):
+        phi = 0.5 * math.pi * k_ring / n_hemi
+        rings.append((r_mm * math.cos(phi), h_mm + r_mm * math.sin(phi)))
+    verts = [to_link(0.0, 0.0, -h_mm - r_mm)]
+    for rr, zz in rings:
+        for i in range(n_seg):
+            ang = 2.0 * math.pi * i / n_seg
+            verts.append(to_link(rr * math.cos(ang), rr * math.sin(ang), zz))
+    top_idx = len(verts)
+    verts.append(to_link(0.0, 0.0, h_mm + r_mm))
+    tris = []
+    for i in range(n_seg):
+        j = (i + 1) % n_seg
+        tris.append((0, 1 + j, 1 + i))
+    for r_idx in range(len(rings) - 1):
+        base0 = 1 + r_idx * n_seg
+        base1 = 1 + (r_idx + 1) * n_seg
+        for i in range(n_seg):
+            j = (i + 1) % n_seg
+            tris.append((base0 + i, base0 + j, base1 + j))
+            tris.append((base0 + i, base1 + j, base1 + i))
+    last_base = 1 + (len(rings) - 1) * n_seg
+    for i in range(n_seg):
+        j = (i + 1) % n_seg
+        tris.append((top_idx, last_base + i, last_base + j))
+    return verts, tris
+
+
 def _collision(model: RobotModel, k: LinkModel, output_dir: Path) -> str:
-    return f'    <collision>{_mesh_geometry(model, k, output_dir)}</collision>\n'
+    if k.collision_shape == "mesh":
+        return f'    <collision>{_mesh_geometry(model, k, output_dir)}</collision>\n'
+    prim = fit_primitive(model, k, output_dir)
+    if prim is None:
+        return ""
+    zero_rpy = (0.0, 0.0, 0.0)
+    if prim.kind == "box":
+        dx, dy, dz = (_fmt("%.6f", s) for s in prim.size)
+        return f'    <collision>{_origin_m(prim.center, zero_rpy)}<geometry><box size="{dx} {dy} {dz}"/></geometry></collision>\n'
+    if prim.kind == "sphere":
+        r = _fmt("%.6f", prim.size[0])
+        return f'    <collision>{_origin_m(prim.center, zero_rpy)}<geometry><sphere radius="{r}"/></geometry></collision>\n'
+    if prim.kind == "cylinder":
+        r, ln = _fmt("%.6f", prim.size[0]), _fmt("%.6f", prim.size[1])
+        return f'    <collision>{_origin_m(prim.center, axis_rpy(prim.axis))}<geometry><cylinder radius="{r}" length="{ln}"/></geometry></collision>\n'
+    if prim.kind == "capsule":
+        rv, hv = prim.size[0], prim.size[1]
+        r, ln = _fmt("%.6f", rv), _fmt("%.6f", 2.0 * hv)
+        u = prim.axis
+        c_pos = add(prim.center, mul(u, hv))
+        c_neg = sub(prim.center, mul(u, hv))
+        return (f'    <collision>{_origin_m(prim.center, axis_rpy(u))}<geometry><cylinder radius="{r}" length="{ln}"/></geometry></collision>\n'
+                f'    <collision>{_origin_m(c_pos, zero_rpy)}<geometry><sphere radius="{r}"/></geometry></collision>\n'
+                f'    <collision>{_origin_m(c_neg, zero_rpy)}<geometry><sphere radius="{r}"/></geometry></collision>\n')
+    return ""
 
 
 def _gazebo(name: str, gz: dict) -> str:
@@ -146,7 +478,8 @@ def urdf_text(model: RobotModel, output_dir: Path) -> str:
     if model.plan.collision:
         for k in model.links:
             if k.collision and model.plan.meshes.get(k.name, []):
-                out += _gazebo(k.name, model.plan.gazebo)
+                if k.collision_shape == "mesh" or fit_primitive(model, k, output_dir) is not None:
+                    out += _gazebo(k.name, model.plan.gazebo)
     if model.plan.extra_xml:
         lines = model.plan.extra_xml.splitlines()
         while lines and not lines[0].strip():       # 头尾的空行不贴，</robot> 前面不留空行

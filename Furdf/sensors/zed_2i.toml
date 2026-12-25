@@ -1,0 +1,30 @@
+name = "zed_2i"
+status = "verified"  # verified | unverified
+part_hints = ["ZED 2i", "ZED 2i_*", "ZED 2i-*", "ZED 2i *", "ZED_2i", "ZED_2i_*", "ZED_2i-*", "ZED-2i", "ZED-2i_*", "ZED-2i-*", "ZED2i", "ZED2i_*", "ZED2i-*", "ZED 2I*", "ZED_2I*", "ZED-2I*", "ZED2I*", "zed 2i", "zed 2i_*", "zed 2i-*", "zed 2i *", "zed_2i", "zed_2i_*", "zed_2i-*", "zed-2i", "zed-2i_*", "zed-2i-*", "zed2i", "zed2i_*", "zed2i-*", "*Stereolabs*ZED*2i*", "*stereolabs*zed*2i*"]
+manual = "Stereolabs ZED 2i Stereo Camera & SDK Overview（Datasheet Rev 1.6，2026.12）：第 3 页（双目基线 120 mm、外形 175.3 × 30.3 × 43.1 mm）、第 5 页（2.1 mm 广角镜头款 ZED-221110 / ZED-221120 垂直视场角 70°）、第 7 页（2.1 mm 工程图剖面 A-A：镜头光心 FOV cone vertex 在 1/4-20 UNC 螺孔中心前方 7.48 mm、距主壳背面 29.28 mm 即前边框后方 8.01 mm、距底面 15.13 mm、偏左目 60.0 mm；4.6 mm 窄角款光心与视场角不同；内置 IMU 位姿逐台出厂标定写入设备固件，官方未公布固定名义坐标）"
+mass_g = 229.0
+mass_source = "Stereolabs ZED 2i Stereo Camera & SDK Overview（Datasheet Rev 1.6，2026.12）第 3 页 Physical Specifications：Weight 229 g"
+fovy_deg = 70.0
+
+[shell]
+size_mm = [175.3, 43.1, 30.3]  # 外壳三边（厂商 CAD ZED 2i.step 实测 175.25 × 43.00 × 30.25 mm），顺序无关
+tol_mm = 3.0
+
+[origin]  # 厂商 CAD（ZED 2i.step）是 −Y 朝前（前边框 Y = −32.7936 mm，主壳背面 Y = +4.5044 mm，尾部 USB-C 锁紧凸台 Y = +10.2084 mm）、+Z 朝上（底部 1/4-20 螺孔面 Z = −8.7357 mm，顶面 Z = +21.5148 mm，中面 Z = +6.3896 mm 距底面 15.125 mm）、X 中线为 −36.654 mm（左目镜头在 +X 侧 +23.346 mm，右目在 −X 侧 −96.654 mm）
+feature = "bbox_center"
+bbox_face = "-y"
+
+[axes]  # 相机光学坐标系约定：+Z 朝前（出镜头）、+X 朝右、+Y 朝下
+z = { feature = "bbox_center", bbox_face = "-y", sense = "outward" }  # 正面朝外法向（厂商 CAD −y）即光学系 +Z（朝前）
+y = { feature = "bbox_center", bbox_face = "-z", sense = "outward" }  # 底面朝外法向（厂商 CAD −z）即光学系 +Y（朝下）
+keep = "z"  # 由 x = y × z 得光学系 +X 朝右（指向右目镜头，即厂商 CAD 自身 −x）
+
+[offset]  # 从前边框中心移到左目（2.1 mm 广角款）光学原点：向光学系左方（−X = CAD +X）60.0 mm，前边框后方 8.01 mm（CAD Y = −24.78 mm，即 1/4-20 螺孔中心 Y = −17.30 mm 前方 7.48 mm）
+xyz_mm = [-60.0, 0.0, -8.01]
+rpy_deg = [0.0, 0.0, 0.0]
+
+[[extra_frame]]  # 右目相机光学坐标系：位于左目光学原点向右（光学系 +X = CAD −X）120.0 mm 双目基线处
+name = "right"
+xyz_mm = [120.0, 0.0, 0.0]
+rpy_deg = [0.0, 0.0, 0.0]
+fovy_deg = 70.0

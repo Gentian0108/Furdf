@@ -17,6 +17,9 @@ from .vec import Vec
 FOOTPRINT_LINK = "base_footprint"
 FOOTPRINT_JOINT = "base_footprint_joint"
 NAME_RE = re.compile(r"[A-Za-z0-9_]+")
+VISUAL_COLOR_MODES = ("cad", "links")
+COLLISION_SHAPES = ("mesh", "cylinder", "box", "capsule", "sphere")
+PRIMITIVE_SHAPES = ("cylinder", "box", "capsule", "sphere")
 
 
 @dataclass
@@ -35,6 +38,7 @@ class RobotCfg:
     total_mass_kg: float | None = None
     collision: bool = True
     extra_xml: str | None = None  # 绝对路径
+    visual_colors: str = "cad"
 
 
 @dataclass
@@ -53,6 +57,7 @@ class LinkCfg:
     where: str
     collision: bool = True
     coacd_threshold: float | None = None
+    collision_shape: str = "mesh"
 
 
 @dataclass
@@ -113,6 +118,14 @@ class MujocoCfg:
 
 
 @dataclass
+class PoseCfg:
+    name: str
+    default: bool
+    joints: dict[str, float]  # 按配置单位：转动关节为度，滑动关节为 mm
+    where: str
+
+
+@dataclass
 class Config:
     robot: RobotCfg
     base: BaseCfg
@@ -125,6 +138,7 @@ class Config:
     masses: list[MassCfg] = field(default_factory=list)
     gazebo: dict = field(default_factory=dict)  # 只含写了的键：mu1、mu2（float）、self_collide（bool）
     mujoco: MujocoCfg = field(default_factory=MujocoCfg)  # 计划 9
+    poses: list[PoseCfg] = field(default_factory=list)
 
 
 @dataclass
@@ -142,7 +156,8 @@ class CalibEntry:
 ROBOT_KEYS = (Key("name", "str", required=True), Key("output", "str", default="."), Key("front", "str", required=True), Key("up", "str", required=True),
               Key("mesh_max_dev", "float", unit="length", default=0.1), Key("mesh_uri", "str", default="relative"), Key("include_hidden", "bool", default=False),
               Key("unclaimed", "str", default="error"), Key("blender", "str", default=""), Key("calib", "str"), Key("exclude", "patterns", default=()),
-              Key("total_mass", "float", unit="mass"), Key("collision", "bool", default=True), Key("extra_xml", "str"))
+              Key("total_mass", "float", unit="mass"), Key("collision", "bool", default=True), Key("extra_xml", "str"),
+              Key("visual_colors", "str", default="cad"))
 GAZEBO_KEYS = (Key("mu1", "float"), Key("mu2", "float"), Key("self_collide", "bool"))
 MUJOCO_KEYS = (Key("enabled", "bool", default=True), Key("base", "str", default="auto"),
                Key("actuators", "str", default="auto"), Key("response_hz", "float", default=5.0),
@@ -151,7 +166,8 @@ MUJOCO_ACTUATOR_KEYS = (Key("joint", "str", required=True), Key("kp", "float"), 
 MUJOCO_CONNECT_KEYS = (Key("body1", "str", required=True), Key("body2", "str", required=True), Key("anchor", "table", required=True))
 BASE_KEYS = (Key("link", "str", required=True), Key("origin", "table"), Key("footprint", "bool", default=False), Key("ground", "any", default="none"))
 LINK_KEYS = (Key("name", "str", required=True), Key("parts", "patterns"), Key("color", "vec3"),
-             Key("collision", "bool", default=True), Key("coacd_threshold", "float"))
+             Key("collision", "any", default=True), Key("coacd_threshold", "float"))
+POSE_KEYS = (Key("name", "str", required=True), Key("default", "bool", default=False), Key("joints", "table", required=True))
 JOINT_KEYS = (Key("name", "str", required=True), Key("type", "str", required=True), Key("parent", "str", required=True), Key("child", "str", required=True),
               Key("axis", "any"), Key("origin", "table"), Key("zero_offset", "float", unit="angle", default=0.0), Key("limit", "table"), Key("mimic", "table"),
               Key("child_axes", "str", default="parent"), Key("axes", "table"), Key("offset", "table"), Key("motor", "str"),
@@ -220,7 +236,7 @@ class _Names:
     def __init__(self, d: Diagnostics, mujoco_on: bool = False) -> None:
         self.d = d
         self.mujoco_on = mujoco_on      # MuJoCo 输出开着时，有两个名字不能用
-        self.seen: dict[str, dict[str, str]] = {"link": {}, "joint": {}}
+        self.seen: dict[str, dict[str, str]] = {"link": {}, "joint": {}, "pose": {}}
 
     def reserve(self, space: str, name: str, owner: str) -> None:
         self.seen[space][name.lower()] = owner
@@ -356,12 +372,12 @@ def _load(path: Path, d: Diagnostics) -> Config | None:
     if data is None:
         return None
     for k in data:
-        if k not in ("robot", "base", "link", "joint", "sensor", "mass", "gazebo", "mujoco"):
-            d.error("E103", k, f"未知的表 {k}", candidates=schema.similar(k, ["robot", "base", "link", "joint", "sensor", "mass", "gazebo", "mujoco"]))
+        if k not in ("robot", "base", "link", "joint", "sensor", "mass", "gazebo", "mujoco", "pose"):
+            d.error("E103", k, f"未知的表 {k}", candidates=schema.similar(k, ["robot", "base", "link", "joint", "sensor", "mass", "gazebo", "mujoco", "pose"]))
     for k in ("robot", "base"):
         if not isinstance(data.get(k), dict):
             d.error("E110", k, f"缺少 [{k}] 表")
-    for k in ("link", "joint", "sensor", "mass"):
+    for k in ("link", "joint", "sensor", "mass", "pose"):
         if not (isinstance(data.get(k, []), list) and all(isinstance(t, dict) for t in data.get(k, []))):
             d.error("E111", k, f"{k} 要写成 [[{k}]] 表数组")
             data[k] = []
@@ -407,6 +423,9 @@ def _load(path: Path, d: Diagnostics) -> Config | None:
         unclaimed = r.get("unclaimed", "error")
         if isinstance(unclaimed, str) and unclaimed not in ("error", "nearest"):
             d.error("E108", "robot.unclaimed", f"未知的取值 {unclaimed!r}", candidates=["error", "nearest"])
+        visual_colors = r.get("visual_colors", "cad")
+        if isinstance(visual_colors, str) and visual_colors not in VISUAL_COLOR_MODES:
+            d.error("E108", "robot.visual_colors", f"未知的取值 {visual_colors!r}", candidates=list(VISUAL_COLOR_MODES))
         exclude = [parse_pattern(v, f"robot.exclude[{n}]", d) for n, v in enumerate(r.get("exclude", []))] if isinstance(r.get("exclude", []), list) else []
         total = schema.read_unit(r, "total_mass", "mass", "robot", d)
         if total is not None and total <= 0:
@@ -422,7 +441,7 @@ def _load(path: Path, d: Diagnostics) -> Config | None:
             extra_xml = str(xp if xp.is_absolute() else path.parent / xp)
         robot = RobotCfg(r.get("name"), r.get("output", "."), axes.get("front"), axes.get("up"), dev, r.get("mesh_uri", "relative"),
                          r.get("include_hidden", False), unclaimed, r.get("blender", ""), calib, tuple(exclude), total,
-                         r.get("collision", True), extra_xml)
+                         r.get("collision", True), extra_xml, visual_colors if isinstance(visual_colors, str) else "cad")
 
     # base
     b = data["base"] if isinstance(data.get("base"), dict) else {}
@@ -453,7 +472,20 @@ def _load(path: Path, d: Diagnostics) -> Config | None:
             if not all(0.0 <= c <= 1.0 for c in color):
                 d.error("E111", f"{w}.color", "颜色的三个数要在 0 到 1 之间")
             color = tuple(float(c) for c in color)
-        col = t["collision"] if isinstance(t.get("collision"), bool) else True
+        raw_col = t.get("collision", True)
+        col, col_shape, col_ok = True, "mesh", True
+        if isinstance(raw_col, bool):
+            col = raw_col
+            col_shape = "mesh" if raw_col else "none"
+        elif isinstance(raw_col, str):
+            if raw_col in COLLISION_SHAPES:
+                col, col_shape = True, raw_col
+            else:
+                d.error("E108", f"{w}.collision", f"未知的碰撞形状 {raw_col!r}", candidates=list(COLLISION_SHAPES))
+                col_ok = False
+        else:
+            d.error("E111", f"{w}.collision", f"collision 要写 true / false 或碰撞形状名，现在是 {raw_col!r}")
+            col_ok = False
         link_ct: float | None = None
         ct = t.get("coacd_threshold")
         if schema.is_number(ct):
@@ -461,7 +493,10 @@ def _load(path: Path, d: Diagnostics) -> Config | None:
                 link_ct = float(ct)
             else:
                 d.error("E111", f"{w}.coacd_threshold", "coacd_threshold 要在 0.01 到 1 之间", "默认沿用 [mujoco] coacd_threshold；越小分得越细、碰撞块越多")
-        links.append(LinkCfg(name, tuple(parts), color, w, col, link_ct))
+        if "coacd_threshold" in t and col_ok and col_shape in PRIMITIVE_SHAPES and not any(i.where == f"{w}.coacd_threshold" for i in d.items):
+            d.error("E111", f"{w}.coacd_threshold", f"collision = {raw_col!r} 的几何体碰撞形状不用凸分解，不能写 coacd_threshold",
+                    "只有网格碰撞（collision = true 或 \"mesh\"）才用 coacd_threshold")
+        links.append(LinkCfg(name, tuple(parts), color, w, col, link_ct, col_shape))
 
     joints = []
     for n, t in enumerate(data.get("joint", [])):
@@ -559,12 +594,39 @@ def _load(path: Path, d: Diagnostics) -> Config | None:
                     pats.append(p)
         masses.append(MassCfg(tuple(pats), mass, density, t.get("source"), w))
 
+    poses: list[PoseCfg] = []
+    default_pose_where: str | None = None
+    for n, t in enumerate(data.get("pose", [])):
+        w = _label("pose", n, t)
+        schema.check_keys(t, POSE_KEYS, w, d)
+        name = t.get("name")
+        if isinstance(name, str) and names.check(name, f"{w}.name", "pose"):
+            names.claim("pose", name, f"{w}.name", w)
+        is_default = t.get("default") is True
+        if is_default:
+            if default_pose_where is not None:
+                d.error("E111", f"{w}.default", f"最多只能有一个 [[pose]] 写 default = true（{default_pose_where} 已经设了）",
+                        "只保留一个默认姿态")
+            else:
+                default_pose_where = w
+        jtab = t.get("joints")
+        pjoints: dict[str, float] = {}
+        if isinstance(jtab, dict):
+            if not jtab:
+                d.error("E111", f"{w}.joints", "joints 不能为空表，至少写一个关节的目标值")
+            for jn, jv in jtab.items():
+                if not schema.is_number(jv):
+                    d.error("E111", f"{w}.joints.{jn}", f"关节 {jn} 的目标值要写有限数字（转动关节填度，滑动关节填 mm），现在是 {jv!r}")
+                else:
+                    pjoints[jn] = float(jv)
+        poses.append(PoseCfg(name, is_default, pjoints, w))
+
     if d.has_errors or robot is None or base is None:
         if not d.has_errors:
             d.error("E111", "config", "配置读取失败：[robot] 或 [base] 没有读出来")  # 兜底：返回 None 必须带错误
         return None
     out = Path(robot.output).expanduser()
-    return Config(robot, base, links, joints, sensors, path, path.parent, out if out.is_absolute() else path.parent / out, masses, gazebo, mujoco)
+    return Config(robot, base, links, joints, sensors, path, path.parent, out if out.is_absolute() else path.parent / out, masses, gazebo, mujoco, poses)
 
 
 def load_calib(path: Path, diags: Diagnostics) -> list[CalibEntry]:

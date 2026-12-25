@@ -1,0 +1,6 @@
+# 达妙 DM-J6006-2EC 减速电机（6:1），24 V（支持 24–48 V）
+name = "dm_j6006_24v"
+status = "verified"
+effort = 11            # 峰值
+velocity_deg_s = 1440  # 空载最大 240 rpm（24 V）
+source = "DM-J6006-2EC 减速电机使用说明书 V1.1（2026.07.29）第 8 页，产品页 https://www.mdmbot.com/index.php?c=show&id=102"

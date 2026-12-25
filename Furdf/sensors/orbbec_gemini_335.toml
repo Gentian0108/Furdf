@@ -1,0 +1,36 @@
+name = "orbbec_gemini_335"
+status = "verified"  # verified | unverified
+part_hints = ["Gemini 335", "Gemini 335_*", "Gemini 335-*", "Gemini 335 *", "Gemini_335", "Gemini_335_*", "Gemini_335-*", "Gemini-335", "Gemini-335_*", "Gemini-335-*", "Gemini335", "Gemini335_*", "Gemini335-*", "gemini 335", "gemini 335_*", "gemini 335-*", "gemini 335 *", "gemini_335", "gemini_335_*", "gemini_335-*", "gemini-335", "gemini-335_*", "gemini-335-*", "gemini335", "gemini335_*", "gemini335-*", "*GEMINI*335", "*GEMINI*335_*", "*GEMINI*335-*", "*GEMINI*335 *", "*Gemini*335", "*Gemini*335_*", "*Gemini*335-*", "*Gemini*335 *", "*gemini*335", "*gemini*335_*", "*gemini*335-*", "*gemini*335 *"]
+manual = "Orbbec Gemini 330 Series Datasheet for USB Devices（Version 2.0，2026.12）：第 11、20、32 页 Table 2-1 / Table 3-4-5 / Table 4-5-3（深度 16:10 垂直视场角 65°、彩色 16:9 垂直视场角 55°），第 23 页 Table 3-4-9 与第 39–42 页 Section 4.8 Table 4-8-1 / Table 4-8-3 / Section 4.9 Table 4-9-1（深度光学原点在左红外镜头光心：背面安装孔平面前方 25.77 mm、1/4-20 螺孔中心前方 15.87 mm、机壳中线偏左目 25.0 mm；彩色光心在深度系下 [14.00, 0, 1.66] mm，IMU 在深度系下 [0.25, 0.07, −16.95] mm 且三轴与深度光学系同向）"
+mass_g = 97.0
+mass_source = "Orbbec Gemini 330 Series Datasheet for USB Devices（Version 2.0，2026.12）第 16 页 Table 3-2-3（Product dimensions & weight）：Gemini 335 N.W 97 g"
+fovy_deg = 65.0
+
+[shell]
+size_mm = [89.46, 25.0, 30.0]  # 外壳三边（厂商 CAD 裸机壳实测 89.46 × 25.02 × 30.00 mm；官方 Asm with FOV 装配体含前端视场示意壳时总厚 33.43 mm），顺序无关
+tol_mm = 3.6
+
+[origin]  # 厂商 CAD（Gemini 335 V2.0）是 +Z 朝前（背面散热筋及 2×M3 安装平面 Z = −18.65 mm，前框 Z = +11.35 mm，视场示意壳前端 Z = +14.78 mm）、+Y 朝上（底部 1/4-20 螺孔面 Y = −12.50 mm）、−X 为侧面 USB-C 口端；取 −z 背面中心不受前端视场示意壳伸出影响
+feature = "bbox_center"
+bbox_face = "-z"
+
+[axes]  # 相机光学坐标系约定：+Z 朝前（出镜头）、+X 朝右、+Y 朝下
+z = { feature = "bbox_center", bbox_face = "+z", sense = "outward" }  # 正面朝外法向即光学系 +Z（朝前）
+y = { feature = "bbox_center", bbox_face = "-y", sense = "outward" }  # 底面（1/4-20 螺孔面）朝外法向即光学系 +Y（朝下）
+keep = "z"  # 由 x = y × z 得光学系 +X 朝右（指向侧面 USB-C 口端，即厂商 CAD 自身 −x）
+
+[offset]  # 从背面中心（CAD Z = −18.65 mm）移到左红外深度光学原点：向光学系左方（−X = CAD +X）25.0 mm，向前（+Z）25.77 mm（对应 CAD (25.0, 0.0, 7.12) mm，与底部 1/4-20 螺孔 Z = −8.75 mm 前方 15.87 mm 完全一致）
+xyz_mm = [-25.0, 0.0, 25.77]
+rpy_deg = [0.0, 0.0, 0.0]
+
+[[extra_frame]]  # 彩色相机光学坐标系：Table 4-8-1 相对深度光学系 [14.00, 0, 1.66] mm（对应 CAD (11.0, 0.0, 8.78) mm）
+name = "color"
+xyz_mm = [14.0, 0.0, 1.66]
+rpy_deg = [0.0, 0.0, 0.0]
+fovy_deg = 55.0
+
+[[extra_frame]]  # 内置 6 轴 IMU 坐标系：Table 3-4-9 / Table 4-8-1 与深度光学系同向（+X 右、+Y 下、+Z 前），对应 CAD 内部 (24.75, −0.07, −9.83) mm（距背面 8.82 mm）
+name = "imu"
+xyz_mm = [0.25, 0.07, -16.95]
+rpy_deg = [0.0, 0.0, 0.0]
+imu = true

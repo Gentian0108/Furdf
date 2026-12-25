@@ -1,0 +1,8 @@
+# 灵足时代 RobStride 01 一体化关节模组（RS01，7.75:1），额定 36 V
+name = "robstride_01"
+status = "verified"
+effort = 17            # 峰值扭矩
+velocity_deg_s = 1890  # 空载 315 rpm（±10%），36 V
+source = "灵足时代 RS 系列产品规格介绍（2026.12.08）第 7 页及 RS01 使用说明书（2026-10-23）§1.2–1.3（第 6 页），https://github.com/RobStride/Product_Information"
+armature_kg_m2 = 0.0042
+armature_source = "灵足时代 RS 系列产品规格介绍（2026.12.08）第 7 页（低速端等效惯量 4.2e-3 kg·m²），https://github.com/RobStride/Product_Information"

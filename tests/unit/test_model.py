@@ -13,7 +13,7 @@ from furdf.core.vec import Frame
 
 PLAN_KEYS = {"format", "version", "robot", "front", "up", "mesh_max_dev_mm", "mesh_uri", "base_link", "footprint", "ground", "links", "joints",
              "meshes", "claims", "calib_diffs", "diagnostics", "deferred_calib", "sensor_checks",
-             "inertials", "mass_report", "collision", "gazebo", "extra_xml", "mujoco"}
+             "inertials", "mass_report", "collision", "gazebo", "extra_xml", "mujoco", "visual_colors", "poses"}
 
 
 def sample_plan():

@@ -1,0 +1,6 @@
+# 小米 CyberGear 微电机（7.75:1），24 V
+name = "xiaomi_cybergear_24v"
+status = "verified"
+effort = 12            # 峰值负载
+velocity_deg_s = 1776  # 空载 296 rpm（±10%），24 V
+source = "CyberGear 微电机使用说明书第 3–4 页（§1.2–1.3），产品页 https://www.mi.com/cyber-gear"

@@ -247,12 +247,117 @@ class ProgressDialog(_Strict):
         return bool(self.isCancelButtonShown and self._cancel_when and self._cancel_when(self))
 
 
-# ---------- 材料偏好 ----------
+# ---------- 材料与外观 ----------
+class Color(_Strict):
+    red = green = blue = opacity = 0
+
+    def __init__(self, red=0, green=0, blue=0, opacity=255):
+        self.red, self.green, self.blue, self.opacity = int(red), int(green), int(blue), int(opacity)
+
+    @staticmethod
+    def create(red, green, blue, opacity):
+        return Color(red, green, blue, opacity)
+
+    @classmethod
+    def cast(cls, obj):
+        return obj if isinstance(obj, cls) else None
+
+    def getColor(self):
+        return (True, self.red, self.green, self.blue, self.opacity)
+
+
+class Property(_Strict):
+    id = name = ""
+    isReadOnly = False
+    parent = None
+
+    def __init__(self, id="", name="", *, is_read_only=False, parent=None):
+        self.id = str(id)
+        self.name = str(name or id)
+        self.isReadOnly = bool(is_read_only)
+        self.parent = parent
+
+    @classmethod
+    def cast(cls, obj):
+        return obj if isinstance(obj, cls) else None
+
+
+class ColorProperty(Property):
+    value = None
+    values = None
+    hasMultipleValues = False
+
+    def __init__(self, id="", value=None, *, name="", values=None, has_multiple_values=False, is_read_only=False, parent=None):
+        super().__init__(id, name, is_read_only=is_read_only, parent=parent)
+        self.value = value
+        self.values = list(values) if values is not None else ([] if value is None else [value])
+        self.hasMultipleValues = bool(has_multiple_values)
+
+
+class Properties(_Strict):
+    def __init__(self, items=()):
+        self._items = list(items)
+
+    @classmethod
+    def cast(cls, obj):
+        return obj if isinstance(obj, cls) else None
+
+    @property
+    def count(self):
+        return len(self._items)
+
+    def item(self, index):
+        return self._items[index] if 0 <= index < len(self._items) else None
+
+    def itemById(self, id):
+        return next((p for p in self._items if p.id == id), None)
+
+    def itemByName(self, name):
+        return next((p for p in self._items if p.name == name), None)
+
+    def __len__(self):
+        return len(self._items)
+
+    def __getitem__(self, index):
+        return self._items[index]
+
+    def __iter__(self):
+        return iter(list(self._items))
+
+
+class Appearance(_Strict):
+    id = name = ""
+    hasTexture = False
+    color = None
+
+    def __init__(self, name="Appearance", properties=(), *, id="appearance", has_texture=False, color=None):
+        self.id = str(id)
+        self.name = str(name)
+        self.hasTexture = bool(has_texture)
+        self.color = color
+        self._props = Properties(properties)
+
+    @classmethod
+    def cast(cls, obj):
+        return obj if isinstance(obj, cls) else None
+
+    @property
+    def appearanceProperties(self):
+        return self._props
+
+
+def _appearance_from_rgba(rgba, prop_id="surface_albedo", name="Appearance"):
+    col = Color.create(*(int(round(float(c) * 255.0)) for c in rgba))
+    return Appearance(name, [ColorProperty(prop_id, col, name=prop_id)])
+
+
 class Material(_Strict):
     name = ""
+    appearance = None
 
-    def __init__(self, name):
+    def __init__(self, name, appearance=None):
         self.name = name
+        self.appearance = appearance
 
 
 class MaterialPreferences(_Strict):
