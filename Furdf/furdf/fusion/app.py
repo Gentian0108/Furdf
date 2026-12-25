@@ -1,7 +1,9 @@
 """Fusion 端的总流程（计划 0 §10）：两种模式——「只生成填写材料」和「导出」。
 不改用户的设计、不保存文档、不开线程、不注册事件处理器；等 Blender 只靠轮询 status.json。"""
 import json
+import re
 import time
+import tomllib
 import traceback
 from pathlib import Path
 
@@ -10,7 +12,7 @@ import adsk.core
 import adsk.fusion
 
 import furdf
-from furdf.core import config, fill, launcher, pipeline, structure
+from furdf.core import cli, config, fill, launcher, pipeline, structure
 from furdf.core.diag import Diagnostics, FurdfError, Level
 from . import export, scan, ui as fui
 
@@ -146,9 +148,76 @@ def _materials_mode(r: _Run) -> None:
              + f"\n\n下一步：看 structure.txt，把 prompt.md 交给 AI 写配置，再双击 rerun.command（Windows 用 rerun.bat）。")
 
 
+def _broken_toml_files(work: Path) -> list[Path]:
+    out = []
+    try:
+        paths = sorted(work.glob("*.toml"))
+    except OSError:
+        return out
+    for p in paths:
+        if not p.is_file() or p.name in (*cli.EXCLUDED_TOML, cli.DRAFT_TOML):
+            continue
+        try:
+            tomllib.loads(p.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            out.append(p)
+    return out
+
+
+def _promote_draft(work: Path, draft_path: Path) -> tuple[Path | None, bool]:
+    try:
+        draft_text = draft_path.read_text(encoding="utf-8-sig")
+        data = tomllib.loads(draft_text)
+    except (OSError, ValueError):
+        return None, False
+    robot = data.get("robot")
+    raw_name = robot.get("name") if isinstance(robot, dict) else None
+    stem = re.sub(r"[^A-Za-z0-9_-]+", "_", raw_name.strip()).strip("_") if isinstance(raw_name, str) else ""
+    if not stem:
+        stem = "robot"
+    reserved = {n.lower() for n in (*cli.EXCLUDED_TOML, cli.DRAFT_TOML)}
+    promoted = work / f"{stem}.toml"
+    if promoted.name.lower() in reserved:
+        promoted = work / f"{stem}_robot.toml"
+    if promoted.exists():
+        return promoted, False
+    with open(promoted, "w", encoding="utf-8", newline="\n") as f:
+        f.write(draft_text)
+    return promoted, True
+
+
 def _export_mode(r: _Run, design, cfg_path: Path | None, cfg) -> None:
-    app = adsk.core.Application.get()
     data = _scan_or_reuse(r, force=False)
+    if cfg_path is None:
+        if not r.rec["scanned"] and (data.get("fusion_joints") or data.get("rigid_groups")) and not (r.work / cli.DRAFT_TOML).is_file():
+            fill.write_materials(r.work, structure.loads(data), _tool_dir())
+        found = cli.find_config(None, str(r.work), Diagnostics())
+        if found is not None and found.name != cli.DRAFT_TOML:
+            diags = Diagnostics()
+            cfg = config.load_config(found, diags)
+            if cfg is None or diags.has_errors:
+                r.finish("config_error", diags.format_text())
+                return
+            cfg_path = found
+        elif found is not None and found.name == cli.DRAFT_TOML:
+            broken = _broken_toml_files(r.work)
+            if len(broken) == 1:
+                diags = Diagnostics()
+                config.load_config(broken[0], diags)
+                r.finish("config_error", diags.format_text())
+                return
+            if not broken:
+                promoted, created = _promote_draft(r.work, found)
+                if promoted is not None:
+                    diags = Diagnostics()
+                    loaded = config.load_config(promoted, diags)
+                    if loaded is not None and not diags.has_errors:
+                        cfg_path, cfg = promoted, loaded
+                    elif created:
+                        promoted.unlink(missing_ok=True)
+                    else:
+                        r.finish("config_error", diags.format_text())
+                        return
     blender, searched = launcher.find_blender((cfg.robot.blender or None) if cfg else None)
     launcher.write_rerun_files(r.work, _tool_dir(), cfg_path, blender)
     if cfg:

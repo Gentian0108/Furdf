@@ -47,7 +47,7 @@ def drivers(o):
     return list(o.animation_data.drivers) if o.animation_data else []
 
 
-out = {"links": {}, "joints": {}, "drivers": [], "meshes": {}, "motion": {}}
+out = {"links": {}, "joints": {}, "guides": {}, "drivers": [], "meshes": {}, "motion": {}}
 for (kind, name), o in by.items():
     if kind == "link":
         out["links"][name] = {"locks": locks(o), "parent": pname(o), "display": o.empty_display_type}
@@ -55,6 +55,9 @@ for (kind, name), o in by.items():
         ds = drivers(o)
         out["joints"][name] = {"locks": locks(o), "dof": o["furdf_dof"], "parent": pname(o), "driven": len(ds), "display": o.empty_display_type}
         out["drivers"] += [[f.driver.is_simple_expression, f.driver.is_valid] for f in ds]
+    elif kind == "joint_guide":
+        out["guides"][name] = {"locks": locks(o), "dof": o["furdf_dof"], "parent": pname(o),
+                               "flags": [o.hide_render, o.hide_select, o.show_in_front]}
 for link, obs in meshes.items():
     assert len(obs) == 1, link
     m = obs[0]
@@ -96,6 +99,8 @@ def test_preview_structure_and_degrees_of_freedom(tmp_path, scene):
         free = j.mimic is None                                         # 从动关节由驱动器管，全锁
         assert info["locks"] == [[True, True, not (free and info["dof"] == "trans")], [True, True, not (free and info["dof"] == "rot")], LOCKED]
         assert info["driven"] == (1 if j.mimic else 0)
+        assert out["guides"][j.name] == {"locks": [LOCKED, LOCKED, LOCKED], "dof": info["dof"], "parent": j.name, "flags": [True, True, True]}
+    assert set(out["guides"]) == set(out["joints"])
     assert out["drivers"] == [[True, True]] * sum(1 for j in doc.joints if j.mimic)          # 简单表达式：不靠 Python
     assert sorted(out["motion"]) == sorted(j.name for j in doc.joints if j.type != "fixed" and not j.mimic)
     for m in out["motion"].values():

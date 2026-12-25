@@ -26,8 +26,8 @@
 
 运行后弹出一个窗口，三个按钮：
 
-- 否（只生成填写材料）：生成 `structure.txt`、`prompt.md`、`furdf_format.md` 和 `config_template.toml`（若设计里已建有 Fusion 关节或刚性组，还会多生成一份预填好 link 与关节的 `fusion_draft.toml`，逐条核对 `# TODO` 后重命名为 `<机器人名>.toml` 即可作为配置起点），几十秒，不导网格。接着选工作文件夹。
-- 是（导出并构建）：除了填写材料，还导出原始网格；选了配置文件就接着在后台启动 Blender 构建。接着先选配置文件，它所在的文件夹就是工作文件夹；还没有配置就点取消，再选工作文件夹，只导网格。
+- 否（只生成填写材料）：生成 `structure.txt`、`prompt.md`、`furdf_format.md` 和 `config_template.toml`（若设计里已建有 Fusion 关节或刚性组，还会多生成一份预填好 link 与关节的 `fusion_draft.toml`，复制为 `<机器人名>.toml` 后逐条核对 `# TODO` 即可作为配置起点），几十秒，不导网格。接着选工作文件夹。
+- 是（导出并构建）：除了填写材料，还导出原始网格；先弹选配置文件（其所在目录即工作文件夹），选中后直接在后台启动 Blender 构建；还没有配置时点取消再选工作文件夹——若工作文件夹里已有唯一正式配置，或设计里已有 Fusion 关节 / 刚性组（自动将 `fusion_draft.toml` 提升为 `<机器人名>.toml`，已有正式配置不会覆盖），也会直接完成构建；两者都没有时只导网格。
 - 取消：什么也不做。
 
 选工作文件夹和选配置文件的对话框，都从上次用过的文件夹打开（记在 `~/.furdf/last_folder.txt`）；第一次用，或者记的那个文件夹已经不在了，就从你的主文件夹打开。
@@ -64,7 +64,7 @@ rerun.bat check
 rerun.bat compare reference.urdf --mode frames
 ```
 
-找配置的顺序：`--config` → `cache/rerun.json` 里记的 → 工作文件夹里唯一一个含 `[robot]` 表的 `.toml`（`calib.toml` 和 `config_template.toml` 不算；若生成了 `fusion_draft.toml`，建议直接重命名成你的配置文件，否则两个含 `[robot]` 的文件并存时要用 `--config` 指定）。零个或多个都会报 E702。
+找配置的顺序：`--config` → `cache/rerun.json` 里记的正式配置 → 工作文件夹里唯一一个含 `[robot]` 表的正式 `.toml`（`calib.toml` 和 `config_template.toml` 不算；`fusion_draft.toml` 可与正式配置并存，仅在没有正式配置时才退回用它）。零个或多个正式配置都会报 E702。
 
 `selftest` 第一次构建时会自动跑一次，通过后记在用户目录下，之后不再重复。
 
@@ -103,7 +103,7 @@ parts = ["*"]
 - 第 11 节「MuJoCo」：底座、执行器表、补了最小质量的 link、每个 link 的碰撞块数和胖度、加载检查的结果。
 - 第 12 节「提醒」：需要你知道但不算错的事。
 
-再打开 `renders/` 里的图：`overview.png` 等检查图始终按每个 link 一种颜色渲染，每种颜色应该正好是一起动的那些零件；若设计里带有零件外观色（默认 `visual_colors = "cad"`），还会多出一张保留真实 CAD 配色的 `appearance.png`，`.dae` 和 `<机器人名>_preview.blend` 也保留逐零件外观色（想一律按 link 上调色板色可在 `[robot]` 写 `visual_colors = "links"`）。最后打开 `<机器人名>_preview.blend` 拖动关节，确认方向对。
+再打开 `renders/` 里的图：`overview.png` 等检查图始终按每个 link 一种颜色渲染，每种颜色应该正好是一起动的那些零件；若设计里带有零件外观色（默认 `visual_colors = "cad"`），还会多出一张保留真实 CAD 配色的 `appearance.png`，`.dae` 和 `<机器人名>_preview.blend` 也保留逐零件外观色（想一律按 link 上调色板色可在 `[robot]` 写 `visual_colors = "links"`）。最后打开 `<机器人名>_preview.blend` 拖动关节，对照每个活动关节上的 3D `+` 正向指示箭头（转动关节为橙金色右手定则圆弧箭头，滑动关节为青蓝色直箭头）确认正方向与限位无误。
 
 ## 标定
 

@@ -13,6 +13,15 @@ from furdf.core.pipeline import BuildContext
 from furdf.core.vec import Vec
 
 _LOCK3 = (True, True, True)
+GUIDE_ROT_RGBA = (0.98, 0.55, 0.08, 1.0)
+GUIDE_TRANS_RGBA = (0.10, 0.72, 0.95, 1.0)
+DEFAULT_GUIDE_RADIUS = 0.045
+MIN_GUIDE_RADIUS = 0.035
+MAX_GUIDE_RADIUS = 0.12
+_ARC_SWEEP = math.radians(210.0)
+_ARC_PLUS_ANGLE = math.radians(246.0)
+_ARC_SEGS = 28
+_TUBE_SIDES = 8
 
 
 @dataclass
@@ -213,6 +222,8 @@ def build_scene(doc: urdf.UrdfDoc, meshes_dir: Path, progress=None) -> SceneInfo
             info.meshes.append((ob, name))
     sc["furdf_name"] = doc.name
     bpy.context.view_layer.update()
+    _attach_joint_guides(coll, info)
+    bpy.context.view_layer.update()
     return info
 
 
@@ -256,6 +267,161 @@ def _frame_points(info: SceneInfo) -> np.ndarray:
     if not pts:                                              # 没有网格：用 link 原点
         pts = [np.array([list(world_matrix(o).translation) for o in info.links.values()]).reshape(-1, 3)]
     return np.concatenate(pts) if pts and pts[0].size else np.zeros((0, 3))
+
+
+def _guide_radius(info: SceneInfo) -> float:
+    pts = _frame_points(info)
+    if len(pts) < 2:
+        return DEFAULT_GUIDE_RADIUS
+    span = float(np.linalg.norm(pts.max(axis=0) - pts.min(axis=0)))
+    if span < 0.02:
+        return DEFAULT_GUIDE_RADIUS
+    return min(max(span * 0.10, MIN_GUIDE_RADIUS), MAX_GUIDE_RADIUS)
+
+
+def _raw_mesh(name: str, verts: list[tuple[float, float, float]], tris: list[tuple[int, int, int]]):
+    P = np.asarray(verts, dtype=np.float32)
+    T = np.asarray(tris, dtype=np.int32)
+    nt = len(T)
+    me = bpy.data.meshes.new(name)
+    me.vertices.add(len(P))
+    me.vertices.foreach_set("co", P.ravel())
+    me.loops.add(3 * nt)
+    me.loops.foreach_set("vertex_index", T.ravel())
+    me.polygons.add(nt)
+    me.polygons.foreach_set("loop_start", np.arange(0, 3 * nt, 3, dtype=np.int32))
+    me.update(calc_edges=True)
+    me.validate(clean_customdata=False)
+    return me
+
+
+def _add_ring(verts: list[tuple[float, float, float]], center: np.ndarray,
+              u: np.ndarray, v: np.ndarray, radius: float, sides: int = _TUBE_SIDES) -> int:
+    base = len(verts)
+    for m in range(sides):
+        ang = 2.0 * math.pi * m / sides
+        p = center + radius * (math.cos(ang) * u + math.sin(ang) * v)
+        verts.append((float(p[0]), float(p[1]), float(p[2])))
+    return base
+
+
+def _bridge_rings(tris: list[tuple[int, int, int]], r0: int, r1: int, sides: int = _TUBE_SIDES) -> None:
+    for m in range(sides):
+        n = (m + 1) % sides
+        tris.append((r0 + m, r0 + n, r1 + n))
+        tris.append((r0 + m, r1 + n, r1 + m))
+
+
+def _cap_ring(verts: list[tuple[float, float, float]], tris: list[tuple[int, int, int]],
+              center: np.ndarray, ring_start: int, *, forward: bool, sides: int = _TUBE_SIDES) -> None:
+    c_idx = len(verts)
+    verts.append((float(center[0]), float(center[1]), float(center[2])))
+    for m in range(sides):
+        n = (m + 1) % sides
+        tris.append((c_idx, ring_start + m, ring_start + n) if forward else (c_idx, ring_start + n, ring_start + m))
+
+
+def _add_cone(verts: list[tuple[float, float, float]], tris: list[tuple[int, int, int]],
+              base_center: np.ndarray, u: np.ndarray, v: np.ndarray, forward_dir: np.ndarray,
+              base_radius: float, length: float, sides: int = _TUBE_SIDES) -> None:
+    ring = _add_ring(verts, base_center, u, v, base_radius, sides)
+    tip = base_center + length * forward_dir
+    tip_idx = len(verts)
+    verts.append((float(tip[0]), float(tip[1]), float(tip[2])))
+    for m in range(sides):
+        n = (m + 1) % sides
+        tris.append((ring + m, ring + n, tip_idx))
+    _cap_ring(verts, tris, base_center, ring, forward=False, sides=sides)
+
+
+def _add_box(verts: list[tuple[float, float, float]], tris: list[tuple[int, int, int]],
+             center: np.ndarray, ax: np.ndarray, ay: np.ndarray, az: np.ndarray) -> None:
+    base = len(verts)
+    for sx in (-1.0, 1.0):
+        for sy in (-1.0, 1.0):
+            for sz in (-1.0, 1.0):
+                p = center + sx * ax + sy * ay + sz * az
+                verts.append((float(p[0]), float(p[1]), float(p[2])))
+    for a, b, c in ((0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1),
+                    (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3)):
+        tris.append((base + a, base + b, base + c))
+
+
+def _add_plus(verts: list[tuple[float, float, float]], tris: list[tuple[int, int, int]],
+              center: np.ndarray, e1: np.ndarray, e2: np.ndarray, normal: np.ndarray,
+              arm: float, half_w: float, half_t: float) -> None:
+    _add_box(verts, tris, center, arm * e1, half_w * e2, half_t * normal)
+    _add_box(verts, tris, center, half_w * e1, arm * e2, half_t * normal)
+
+
+def _make_rot_guide_mesh(radius: float):
+    """局部 +Z 为转轴的正向（右手定则：+X 转向 +Y）3D 圆弧管 + 圆锥箭头 + '+' 号。"""
+    verts: list[tuple[float, float, float]] = []
+    tris: list[tuple[int, int, int]] = []
+    ez = np.array([0.0, 0.0, 1.0])
+    r_tube = 0.055 * radius
+    rings: list[int] = []
+    for k in range(_ARC_SEGS + 1):
+        th = _ARC_SWEEP * k / _ARC_SEGS
+        er = np.array([math.cos(th), math.sin(th), 0.0])
+        rings.append(_add_ring(verts, radius * er, ez, er, r_tube))
+    for k in range(_ARC_SEGS):
+        _bridge_rings(tris, rings[k], rings[k + 1])
+    _cap_ring(verts, tris, np.array([radius, 0.0, 0.0]), rings[0], forward=False)
+    er_end = np.array([math.cos(_ARC_SWEEP), math.sin(_ARC_SWEEP), 0.0])
+    et_end = np.array([-math.sin(_ARC_SWEEP), math.cos(_ARC_SWEEP), 0.0])
+    _add_cone(verts, tris, radius * er_end, ez, er_end, et_end, 0.15 * radius, 0.35 * radius)
+    er_p = np.array([math.cos(_ARC_PLUS_ANGLE), math.sin(_ARC_PLUS_ANGLE), 0.0])
+    et_p = np.array([-math.sin(_ARC_PLUS_ANGLE), math.cos(_ARC_PLUS_ANGLE), 0.0])
+    _add_plus(verts, tris, radius * er_p, er_p, et_p, ez, 0.13 * radius, 0.035 * radius, 0.04 * radius)
+    return _raw_mesh("furdf_guide_rot", verts, tris)
+
+
+def _make_trans_guide_mesh(radius: float):
+    """局部 +Z 为正向平移方向的 3D 直杆 + 圆锥箭头 + '+' 号。"""
+    verts: list[tuple[float, float, float]] = []
+    tris: list[tuple[int, int, int]] = []
+    ex, ey, ez = np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]), np.array([0.0, 0.0, 1.0])
+    r_shaft = 0.055 * radius
+    c0, c1 = np.zeros(3), np.array([0.0, 0.0, 1.15 * radius])
+    r0 = _add_ring(verts, c0, ex, ey, r_shaft)
+    r1 = _add_ring(verts, c1, ex, ey, r_shaft)
+    _bridge_rings(tris, r0, r1)
+    _cap_ring(verts, tris, c0, r0, forward=False)
+    _add_cone(verts, tris, c1, ex, ey, ez, 0.15 * radius, 0.35 * radius)
+    alpha = math.radians(25.0)
+    u1 = np.array([math.cos(alpha), math.sin(alpha), 0.0])
+    n_plus = np.array([math.sin(alpha), -math.cos(alpha), 0.0])
+    _add_plus(verts, tris, np.array([0.0, 0.0, 1.75 * radius]), u1, ez, n_plus, 0.13 * radius, 0.035 * radius, 0.04 * radius)
+    return _raw_mesh("furdf_guide_trans", verts, tris)
+
+
+def _attach_joint_guides(coll, info: SceneInfo) -> None:
+    if not info.joints:
+        return
+    radius = _guide_radius(info)
+    guide_meshes: dict[str, object] = {}
+    for name, joint_ob in info.joints.items():
+        dof = joint_ob["furdf_dof"]
+        if dof not in ("rot", "trans"):
+            continue
+        if dof not in guide_meshes:
+            if dof == "rot":
+                me = _make_rot_guide_mesh(radius)
+                me.materials.append(compat.new_material("furdf_guide_rot", GUIDE_ROT_RGBA))
+            else:
+                me = _make_trans_guide_mesh(radius)
+                me.materials.append(compat.new_material("furdf_guide_trans", GUIDE_TRANS_RGBA))
+            guide_meshes[dof] = me
+        guide = bpy.data.objects.new(f"{name}_guide", guide_meshes[dof])
+        coll.objects.link(guide)
+        _tag(guide, "joint_guide", name, dof)
+        guide.rotation_mode = "XYZ"
+        guide.hide_render = True
+        guide.hide_select = True
+        guide.show_in_front = True
+        _lock(guide)
+        guide.parent, guide.matrix_parent_inverse = joint_ob, Matrix.Identity(4)
 
 
 def _setup_view(info: SceneInfo) -> None:

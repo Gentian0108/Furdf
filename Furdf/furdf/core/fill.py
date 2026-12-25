@@ -18,6 +18,8 @@ from .structure import FusionJoint, Structure, Target
 from .vec import Vec
 
 SIDE_EPS_MM = 1.0
+DRAFT_TOML = "fusion_draft.toml"
+_EXCLUDED_TOML = ("calib.toml", "config_template.toml")
 PROMPT_MAX_CHARS = 60000  # 默认值；永远 >= 固定部分（空零件清单时提示词包的长度）× 2
 MAX_LISTED_SIDES = 8
 CLUE_FORMAT = "furdf.joint_clues"
@@ -1041,22 +1043,44 @@ def draft_toml(structure: Structure) -> str | None:
 
 # ---------------------------------------------------------------- 写进工作文件夹
 
+def _has_robot_table(path: Path) -> bool:
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data.get("robot"), dict)
+
+
 def _only_config_axes(work_dir: Path) -> tuple[Vec | None, Vec | None]:
-    """工作文件夹里恰好有一份能读成功的配置（不算 calib.toml、config_template.toml、fusion_draft.toml）就取它的 front / up。"""
-    found = []
-    for p in sorted(Path(work_dir).glob("*.toml")):
-        if p.name in ("calib.toml", "config_template.toml", "fusion_draft.toml") or not p.is_file():
+    """工作文件夹里恰好有一份正式配置就取它的 front / up（忽略 fusion_draft.toml）；没有正式配置时才退回唯一的 fusion_draft.toml。"""
+    real_candidates = 0
+    real_found = []
+    draft_found = []
+    try:
+        paths = sorted(Path(work_dir).glob("*.toml"))
+    except OSError:
+        return None, None
+    for p in paths:
+        if p.name in _EXCLUDED_TOML or not p.is_file():
             continue
+        is_draft = p.name == DRAFT_TOML
+        if not is_draft and _has_robot_table(p):
+            real_candidates += 1
         d = Diagnostics()
         try:
             cfg = config.load_config(p, d)
         except (OSError, ValueError):
             continue
         if cfg is not None and not d.has_errors and cfg.robot is not None and cfg.robot.front is not None and cfg.robot.up is not None:
-            found.append(cfg)
-    if len(found) != 1:
-        return None, None
-    return found[0].robot.front, found[0].robot.up
+            if is_draft:
+                draft_found.append(cfg)
+            else:
+                real_found.append(cfg)
+    if real_candidates == 1 and len(real_found) == 1:
+        return real_found[0].robot.front, real_found[0].robot.up
+    if real_candidates == 0 and len(draft_found) == 1:
+        return draft_found[0].robot.front, draft_found[0].robot.up
+    return None, None
 
 
 def _write(path: Path, text: str) -> None:
@@ -1091,6 +1115,6 @@ def write_materials(work_dir: Path, structure: Structure, tool_dir: Path) -> lis
         written.append(work_dir / name)
     draft = draft_toml(structure)
     if draft is not None:
-        _write(work_dir / "fusion_draft.toml", draft)
-        written.append(work_dir / "fusion_draft.toml")
+        _write(work_dir / DRAFT_TOML, draft)
+        written.append(work_dir / DRAFT_TOML)
     return written

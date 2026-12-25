@@ -9,7 +9,7 @@ import adsk.core
 MODE_TEXT = (
     "Furdf：请选择要做的事\n\n"
     "否：只生成「填写材料」——结构清单、提示词包、配置模板，几十秒，不导网格。\n\n"
-    "是：除了填写材料，还导出原始网格（有配置文件就接着启动 Blender 构建）。"
+    "是：除了填写材料，还导出原始网格（有配置文件，或设计里已有 Fusion 关节 / 刚性组，就接着自动启动 Blender 构建）。"
     "大型总装（5201 个零件×实体）实测约 1 分钟；导出时 Fusion 会临时多开一个未命名文档标签，导完自动关掉，你的总装不会被改。\n\n"
     "取消：什么也不做。"
 )
@@ -68,7 +68,7 @@ def pick_work_dir(ui) -> Path | None:
 
 def pick_config(ui) -> Path | None:
     dialog = ui.createFileDialog()
-    dialog.title = "Furdf：选配置文件（还没有就点取消）"
+    dialog.title = "Furdf：选配置文件（还没有，或想用设计关节一键构建 / 自动找已有配置，请点取消）"
     start = remembered_folder()
     if start:
         dialog.initialDirectory = start

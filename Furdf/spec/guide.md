@@ -33,14 +33,14 @@ parts = ["*"]
   sensors/*.toml        本地传感器条目（可选）
   motors/*.toml         本地电机条目（可选）
   structure.txt  prompt.md  furdf_format.md  config_template.toml    填写材料
-  fusion_draft.toml     预填配置草稿（设计含 Fusion 关节或刚性组时生成；核对 # TODO 后重命名）
+  fusion_draft.toml     预填配置草稿（设计含 Fusion 关节或刚性组时生成；可与正式配置并存）
   rerun.command  rerun.bat                                          重跑入口
   cache/                结构清单、网格缓存、构建中间文件
 <输出目录>/             `output` 相对配置所在目录，默认 "."（与工作文件夹同目录）
   <robot>.urdf  meshes/<link>.dae  <robot>_preview.blend  report.md  report.json  renders/*.png
 ```
 
-找配置的顺序：命令行 `--config` → `cache/rerun.json` 里记的 → 工作文件夹里唯一一个含 `[robot]` 表的 `.toml`（`calib.toml` 和 `config_template.toml` 不算）。零个或多个都报 E702。
+找配置的顺序：命令行 `--config` → `cache/rerun.json` 里记的正式配置 → 工作文件夹里唯一一个含 `[robot]` 表的正式 `.toml`（`calib.toml`、`config_template.toml` 不算；无正式配置时才退回 `fusion_draft.toml`）。零个或多个正式配置都报 E702。
 
 改完配置后重跑（Windows 用 `rerun.bat`，Mac 用 `rerun.command`）：
 

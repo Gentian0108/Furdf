@@ -20,6 +20,7 @@ from .diag import Diagnostics, FurdfError
 SUBCOMMANDS = ("build", "check", "compare", "calib-add", "selftest", "materials")
 ALL_SUBCOMMANDS = ("build", "check", "compare", "calib-add", "selftest", "materials")
 EXCLUDED_TOML = ("calib.toml", "config_template.toml")
+DRAFT_TOML = fill.DRAFT_TOML
 ACTIVE_STEP = {"revolute": 0.5, "continuous": 0.5, "prismatic": 0.05}  # compare frames 的第二个姿态：转动弧度、滑动米
 
 
@@ -54,18 +55,22 @@ def find_config(config_arg: str | None, work_arg: str | None, diags: Diagnostics
         recorded = None
     if isinstance(recorded, str) and recorded:
         p = work / Path(recorded).expanduser()
-        if p.is_file():
+        if p.is_file() and (p.name != DRAFT_TOML or p.parent.resolve() != work):
             return p
     try:
         candidates = sorted(p for p in work.glob("*.toml") if p.is_file() and p.name not in EXCLUDED_TOML and _robot_table(p) is not None)
     except OSError:
         candidates = []
-    if len(candidates) == 1:
-        return candidates[0]
-    if not candidates:
-        diags.error("E702", "", f"在 {work} 里找不到配置文件（含 [robot] 表的 .toml）", "用 --config 指定，或把配置放进这个文件夹")
-    else:
-        diags.error("E702", "", f"在 {work} 里有多个候选配置，不知道用哪个", "用 --config 指定其中一个", [p.name for p in candidates])
+    real_configs = [p for p in candidates if p.name != DRAFT_TOML]
+    drafts = [p for p in candidates if p.name == DRAFT_TOML]
+    if len(real_configs) == 1:
+        return real_configs[0]
+    if len(real_configs) > 1:
+        diags.error("E702", "", f"在 {work} 里有多个候选配置，不知道用哪个", "用 --config 指定其中一个", [p.name for p in real_configs])
+        return None
+    if len(drafts) == 1:
+        return drafts[0]
+    diags.error("E702", "", f"在 {work} 里找不到配置文件（含 [robot] 表的 .toml）", "用 --config 指定，或把配置放进这个文件夹")
     return None
 
 

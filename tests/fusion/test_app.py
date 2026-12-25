@@ -6,6 +6,7 @@ import pytest
 from fakes.adsk import build, core
 from fakes.adsk.samples import five
 from fakes.scenes import library
+from fakes.scenes.builder import SceneBuilder, box
 from furdf.core import structure
 
 YES, NO = core.DialogResults.DialogYes, core.DialogResults.DialogNo
@@ -235,3 +236,63 @@ def test_materials_mode_writes_materials_only_once(fusion_env, monkeypatch):
     calls.clear()
     env.run(build.design_from_dict(five()), core.UserInterface(answers=[YES], files=[None], folders=[str(exp_dir)]))
     assert len(calls) == 1
+
+
+def _mated_arm_dict(doc_name: str = "desk_arm.f3d") -> dict:
+    sb = SceneBuilder(doc_name)
+    base = sb.place(sb.component("Base", [box((120, 120, 20))]))
+    link1 = sb.place(sb.component("Upper_Arm", [box((25, 25, 80))]), xyz=(0, 0, 20))
+    link2 = sb.place(sb.component("Fore_Arm", [box((20, 20, 70))]), xyz=(0, 0, 100))
+    sb.add_joint("shoulder", "revolute", base, link1, origin_mm=(0, 0, 20), axis=(0, 0, 1), limits=(-150, 150))
+    sb.add_joint("elbow", "revolute", link1, link2, origin_mm=(0, 0, 100), axis=(0, 1, 0), limits=(-90, 90))
+    return sb.to_dict()
+
+
+def test_oneclick_export_with_fusion_joints_promotes_config_and_launches_blender(fusion_env):
+    env = fusion_env
+    design = build.design_from_dict(_mated_arm_dict())
+    env.statuses = [{"state": "ok", "summary": "一键完成：desk_arm.urdf"}]
+    ui = core.UserInterface(answers=[YES], files=[None], folders=[str(env.work)])
+    shown = env.run(design, ui)
+
+    promoted = env.work / "desk_arm.toml"
+    assert promoted.is_file() and (env.work / "fusion_draft.toml").is_file()
+    assert "一键完成：desk_arm.urdf" in shown
+    assert load(env, "cache/meshes/export.json")["complete"] is True
+    assert len(design.fake.calls) == 3
+    assert load(env, "cache/rerun.json")["config"] == "desk_arm.toml"
+    assert env.launched == [(Path("/fake/blender"), TOOL, env.work, ["build", "--config", str(promoted)])]
+    assert load(env, "cache/fusion_run.json")["outcome"] == "ok"
+
+
+def test_oneclick_second_export_reuses_customized_config_never_clobbers(fusion_env):
+    env = fusion_env
+    d = _mated_arm_dict()
+    design = build.design_from_dict(d)
+    env.statuses = [{"state": "ok", "summary": "第一次完成"}]
+    env.run(design, core.UserInterface(answers=[YES], files=[None], folders=[str(env.work)]))
+
+    promoted = env.work / "desk_arm.toml"
+    custom = (
+        "# 用户手工调优后的正式配置\n"
+        + promoted.read_text(encoding="utf-8")
+        .replace('front = "+X"', 'front = "-Y"', 1)
+        .replace('name = "shoulder"\n', 'name = "shoulder"\ndamping = 0.25\n', 1)
+    )
+    assert "# 用户手工调优后的正式配置" in custom and 'front = "-Y"' in custom and "damping = 0.25" in custom
+    promoted.write_text(custom, encoding="utf-8")
+
+    # 第二次（缓存未脏）与第三次（设计 dirty 强制重扫并重写 fusion_draft.toml）：都不许覆盖用户的 desk_arm.toml
+    env.statuses = [{"state": "ok", "summary": "第二次完成"}]
+    shown2 = env.run(design, core.UserInterface(answers=[YES], files=[None], folders=[str(env.work)]))
+    assert "第二次完成" in shown2
+    assert promoted.read_text(encoding="utf-8") == custom
+
+    dirty_design = build.design_from_dict(d, dirty=True)
+    env.statuses = [{"state": "ok", "summary": "第三次完成"}]
+    shown3 = env.run(dirty_design, core.UserInterface(answers=[YES], files=[None], folders=[str(env.work)]))
+    assert "第三次完成" in shown3
+    assert promoted.read_text(encoding="utf-8") == custom
+    assert 'front = "+X"' in (env.work / "fusion_draft.toml").read_text(encoding="utf-8")
+    assert len(env.launched) == 3
+    assert all(call[3] == ["build", "--config", str(promoted)] for call in env.launched)

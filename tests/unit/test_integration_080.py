@@ -447,7 +447,7 @@ def test_cross_feature_080_end_to_end_pipeline(fake_adsk, fake_coacd, tmp_path):
     assert ctrl_crouch == pytest.approx([math.radians(-30.0), 0.0, 0.0, 0.0, 0.0], abs=1e-5)
 
     report_txt = (work / "report.md").read_text(encoding="utf-8")
-    assert "furdf 0.8.0" in report_txt
+    assert f"furdf {furdf.__version__}" in report_txt
 
 
 def test_pure_primitive_collision_builds_mjcf_without_coacd_and_respects_links_palette(fake_adsk, tmp_path):

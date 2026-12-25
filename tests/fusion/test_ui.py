@@ -51,3 +51,16 @@ def test_remembering_a_folder_never_raises(fake_adsk, tmp_path, monkeypatch):
     box = core.UserInterface(files=[None]); fui.pick_config(box)
     assert box.dialogs[0].initialDirectory == ""                                                # 连主文件夹都找不到：不设，交给 Fusion 的默认
 
+
+def test_mode_and_config_dialogs_hint_oneclick_joint_export(fake_adsk):
+    fake_adsk()
+    from furdf.fusion import ui as fui
+    assert "关节" in fui.MODE_TEXT and "刚性组" in fui.MODE_TEXT
+    box = core.UserInterface(answers=[core.DialogResults.DialogYes, core.DialogResults.DialogNo, core.DialogResults.DialogCancel], files=[None])
+    assert fui.choose_mode(box) == "export"
+    assert fui.choose_mode(box) == "materials"
+    assert fui.choose_mode(box) is None
+    assert fui.pick_config(box) is None
+    assert "取消" in box.dialogs[0].title and "关节" in box.dialogs[0].title
+
+

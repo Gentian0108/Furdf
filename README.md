@@ -15,7 +15,7 @@
 ## 🤖 是什么
 
 - **配置驱动、CAD 只读**：哪些零件归哪个 link、关节轴在哪、质量怎么算都写在 TOML 里；网格在临时文档里导出后自动关闭，原设计不动，同一份配置可随时重跑。
-- **一次出齐 URDF 与检查件**：输出 `<机器人名>.urdf`、按偏差上限减面的 `meshes/`、关节可拖动的 `<机器人名>_preview.blend`、检查报告 `report.md` 和四视角渲染图 `renders/`（默认保留 CAD 零件外观色，检查图仍按 link 分色核对分组）。
+- **一次出齐 URDF 与检查件**：输出 `<机器人名>.urdf`、按偏差上限减面的 `meshes/`、关节可拖动且带 `+` 正向指示箭头的 `<机器人名>_preview.blend`、检查报告 `report.md` 和四视角渲染图 `renders/`（默认保留 CAD 零件外观色，检查图仍按 link 分色核对分组）。
 - **同步输出 MuJoCo 模型**：输出 `<机器人名>.xml` 和 `scene.xml`，碰撞体默认用 CoACD 拆成凸块（写入 `meshes/collision/`，保留夹爪等凹缝；轮子、连杆也可指定圆柱、胶囊体等基础几何体碰撞），支持 `[[pose]]` 预设关键帧，可动关节默认按所带惯量与自重配执行器，并自动与 URDF 核对结构。
 - **内置电机与传感器库**：关节写 `motor = "sts3215_12v"` 或 `"dm_j4340_24v"`、传感器写 `type = "livox_mid360"`、`"realsense_d435i"` 或 `"zed_2i"` 即可带入厂家参数（含力矩转速、转子惯量、视场角与内置 IMU）。配置语法与内置清单见 [docs/format.md](docs/format.md)，命令与排错见 [docs/usage.md](docs/usage.md)，扩展开发见 [docs/extending.md](docs/extending.md)。
 
@@ -70,7 +70,9 @@ flowchart LR
     A["① Fusion 运行 Furdf<br>选「否」拿材料"] --> B["② 填配置 + check<br>推荐交给智能体 skill"] --> C["③ Fusion 再运行<br>选「是」导出构建"]
 ```
 
-1. **拿材料**：在 Fusion 打开总装运行 Furdf，选「否（只生成填写材料）」，选一个空文件夹当工作文件夹，生成 `structure.txt`、`prompt.md`、`furdf_format.md` 和 `config_template.toml`（设计里已有 Fusion 关节或刚性组时，还会生成预填草稿 `fusion_draft.toml`）。
+设计里已有 Fusion 关节或刚性组时，直接运行 Furdf 选「是（导出并构建）」，先弹选配置文件时点取消、再选空文件夹当工作文件夹，即可一步完成导出与构建（自动将草稿存为 `<机器人名>.toml`，后续按需细化再重跑）。零关节或先写配置的总装按下面三步走：
+
+1. **拿材料**：在 Fusion 打开总装运行 Furdf，选「否（只生成填写材料）」，选一个空文件夹当工作文件夹，生成 `structure.txt`、`prompt.md`、`furdf_format.md` 和 `config_template.toml`（已有 Fusion 关节或刚性组时还会生成 `fusion_draft.toml`）。
 2. **填配置**：编写 `<机器人名>.toml`，在工作文件夹运行 `./rerun.command check`（Windows 用 `rerun.bat check`）改到无错误。推荐直接交给下一节的智能体 skill。
 3. **导出构建**：回 Fusion 再运行 Furdf，选「是（导出并构建）」并选中配置文件，等摘要弹出（完整示例见 `examples/arm/`）。
 
@@ -104,7 +106,7 @@ flowchart LR
 - **设计文件只读**：不在原总装上改名或拆合，临时文档导完即关。
 - **自带核对与比对**：每次构建生成检查报告、四视角渲染图与可拖动 Blender 预览；有参考模型时可用 `compare` 逐项比对坐标系、关节轴、网格和惯量。
 
-如果你的设计里已经把 Fusion 关节建得很规整，直接读关节的工具会更省事；需要 SDF 格式（ACDC4Robot、FusionSDF）、需要现成仿真启动文件（`fusion2urdf`），或不想装 Blender 时，也建议选对应工具。
+设计里已建好 Fusion 关节的总装也能直接点「是（导出并构建）」跳过选配置一步出齐模型，之后再用 TOML 细化质量、电机与传感器；若需要 SDF 格式（ACDC4Robot、FusionSDF）、需要现成仿真启动文件（`fusion2urdf`），或不想装 Blender，则建议选对应工具。
 
 ## 📋 已知限制
 

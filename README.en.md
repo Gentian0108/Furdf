@@ -17,7 +17,7 @@
 ## 🤖 What it is
 
 - **Config-driven, read-only on CAD:** link grouping, joint axes, and mass rules live in a TOML file. Meshes export from a temporary document that closes automatically, leaving your design untouched and repeatable on reruns.
-- **URDF and verification in one run:** outputs `<robot>.urdf`, deviation-bounded decimated `meshes/`, `<robot>_preview.blend` with draggable joints, `report.md`, and four-view `renders/` (preserving CAD part colors by default while keeping per-link check renders).
+- **URDF and verification in one run:** outputs `<robot>.urdf`, deviation-bounded decimated `meshes/`, `<robot>_preview.blend` with draggable joints and 3D `+` joint-direction arrows, `report.md`, and four-view `renders/` (preserving CAD part colors by default while keeping per-link check renders).
 - **MuJoCo MJCF included:** outputs `<robot>.xml` and `scene.xml`, splits concave collision meshes into convex pieces via CoACD (`meshes/collision/`, preserving gripper gaps; links can also use primitive collisions such as cylinders or capsules), supports `[[pose]]` keyframe presets, sizes default actuators from carried inertia and weight, and cross-checks structure against the URDF.
 - **Built-in motor and sensor libraries:** set `motor = "sts3215_12v"` / `"dm_j4340_24v"` on a joint or `type = "livox_mid360"` / `"realsense_d435i"` / `"zed_2i"` on a sensor to pull manufacturer-verified specs including torque, speed, rotor inertia, camera FOV, and built-in IMU (full reference in [docs/format.md](docs/format.md), local custom entries in [docs/usage.md](docs/usage.md)).
 
@@ -72,7 +72,9 @@ flowchart LR
     A["① Run Furdf in Fusion<br>choose No for materials"] --> B["② Write config + check<br>easiest via agent skill"] --> C["③ Run Furdf again<br>choose Yes to build"]
 ```
 
-1. **Generate fill-in materials:** open your assembly in Fusion, run Furdf, choose **否（只生成填写材料）** ("No"), and pick an empty work folder to get `structure.txt`, `prompt.md`, `furdf_format.md`, and `config_template.toml` (plus a pre-filled `fusion_draft.toml` when the design already has Fusion joints or rigid groups).
+If your design already has Fusion joints or rigid groups, run Furdf and choose **是（导出并构建）** ("Yes"), click Cancel on the config picker, and pick an empty work folder to export and build in one click (saving the draft as `<robot>.toml` for later tuning). For zero-joint assemblies or config-first workflows:
+
+1. **Generate fill-in materials:** open your assembly in Fusion, run Furdf, choose **否（只生成填写材料）** ("No"), and pick an empty work folder to get `structure.txt`, `prompt.md`, `furdf_format.md`, and `config_template.toml` (plus `fusion_draft.toml` when the design already has Fusion joints or rigid groups).
 2. **Write the config:** create `<robot>.toml` and run `./rerun.command check` (`rerun.bat check` on Windows) until error-free—or hand this to the agent skill below.
 3. **Export and build:** run Furdf in Fusion again, choose **是（导出并构建）** ("Yes"), and pick your config file (see `examples/arm/` for a complete example).
 
@@ -106,7 +108,7 @@ Existing Fusion exporters (`fusion2urdf`, ACDC4Robot, ExportURDF, fusion360descr
 - **Read-only CAD:** never renames or mutates your assembly; temporary export documents close automatically.
 - **Built-in verification:** generates a check report, four-view renders, and a draggable Blender preview on every build, plus `compare` against reference URDFs.
 
-If your Fusion joints are already cleanly modeled, a joint-reading exporter requires no config and will be faster. Pick ACDC4Robot or FusionSDF if you need SDF output, `fusion2urdf` if you want generated simulator launch files, or another tool if you prefer not to install Blender.
+Assemblies with existing Fusion joints can also build in one click via **是（导出并构建）** ("Yes") without writing a config first, then refine mass, motors, and sensors in TOML later. Pick ACDC4Robot or FusionSDF if you need SDF output, `fusion2urdf` if you want generated simulator launch files, or another tool if you prefer not to install Blender.
 
 ## 📋 Known limits
 
