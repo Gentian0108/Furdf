@@ -27,6 +27,8 @@ _DEMO = {
         "c1": {"key": "k1", "revision": "r1", "name": "支架", "bodies": [dict(_BRACKET, index=0)]},
     },
     "instances": [_inst(0, None, "c0", "", [], _ID), _inst(1, 0, "c1", "支架:1", ["支架:1"], _BRACKET_POSE)],
+    "fusion_joints": [],
+    "rigid_groups": [],
 }
 
 

@@ -102,6 +102,10 @@ def _joints(m) -> list[dict]:
         if j.motor is not None:
             out[-1]["motor"] = {"model": j.motor.model, "effort": j.motor.effort, "velocity_deg_s": math.degrees(j.motor.velocity),
                                 "effort_from": j.motor.effort_from, "velocity_from": j.motor.velocity_from}
+        if j.damping is not None:
+            out[-1]["damping"] = j.damping
+        if j.friction is not None:
+            out[-1]["friction"] = j.friction
     return out
 
 
@@ -239,12 +243,16 @@ def overlap_diagnostics(data: dict) -> Diagnostics:
     return d
 
 
+def _has_collision_links(plan) -> bool:
+    return bool(plan is not None and plan.collision and (not any(plan.meshes.values()) or any(k.collision and plan.meshes.get(k.name) for k in plan.links)))
+
+
 def _collision(plan, ov_raw: dict | None) -> dict | None:
     if plan is None:
         return None
     if not plan.collision:
         return {"enabled": False}
-    out = {"enabled": True, "links": sum(1 for refs in plan.meshes.values() if refs), "pairs": None}
+    out = {"enabled": True, "links": sum(1 for k in plan.links if k.collision and plan.meshes.get(k.name)), "pairs": None}
     if ov_raw is not None:
         out["pairs"] = [p for p in _dicts(ov_raw.get("pairs")) if isinstance(p.get("a"), str) and isinstance(p.get("b"), str)]      # 和 overlap_diagnostics 一样跳过残缺的对
         out["seconds"] = _num(ov_raw.get("seconds"))
@@ -258,8 +266,15 @@ def _mujoco(plan, mj_raw: dict | None, dec_raw: dict | None, chk_raw: dict | Non
     cfg = plan.mujoco if isinstance(plan.mujoco, dict) else {}
     if not cfg.get("enabled", True):
         return {"enabled": False}
-    out = {"enabled": True, "actuators_cfg": cfg.get("actuators", "auto"), "collision": bool(plan.collision),
-           "mjcf": None, "decompose": None, "check": None}
+    connects = [
+        {"body1": c["body1"], "body2": c["body2"], "anchor_mm": [float(x) for x in c["anchor_mm"]]}
+        for c in _dicts(cfg.get("connects"))
+        if isinstance(c.get("body1"), str) and isinstance(c.get("body2"), str)
+        and isinstance(c.get("anchor_mm"), (list, tuple)) and len(c["anchor_mm"]) == 3
+        and all(_num(x) is not None for x in c["anchor_mm"])
+    ]
+    out = {"enabled": True, "actuators_cfg": cfg.get("actuators", "auto"), "collision": _has_collision_links(plan),
+           "connects": connects, "mjcf": None, "decompose": None, "check": None}
     if mj_raw is not None:
         out["mjcf"] = {k: mj_raw.get(k) for k in ("base", "base_reason", "floor_z_m", "floor_source")}
         out["mjcf"]["files"] = [x for x in mj_raw.get("files") or [] if isinstance(x, str)] if isinstance(mj_raw.get("files"), list) else []
@@ -322,7 +337,7 @@ def build_report(build_dir: Path, output_dir: Path, run_diags: Diagnostics | Non
     want_mj = plan is not None and bool(plan.mujoco.get("enabled", True))        # enabled = false：三个文件都不读，旧文件里的诊断不进来
     mj_raw = _read_json(build_dir / "mjcf.json", new) if want_mj and ok_file["mjcf.json"] else None
     chk_raw = _read_json(build_dir / "mujoco_check.json", new) if want_mj and ok_file["mujoco_check.json"] else None
-    want_dec = want_mj and bool(plan.collision) and ok_file["decompose.json"]        # collision = false：不读，旧文件里的胖度不进诊断
+    want_dec = want_mj and _has_collision_links(plan) and ok_file["decompose.json"]        # collision = false：不读，旧文件里的胖度不进诊断
     dec_raw = _read_json(build_dir / "decompose.json", new) if want_dec else None
     mj_diags = [*(mj_raw.get("diagnostics") or [] if mj_raw is not None and isinstance(mj_raw.get("diagnostics"), list) else []),
                 *(mjcheck.mujoco_diagnostics(chk_raw).to_json() if chk_raw is not None else []),
@@ -469,6 +484,13 @@ def _joint_lines(rep: dict) -> list[str]:
             u = j["motor"]
             out.append(f"  - 电机 {u['model']}：最大力矩 {u['effort']:g} N·m（{MOTOR_FROM[u['effort_from']]}），"
                        f"最高转速 {_g(u['velocity_deg_s'], 2)} °/s（{MOTOR_FROM[u['velocity_from']]}）")
+        if "damping" in j or "friction" in j:
+            dyn_parts = []
+            if "damping" in j:
+                dyn_parts.append(f"阻尼 {_g(j['damping'])}")
+            if "friction" in j:
+                dyn_parts.append(f"静摩擦 {_g(j['friction'])}")
+            out.append("  - 动力学：" + "，".join(dyn_parts))
         if j["mimic"] is not None:
             out.append(f"  - 跟随 {j['mimic']['joint']}（倍数 {j['mimic']['multiplier']:g}，偏移 {j['mimic']['offset']:g}）")
         out.append(f"  - 轴的依据：{j['anchor']['axis'] or '无'}；原点的依据：{j['anchor']['origin'] or '无'}")
@@ -659,6 +681,10 @@ def _mujoco_lines(rep: dict) -> list[str]:
                 out += ["", "这些关节带着 mimic 从动关节。为了仿真不发散，补了和从动部分一样大的附加转子惯量（MJCF 的 armature）：" + "、".join(arms)]
         mins = f["min_mass_links"]
         out += ["", "补了最小质量的 link（质量为 0 的关节 body，补 0.001 kg）：" + ("、".join(mins) if mins else "没有需要补最小质量的 link。")]
+    conns = _dicts(mj.get("connects"))
+    if conns:
+        out += ["", "闭环连接（[[mujoco.connect]]，锚点在 body1 坐标系下，单位 mm）：",
+                *(f"- {c.get('body1')} — {c.get('body2')}：锚点 {_vec(c.get('anchor_mm'))} mm" for c in conns)]
     h = mj.get("decompose")
     if not mj.get("collision"):
         out += ["", "碰撞关掉了，没有做凸分解。"]

@@ -80,6 +80,29 @@ class JointType(Kind):
         v = schema.read_unit(table, "zero_offset", self.unit, where, diags, default=0.0)
         return 0.0 if v is None else v
 
+    def read_dynamics(self, table: dict, where: str, diags: Diagnostics) -> tuple[float | None, float | None]:
+        out: list[float | None] = [None, None]
+        for i, k in enumerate(("damping", "friction")):
+            if k not in table:
+                continue
+            v = table[k]
+            loc = f"{where}.{k}"
+            if not self.unit:
+                if schema.is_number(v):
+                    diags.error("E111", loc, f"fixed 关节没有自由度，不能写 {k}")
+                elif not any(x.code == "E111" and x.where == loc for x in diags.items):
+                    diags.error("E111", loc, f"{k} 要写数字，现在是 {v!r}")
+                continue
+            if not schema.is_number(v):
+                if not any(x.code == "E111" and x.where == loc for x in diags.items):
+                    diags.error("E111", loc, f"{k} 要写数字，现在是 {v!r}")
+                continue
+            if v < 0:
+                diags.error("E111", loc, f"{k} 不能小于 0")
+                continue
+            out[i] = float(v)
+        return out[0], out[1]
+
     def check_zero_in_limit(self, table: dict, zero: float, limit: Limit | None, where: str, diags: Diagnostics) -> None:
         """写了零位读数、读数却落在限位之外：只警告（读数有测量误差时略超是常事）。没写零位或没有限位不查。"""
         key = next((k for k in table if k.startswith("zero_offset")), None)

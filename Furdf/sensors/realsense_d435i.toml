@@ -1,0 +1,36 @@
+name = "realsense_d435i"
+status = "verified"  # verified | unverified
+part_hints = ["D435i", "D435i_*", "D435i-*", "D435i *", "D435I*", "d435i", "d435i_*", "d435i-*", "d435i *", "*RealSense*D435i", "*RealSense*D435i_*", "*RealSense*D435i-*", "*RealSense*D435i *", "*realsense*d435i", "*realsense*d435i_*", "*realsense*d435i-*"]
+manual = "RealSense Product Family D400 Series Datasheet（337029-017，Rev 023，2026.03）第 65、67、88–91、94–95、139 页及 Intel RealSense SDK 2.0 D435i IMU 文档（IMU Calibration Tool Rev 1.4，2020.07）：深度光学原点在左目中心（前盖玻璃后方 4.2 mm、1/4-20 中心线偏左目 17.5 mm），彩色镜头偏 −15.0 mm（光学系 X），IMU 在深度光学系下 [5.52, −5.1, −11.74] mm 且三轴与深度光学系同向"
+mass_g = 75.0
+mass_source = "RealSense Product Family D400 Series Datasheet（337029-017，Rev 023，2026.03）第 67 页 Table 3-52（D43x Mechanical Dimensions）：Weight Nominal 75 g"
+fovy_deg = 58.0
+
+[shell]
+size_mm = [90.0, 25.0, 25.05]  # 外壳三边（厂商 CAD D435i_Solid 实测 89.83 × 25.00 × 25.05 mm），顺序无关
+tol_mm = 3.0
+
+[origin]  # 厂商 CAD（D435i_Solid）是 +Z 朝前（正面铝框 Z = 0，前盖玻璃外表面 Z = −0.10 mm，背面 Z = −25.05 mm）、+Y 朝上、−Y 为底部 1/4-20 螺孔面、−X 为侧面 USB-C 口端
+feature = "bbox_center"
+bbox_face = "+z"
+
+[axes]  # 相机光学坐标系约定：+Z 朝前（出镜头）、+X 朝右、+Y 朝下
+z = { feature = "bbox_center", bbox_face = "+z", sense = "outward" }  # 正面朝外法向即光学系 +Z（朝前）
+y = { feature = "bbox_center", bbox_face = "-y", sense = "outward" }  # 底面朝外法向即光学系 +Y（朝下）
+keep = "z"  # 由 x = y × z 得光学系 +X 朝右（指向侧面 USB-C 口端，即厂商 CAD 自身 −x）
+
+[offset]  # 从正面中心移到左目红外镜头深度光学原点：向光学系左方（−X = CAD +X）17.5 mm，前盖玻璃（Z = −0.10 mm）后方 4.2 mm（Z = −4.30 mm）
+xyz_mm = [-17.5, 0.0, -4.3]
+rpy_deg = [0.0, 0.0, 0.0]
+
+[[extra_frame]]  # 彩色相机（OV2740）光学坐标系：位于左目镜头继续向左（光学系 −X = CAD +X）15.0 mm（即 CAD X = +32.5 mm）
+name = "color"
+xyz_mm = [-15.0, 0.0, 0.0]
+rpy_deg = [0.0, 0.0, 0.0]
+fovy_deg = 42.0
+
+[[extra_frame]]  # 内置 6 轴 IMU（BMI055 / BMI085）坐标系：与深度光学系同向（+X 右、+Y 下、+Z 前），对应 CAD 内部 (11.98, 5.10, −16.04) mm
+name = "imu"
+xyz_mm = [5.52, -5.1, -11.74]
+rpy_deg = [0.0, 0.0, 0.0]
+imu = true

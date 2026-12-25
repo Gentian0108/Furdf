@@ -91,3 +91,19 @@ except Exception as e:
 emit({"exists": (build / "overlap.json").exists()})
 ''', str(tmp_path))
     assert out == {"exists": False}
+
+
+def test_per_link_collision_false_skips_link_and_preserves_non_adjacency(tmp_path):
+    cfg = write_extra("clash", tmp_path)
+    # arm_link 在 base_link 和 tool_link 中间：关掉 arm_link 的碰撞体后，arm_link 自身不参与穿插检查，
+    # 且 base_link 与 tool_link 仍保持不相邻（报 W806，不误报为相邻 I803）
+    text = cfg.read_text(encoding="utf-8").replace('name = "arm_link"\n', 'name = "arm_link"\ncollision = false\n', 1)
+    cfg.write_text(text, encoding="utf-8")
+    r = build(cfg)
+    assert r.returncode == 0, r.stdout[-3000:]
+    data = json.loads((tmp_path / "cache" / "build" / "overlap.json").read_text(encoding="utf-8"))
+    assert data["links"] == 2
+    assert [(p["a"], p["b"], p["adjacent"]) for p in data["pairs"]] == [("base_link", "tool_link", False)]
+    assert "W806" in r.stdout and "I803" not in r.stdout
+    urdf_xml = (tmp_path / "clash.urdf").read_text(encoding="utf-8")
+    assert urdf_xml.count("<visual>") == 3 and urdf_xml.count("<collision>") == 2

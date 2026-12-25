@@ -115,6 +115,8 @@ class SceneBuilder:
                             "mirrored": False, "visible": True, "effective_visible": True}]
         self._count = {}
         self._physics = None
+        self._fusion_joints = []
+        self._rigid_groups = []
 
     def set_physics(self, mass_kg, com, inertia):
         self._physics = {"mass_kg": float(mass_kg), "com": [float(v) for v in com], "inertia": [float(v) for v in inertia]}
@@ -140,12 +142,48 @@ class SceneBuilder:
                                 "effective_visible": visible and p["effective_visible"]})
         return len(self._instances) - 1
 
+    def _path_of(self, ref) -> list[str]:
+        if isinstance(ref, int):
+            return list(self._instances[ref]["path"])
+        return [str(s) for s in ref]
+
+    def add_joint(self, name, kind, occ_one, occ_two, origin_mm=None, axis=None, limits=None):
+        lim = None
+        if limits is not None:
+            lo, hi = (limits["lower"], limits["upper"]) if isinstance(limits, dict) else limits
+            lim = {"lower": float(lo), "upper": float(hi)}
+        ax = None
+        if axis is not None:
+            ax = list(vec.norm(tuple(float(c) for c in axis)))
+        orig = None if origin_mm is None else [float(c) for c in origin_mm]
+        self._fusion_joints.append({
+            "name": str(name),
+            "kind": str(kind),
+            "occurrence_one": self._path_of(occ_one),
+            "occurrence_two": self._path_of(occ_two),
+            "origin_mm": orig,
+            "axis": ax,
+            "limits": lim,
+        })
+
+    def add_rigid_group(self, name, occurrences, include_children=True):
+        self._rigid_groups.append({
+            "name": str(name),
+            "include_children": bool(include_children),
+            "occurrences": [self._path_of(o) for o in occurrences],
+        })
+
     def to_dict(self):
         data = {"format": "furdf.structure", "version": 2, "tool_version": furdf.__version__,
                 "document": {"name": self.name, "saved": True, "dirty": False, "data_id": f"urn:fake:{self.name}", "version_number": 1, "fingerprint": "",
                              "default_material": "钢", "physics": None if self._physics is None else dict(self._physics)},
                 "components": {k: dict(v, bodies=[dict(b) for b in v["bodies"]]) for k, v in self._components.items()},
-                "instances": [dict(i, path=list(i["path"]), transform=list(i["transform"])) for i in self._instances]}
+                "instances": [dict(i, path=list(i["path"]), transform=list(i["transform"])) for i in self._instances],
+                "fusion_joints": [dict(j, occurrence_one=list(j["occurrence_one"]), occurrence_two=list(j["occurrence_two"]),
+                                       origin_mm=None if j["origin_mm"] is None else list(j["origin_mm"]),
+                                       axis=None if j["axis"] is None else list(j["axis"]),
+                                       limits=None if j["limits"] is None else dict(j["limits"])) for j in self._fusion_joints],
+                "rigid_groups": [dict(g, occurrences=[list(p) for p in g["occurrences"]]) for g in self._rigid_groups]}
         data["document"]["fingerprint"] = structure.fingerprint(data)
         return data
 

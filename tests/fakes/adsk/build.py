@@ -1,5 +1,6 @@
 """假 Fusion 的出入口：从结构清单字典造设计、异常、API_SURFACE、核对真接口的工具。"""
 import copy
+import math
 import os
 import re
 import sys
@@ -45,9 +46,27 @@ API_SURFACE: dict[str, tuple[str, ...]] = {
     "fusion.FusionUnitsManager": ("distanceDisplayUnits",),
     "fusion.DistanceUnits": ("MillimeterDistanceUnits", "CentimeterDistanceUnits"),
     "fusion.MeshRefinementSettings": ("MeshRefinementHigh", "MeshRefinementMedium", "MeshRefinementLow", "MeshRefinementCustom"),
-    "fusion.Component": ("id", "revisionId", "name", "bRepBodies", "occurrences", "allOccurrences", "isBodiesFolderLightBulbOn", "getPhysicalProperties"),
+    "fusion.Component": ("id", "revisionId", "name", "bRepBodies", "occurrences", "allOccurrences", "allJoints", "allAsBuiltJoints", "allRigidGroups", "isBodiesFolderLightBulbOn", "getPhysicalProperties"),
     "fusion.Occurrences": ("count", "item"),
     "fusion.OccurrenceList": ("count", "item"),
+    "fusion.JointTypes": ("RigidJointType", "RevoluteJointType", "SliderJointType", "CylindricalJointType", "PinSlotJointType", "PlanarJointType", "BallJointType"),
+    "fusion.JointList": ("count", "item"),
+    "fusion.AsBuiltJointList": ("count", "item"),
+    "fusion.RigidGroupList": ("count", "item"),
+    "fusion.Joint": ("name", "isSuppressed", "isValid", "occurrenceOne", "occurrenceTwo", "geometryOrOriginOne", "geometryOrOriginTwo", "geometryOneTransform", "geometryTwoTransform", "jointMotion", "assemblyContext"),
+    "fusion.AsBuiltJoint": ("name", "isSuppressed", "isValid", "occurrenceOne", "occurrenceTwo", "geometry", "transform", "jointMotion", "assemblyContext"),
+    "fusion.JointGeometry": ("origin", "primaryAxisVector"),
+    "fusion.JointOrigin": ("geometry", "transform", "primaryAxisVector"),
+    "fusion.JointMotion": ("jointType",),
+    "fusion.RigidJointMotion": ("jointType",),
+    "fusion.RevoluteJointMotion": ("jointType", "rotationAxisVector", "rotationLimits"),
+    "fusion.SliderJointMotion": ("jointType", "slideDirectionVector", "slideLimits"),
+    "fusion.CylindricalJointMotion": ("jointType", "rotationAxisVector", "rotationLimits", "slideLimits"),
+    "fusion.PinSlotJointMotion": ("jointType", "rotationAxisVector", "slideDirectionVector", "rotationLimits", "slideLimits"),
+    "fusion.PlanarJointMotion": ("jointType", "normalDirectionVector", "rotationLimits", "primarySlideLimits", "secondarySlideLimits"),
+    "fusion.BallJointMotion": ("jointType", "pitchLimits", "yawLimits", "rollLimits"),
+    "fusion.JointLimits": ("isMinimumValueEnabled", "isMaximumValueEnabled", "minimumValue", "maximumValue"),
+    "fusion.RigidGroup": ("name", "isSuppressed", "isValid", "occurrences", "assemblyContext"),
     "fusion.Occurrence": ("name", "fullPathName", "component", "transform2", "isLightBulbOn", "isVisible", "childOccurrences", "assemblyContext", "bRepBodies"),
     "fusion.BRepBodies": ("count", "item", "add"),
     "fusion.BRepBody": ("name", "isLightBulbOn", "isTransient", "boundingBox", "faces", "deleteMe", "isSolid", "material", "getPhysicalProperties"),
@@ -64,8 +83,43 @@ API_SURFACE: dict[str, tuple[str, ...]] = {
 }
 
 
+def _fake_limits(design, raw_lim, *, is_angle: bool) -> fusion.JointLimits:
+    if raw_lim is None:
+        return fusion.JointLimits(design)
+    lo, hi = (raw_lim["lower"], raw_lim["upper"]) if isinstance(raw_lim, dict) else raw_lim
+    conv = math.radians if is_angle else (lambda v: float(v) / 10.0)
+    return fusion.JointLimits(design, True, True, conv(float(lo)), conv(float(hi)))
+
+
+def _fake_motion(design, kind: str, axis, raw_lim) -> fusion.JointMotion:
+    vec3 = None if axis is None else core.Vector3D(*[float(c) for c in axis])
+    if kind == "rigid":
+        return fusion.RigidJointMotion(design)
+    if kind == "revolute":
+        return fusion.RevoluteJointMotion(design, vec3, _fake_limits(design, raw_lim, is_angle=True))
+    if kind == "slider":
+        return fusion.SliderJointMotion(design, vec3, _fake_limits(design, raw_lim, is_angle=False))
+    if kind == "cylindrical":
+        return fusion.CylindricalJointMotion(design, vec3, _fake_limits(design, raw_lim, is_angle=True))
+    if kind == "pin_slot":
+        return fusion.PinSlotJointMotion(design, vec3, None)
+    if kind == "planar":
+        return fusion.PlanarJointMotion(design, vec3)
+    if kind == "ball":
+        return fusion.BallJointMotion(design)
+    raise ValueError(f"未知的假 Fusion 关节类型：{kind!r}")
+
+
+def _expand_descendants(occs_by_path: dict[tuple[str, ...], fusion.Occurrence], p: tuple[str, ...]) -> list[fusion.Occurrence]:
+    out = [occs_by_path[p]] if p in occs_by_path else []
+    for k, occ in occs_by_path.items():
+        if len(k) > len(p) and k[:len(p)] == p:
+            out.append(occ)
+    return out
+
+
 def design_from_dict(d: dict, *, saved: bool = True, dirty: bool = False) -> fusion.Design:
-    """§8.1 的结构清单字典（mm）→ 假设计（内部 cm、cm²；圆柱、平面条数不受 64 / 32 限制）。
+    """§8.1 的结构清单字典（mm）→ 假设计（内部 cm、cm²、弧度；圆柱、平面条数不受 64 / 32 限制）。
     组件 id / revisionId 取 key / revision；文档取 d["document"]。
     saved / dirty 和字典里的文档状态取「更不利」的一边：任一说没保存就是没保存，任一说改过就是改过。"""
     doc = d["document"]
@@ -74,16 +128,43 @@ def design_from_dict(d: dict, *, saved: bool = True, dirty: bool = False) -> fus
              for cid, c in d["components"].items()}
     root = comps["c0"]
     occs = {rec["id"]: fusion.Occurrence(design, copy.deepcopy(rec)) for rec in d["instances"] if rec["id"] != 0}
+    occs_by_path: dict[tuple[str, ...], fusion.Occurrence] = {}
     for rec in d["instances"]:
         if rec["id"] == 0:
             continue
         o = occs[rec["id"]]
+        occs_by_path[tuple(rec["path"])] = o
         if rec["parent"] == 0:
             root._occs._items.append(o)
         else:
             occs[rec["parent"]]._children._items.append(o)
             object.__setattr__(o, "_parent", occs[rec["parent"]])
         root._all._items.append(o)
+    for j in d.get("fusion_joints", ()):
+        p1, p2 = tuple(j["occurrence_one"]), tuple(j["occurrence_two"])
+        o1 = None if not p1 else occs_by_path[p1]
+        o2 = None if not p2 else occs_by_path[p2]
+        orig = j.get("origin_mm")
+        pt_cm = None if orig is None else core.Point3D(orig[0] / 10.0, orig[1] / 10.0, orig[2] / 10.0)
+        ax = j.get("axis")
+        ax_v = None if ax is None else core.Vector3D(*[float(c) for c in ax])
+        geo = None if pt_cm is None and ax_v is None else fusion.JointGeometry(design, pt_cm, ax_v)
+        tr = None if orig is None else core.Matrix3D([1, 0, 0, orig[0] / 10.0, 0, 1, 0, orig[1] / 10.0, 0, 0, 1, orig[2] / 10.0, 0, 0, 0, 1])
+        motion = _fake_motion(design, j["kind"], ax, j.get("limits"))
+        root._all_joints._items.append(fusion.Joint(design, j["name"], o1, o2, motion, geo_one=geo, tr_one=tr))
+    for g in d.get("rigid_groups", ()):
+        inc = bool(g["include_children"])
+        member_occs: list[fusion.Occurrence] = []
+        seen_paths: set[tuple[str, ...]] = set()
+        for raw_p in g["occurrences"]:
+            p = tuple(raw_p)
+            items = _expand_descendants(occs_by_path, p) if inc else ([occs_by_path[p]] if p in occs_by_path else [])
+            for mo in items:
+                mp = tuple(mo._rec["path"])
+                if mp not in seen_paths:
+                    seen_paths.add(mp)
+                    member_occs.append(mo)
+        root._all_rigid_groups._items.append(fusion.RigidGroup(design, g["name"], member_occs))
     object.__setattr__(design, "_comps", comps)
     object.__setattr__(design, "_root", root)
     object.__setattr__(design, "_doc_info", doc)

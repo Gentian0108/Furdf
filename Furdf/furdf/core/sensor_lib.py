@@ -12,7 +12,8 @@ from .vec import Frame, Vec, angle_deg
 
 ORIENT_TOL_DEG = 5.0
 DEFAULT_SHELL_TOL_MM = 3.0
-_TOP_KEYS = {"name", "status", "part_hints", "manual", "z_along_origin_face", "shell", "origin", "axes", "offset", "extra_frame", "mass_g", "mass_source"}
+_TOP_KEYS = {"name", "status", "part_hints", "manual", "z_along_origin_face", "shell", "origin", "axes", "offset", "extra_frame", "mass_g", "mass_source",
+             "fovy_deg", "imu"}
 _REQUIRED = ("name", "status", "origin", "axes")
 
 
@@ -21,6 +22,8 @@ class ExtraFrame:
     name: str
     xyz: Vec          # 相对传感器坐标系；mm
     rpy: Vec          # 弧度
+    fovy_deg: float | None = None
+    imu: bool = False
 
 
 @dataclass(frozen=True)
@@ -40,6 +43,8 @@ class SensorEntry:
     shell_about: str | None = None
     mass_g: float | None = None
     mass_source: str | None = None
+    fovy_deg: float | None = None
+    imu: bool = False
 
 
 class BadEntry(Exception):
@@ -56,6 +61,22 @@ def _vec_or_fail(sub: Diagnostics, v: Vec | None, what: str) -> Vec:
     if v is None or sub.has_errors:
         detail = "；".join(x.message for x in sub.items) or "缺失"
         raise BadEntry(f"{what}写得不对：{detail}")
+    return v
+
+
+def _read_fovy(table: dict, where: str) -> float | None:
+    if "fovy_deg" not in table:
+        return None
+    v = table["fovy_deg"]
+    if not (is_number(v) and 0.0 < v < 180.0):
+        raise BadEntry(f"{where}fovy_deg 必须是 0 到 180 之间的数（单位度，不含端点），现在是 {v!r}")
+    return float(v)
+
+
+def _read_imu(table: dict, where: str) -> bool:
+    v = table.get("imu", False)
+    if not isinstance(v, bool):
+        raise BadEntry(f"{where}imu 必须是 true 或 false，现在是 {v!r}")
     return v
 
 
@@ -100,6 +121,8 @@ def _parse_entry(path: Path) -> SensorEntry:
         raise BadEntry("mass_source 必须是字符串")
     if mass_g is not None and mass_source is None:
         raise BadEntry("写了 mass_g 就要写 mass_source（质量的出处：手册名、版本、页码或网址）")
+    fovy_deg = _read_fovy(data, "")
+    imu = _read_imu(data, "")
     for k in ("origin", "axes", "shell", "offset"):
         if k in data and not isinstance(data[k], dict):
             raise BadEntry(f"{k} 必须是表")
@@ -128,16 +151,19 @@ def _parse_entry(path: Path) -> SensorEntry:
         raise BadEntry("extra_frame 必须是 [[extra_frame]] 表数组")
     frames = []
     for n, f in enumerate(frames_raw, 1):
-        _check_unknown(f, {"name", "xyz_mm", "rpy_deg"}, f"[[extra_frame]] #{n} ")
+        _check_unknown(f, {"name", "xyz_mm", "rpy_deg", "fovy_deg", "imu"}, f"[[extra_frame]] #{n} ")
         if not isinstance(f.get("name"), str) or not f["name"]:
             raise BadEntry(f"[[extra_frame]] #{n} 缺少 name")
         xyz = _vec_or_fail(sub, read_vec_length(f, "xyz", "extra_frame", sub, required=True), f"extra_frame[{f['name']}].xyz_mm")
         rpy = _vec_or_fail(sub, read_vec_angle(f, "rpy", "extra_frame", sub, required=True), f"extra_frame[{f['name']}].rpy_deg")
-        frames.append(ExtraFrame(f["name"], xyz, rpy))
+        ef_fovy = _read_fovy(f, f"extra_frame[{f['name']}].")
+        ef_imu = _read_imu(f, f"extra_frame[{f['name']}].")
+        frames.append(ExtraFrame(f["name"], xyz, rpy, fovy_deg=ef_fovy, imu=ef_imu))
     return SensorEntry(name=name, status=status, part_hints=tuple(hints), shell_size_mm=size, shell_tol_mm=tol,
                        origin=data["origin"], axes=data["axes"], offset=offset, extra_frames=tuple(frames),
                        manual=manual, path=path, z_along_origin_face=zflag, shell_about=about,
-                       mass_g=float(mass_g) if mass_g is not None else None, mass_source=mass_source)
+                       mass_g=float(mass_g) if mass_g is not None else None, mass_source=mass_source,
+                       fovy_deg=fovy_deg, imu=imu)
 
 
 def load_library(builtin_dir: Path, local_dir: Path | None, diags: Diagnostics) -> dict[str, SensorEntry]:

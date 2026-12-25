@@ -1,5 +1,6 @@
 """把 Fusion 设计扫成结构清单（计划 0 §8.1，长度 mm、面积 mm²）。只读：从不写用户设计里的任何属性。
 Fusion 内部是 cm：这里是 cm → mm 唯一的换算处（长度 ×10，面积 ×100）。"""
+import math
 import time
 
 import adsk
@@ -19,6 +20,16 @@ _KGCM2_TO_KGMM2 = 100.0
 _DENSITY = 1000.0                 # kg/cm³ → g/cm³
 PHYS_ACCURACY = "LowCalculationAccuracy"
 _DO_EVENTS_EVERY = 50
+_JOINT_TYPE_ATTRS = (
+    ("RigidJointType", "rigid"),
+    ("RevoluteJointType", "revolute"),
+    ("SliderJointType", "slider"),
+    ("CylindricalJointType", "cylindrical"),
+    ("PinSlotJointType", "pin_slot"),
+    ("PlanarJointType", "planar"),
+    ("BallJointType", "ball"),
+)
+_JOINT_KINDS = frozenset(kind for _, kind in _JOINT_TYPE_ATTRS)
 
 
 def _pt(p):
@@ -149,6 +160,279 @@ def _document_info(document):
     return saved, dirty, data_id, version
 
 
+def _joint_kind_map() -> dict:
+    jt = getattr(adsk.fusion, "JointTypes", None)
+    if jt is None:
+        return {}
+    return {getattr(jt, attr): kind for attr, kind in _JOINT_TYPE_ATTRS if hasattr(jt, attr)}
+
+
+def _occ_path(occ, ctx_occ, occ_paths: dict[str, list[str]]) -> list[str] | None:
+    if occ is None:
+        if ctx_occ is None:
+            return []
+        occ = ctx_occ
+    try:
+        fp = occ.fullPathName
+        if isinstance(fp, str) and fp in occ_paths:
+            return list(occ_paths[fp])
+    except Exception:
+        pass
+    chain = []
+    cur = occ
+    while cur is not None:
+        try:
+            name = cur.name
+        except Exception:
+            break
+        if not isinstance(name, str) or not name:
+            break
+        chain.append(name)
+        try:
+            cur = cur.assemblyContext
+        except Exception:
+            break
+    if chain:
+        chain.reverse()
+        key = "+".join(chain)
+        if key in occ_paths:
+            return list(occ_paths[key])
+    return None
+
+
+def _finite3(vals) -> list[float] | None:
+    if vals is None or len(vals) != 3:
+        return None
+    out = [float(v) for v in vals]
+    return out if all(math.isfinite(v) for v in out) else None
+
+
+def _unit_vec(v) -> list[float] | None:
+    if v is None:
+        return None
+    raw = _finite3([v.x, v.y, v.z])
+    if raw is None:
+        return None
+    ln = math.sqrt(sum(c * c for c in raw))
+    if ln <= 1e-9 or not math.isfinite(ln):
+        return None
+    return [c / ln for c in raw]
+
+
+def _matrix_origin_mm(m) -> list[float] | None:
+    if m is None:
+        return None
+    return _finite3([m.getCell(0, 3) * _MM, m.getCell(1, 3) * _MM, m.getCell(2, 3) * _MM])
+
+
+def _entity_origin_mm(ent) -> list[float] | None:
+    if ent is None:
+        return None
+    try:
+        pt = ent.origin
+        if pt is not None:
+            got = _finite3(_pt(pt))
+            if got is not None:
+                return got
+    except Exception:
+        pass
+    try:
+        got = _matrix_origin_mm(ent.transform)
+        if got is not None:
+            return got
+    except Exception:
+        pass
+    try:
+        geo = ent.geometry
+        if geo is not None and geo.origin is not None:
+            got = _finite3(_pt(geo.origin))
+            if got is not None:
+                return got
+    except Exception:
+        pass
+    return None
+
+
+def _joint_origin_mm(j, jm) -> list[float] | None:
+    for attr, fn in (("geometryOrOriginOne", _entity_origin_mm),
+                     ("geometry", _entity_origin_mm),
+                     ("geometryOneTransform", _matrix_origin_mm),
+                     ("transform", _matrix_origin_mm),
+                     ("geometryOrOriginTwo", _entity_origin_mm),
+                     ("geometryTwoTransform", _matrix_origin_mm)):
+        try:
+            val = getattr(j, attr)
+        except Exception:
+            continue
+        try:
+            got = fn(val)
+            if got is not None:
+                return got
+        except Exception:
+            continue
+    try:
+        return _entity_origin_mm(jm)
+    except Exception:
+        return None
+
+
+def _joint_axis(j, jm, kind: str) -> list[float] | None:
+    if kind in ("rigid", "ball"):
+        return None
+    attrs = {
+        "revolute": ("rotationAxisVector",),
+        "slider": ("slideDirectionVector",),
+        "cylindrical": ("rotationAxisVector",),
+        "pin_slot": ("rotationAxisVector", "slideDirectionVector"),
+        "planar": ("normalDirectionVector",),
+    }.get(kind, ())
+    for attr in attrs:
+        try:
+            got = _unit_vec(getattr(jm, attr))
+            if got is not None:
+                return got
+        except Exception:
+            continue
+    for gattr in ("geometryOrOriginOne", "geometry"):
+        try:
+            ent = getattr(j, gattr)
+            if ent is not None:
+                got = _unit_vec(ent.primaryAxisVector)
+                if got is not None:
+                    return got
+        except Exception:
+            continue
+    return None
+
+
+def _joint_limits(jm, kind: str) -> dict | None:
+    if kind in ("revolute", "cylindrical"):
+        attr, conv = "rotationLimits", math.degrees
+    elif kind == "slider":
+        attr, conv = "slideLimits", lambda v: v * _MM
+    else:
+        return None
+    try:
+        lim = getattr(jm, attr)
+        if lim is None or not (bool(lim.isMinimumValueEnabled) and bool(lim.isMaximumValueEnabled)):
+            return None
+        lo = float(conv(float(lim.minimumValue)))
+        hi = float(conv(float(lim.maximumValue)))
+    except Exception:
+        return None
+    if not (math.isfinite(lo) and math.isfinite(hi)) or lo > hi:
+        return None
+    return {"lower": lo, "upper": hi}
+
+
+def _scan_fusion_joints(root, occ_paths: dict[str, list[str]]) -> list[dict]:
+    kind_map = _joint_kind_map()
+    raw_joints = []
+    for attr in ("allJoints", "allAsBuiltJoints"):
+        try:
+            coll = getattr(root, attr, None)
+            if coll is not None:
+                raw_joints.extend(list(coll))
+        except Exception:
+            continue
+    out = []
+    for j in raw_joints:
+        try:
+            if getattr(j, "isSuppressed", False) or not getattr(j, "isValid", True):
+                continue
+            jm = j.jointMotion
+            if jm is None:
+                continue
+            raw_type = jm.jointType
+            kind = raw_type if isinstance(raw_type, str) and raw_type in _JOINT_KINDS else kind_map.get(raw_type)
+            if kind is None:
+                continue
+            try:
+                ctx_occ = j.assemblyContext
+            except Exception:
+                ctx_occ = None
+            p1 = _occ_path(j.occurrenceOne, ctx_occ, occ_paths)
+            p2 = _occ_path(j.occurrenceTwo, ctx_occ, occ_paths)
+            if p1 is None or p2 is None or p1 == p2:
+                continue
+            try:
+                name = str(j.name or "")
+            except Exception:
+                name = ""
+            origin_mm = _joint_origin_mm(j, jm)
+            axis = _joint_axis(j, jm, kind)
+            limits = _joint_limits(jm, kind)
+            out.append({
+                "name": name,
+                "kind": kind,
+                "occurrence_one": p1,
+                "occurrence_two": p2,
+                "origin_mm": origin_mm,
+                "axis": axis,
+                "limits": limits,
+            })
+        except Exception:
+            continue
+    return out
+
+
+def _descendant_paths(instances: list[dict]) -> dict[tuple[str, ...], list[tuple[str, ...]]]:
+    children: dict[int, list[int]] = {rec["id"]: [] for rec in instances}
+    for rec in instances:
+        if rec["parent"] is not None:
+            children[rec["parent"]].append(rec["id"])
+
+    def collect(iid: int) -> list[tuple[str, ...]]:
+        res: list[tuple[str, ...]] = []
+        for cid in children[iid]:
+            res.append(tuple(instances[cid]["path"]))
+            res.extend(collect(cid))
+        return res
+
+    return {tuple(rec["path"]): collect(rec["id"]) for rec in instances if rec["id"] != 0}
+
+
+def _scan_rigid_groups(root, occ_paths: dict[str, list[str]], instances: list[dict]) -> list[dict]:
+    try:
+        coll = getattr(root, "allRigidGroups", None)
+        raw_groups = list(coll) if coll is not None else []
+    except Exception:
+        return []
+    desc_of = _descendant_paths(instances)
+    out = []
+    for rg in raw_groups:
+        try:
+            if getattr(rg, "isSuppressed", False) or not getattr(rg, "isValid", True):
+                continue
+            try:
+                ctx_occ = rg.assemblyContext
+            except Exception:
+                ctx_occ = None
+            seen: set[tuple[str, ...]] = set()
+            members: list[list[str]] = []
+            for occ in rg.occurrences:
+                p = _occ_path(occ, ctx_occ, occ_paths)
+                if p is not None and tuple(p) not in seen:
+                    seen.add(tuple(p))
+                    members.append(p)
+            if not members:
+                continue
+            try:
+                name = str(rg.name or "")
+            except Exception:
+                name = ""
+            inc = getattr(rg, "includeChildren", getattr(rg, "areChildrenIncluded", None))
+            if inc is None:
+                with_kids = [tuple(p) for p in members if desc_of.get(tuple(p))]
+                inc = bool(with_kids and all(d in seen for p in with_kids for d in desc_of[p]))
+            else:
+                inc = bool(inc)
+            out.append({"name": name, "include_children": inc, "occurrences": members})
+        except Exception:
+            continue
+    return out
+
+
 def scan_design(design, document, timings: dict | None = None) -> dict:
     if timings is not None:
         timings["phys_s"] = 0.0
@@ -156,6 +440,7 @@ def scan_design(design, document, timings: dict | None = None) -> dict:
     comp_ids: dict[str, str] = {}
     components: dict[str, dict] = {}
     instances: list[dict] = []
+    occ_paths: dict[str, list[str]] = {"": []}
 
     def register(component):
         cid = component.id
@@ -180,20 +465,31 @@ def scan_design(design, document, timings: dict | None = None) -> dict:
         for occ in occs:
             t = _matrix_mm(occ.transform2)
             visible = bool(occ.isLightBulbOn)
+            path = parent_rec["path"] + [occ.name]
             rec = {"id": len(instances), "parent": parent_rec["id"], "component": register(occ.component), "name": occ.name,
-                   "path": parent_rec["path"] + [occ.name], "transform": t, "mirrored": _det3(t) < 0,
+                   "path": path, "transform": t, "mirrored": _det3(t) < 0,
                    "visible": visible, "effective_visible": visible and parent_rec["effective_visible"]}
+            occ_paths["+".join(path)] = path
+            try:
+                fp = occ.fullPathName
+                if isinstance(fp, str):
+                    occ_paths[fp] = path
+            except Exception:
+                pass
             instances.append(rec)
             walk(occ.childOccurrences, rec)
 
     walk(root.occurrences, instances[0])
+    fusion_joints = _scan_fusion_joints(root, occ_paths)
+    rigid_groups = _scan_rigid_groups(root, occ_paths, instances)
 
     saved, dirty, data_id, version = _document_info(document)
     default_material, physics = _document_physics(design, timings)
     data = {"format": "furdf.structure", "version": structure.VERSION, "tool_version": furdf.__version__,
             "document": {"name": document.name, "saved": saved, "dirty": dirty, "data_id": data_id, "version_number": version, "fingerprint": "",
                          "default_material": default_material, "physics": physics},
-            "components": components, "instances": instances}
+            "components": components, "instances": instances,
+            "fusion_joints": fusion_joints, "rigid_groups": rigid_groups}
     data["document"]["fingerprint"] = structure.fingerprint(data)
     return data
 

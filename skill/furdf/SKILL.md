@@ -11,9 +11,10 @@ description: 为 Fusion 里的机器人总装起草并调通 Furdf 配置文件�
 
 ## 材料（都在工作文件夹里）
 
-- `structure.txt`：零件树、尺寸、候选关节轴和传感器。
+- `structure.txt`：零件树、尺寸、已有的 Fusion 关节与刚性组、候选关节轴和传感器。
 - `furdf_format.md`：配置格式的唯一依据，不要凭记忆写键名。
 - `config_template.toml`：空配置模板。
+- `fusion_draft.toml`（可选）：设计里已有 Fusion 关节或刚性组时自动生成的预填草稿。
 - `prompt.md`：给不能用 skill 的大模型的提示词包。
 - 构建后产出：`report.md`（报告）和 `renders/`（渲染图）。
 
@@ -35,9 +36,9 @@ description: 为 Fusion 里的机器人总装起草并调通 Furdf 配置文件�
 
 ### 2. 起草配置
 
-先读完 `furdf_format.md` 和 `structure.txt`，把模板复制成 `<机器人名>.toml`。动手前先问用户：哪边是前、哪边是上、哪些部分一起动。零件名一律照清单抄，不要改写。
+先读完 `furdf_format.md` 和 `structure.txt`。工作文件夹里有 `fusion_draft.toml` 时，把它重命名成 `<机器人名>.toml` 当起点（别留两份含 `[robot]` 的文件），逐条核对里面的 `TODO`（朝向、兜底零件、断开的闭环或未设限位的滑块）；没有草稿就把模板复制成 `<机器人名>.toml`。动手前先问用户：哪边是前、哪边是上、哪些部分一起动。零件名一律照清单抄，不要改写。
 
-问每个关节用什么电机、什么电压。`furdf_format.md` 的「电机库」里有（没有这一节就先运行 `materials`），就在这个关节上写 `motor`；库里没有就向用户要规格书，在工作文件夹的 `motors/` 里新建条目并写出处；用户不知道就不写。不许凭记忆填数字。
+问每个关节用什么电机、什么电压。`furdf_format.md` 的「电机库」里有（没有这一节就先运行 `materials`），就在这个关节上写 `motor`；库里没有就向用户要规格书，在工作文件夹的 `motors/` 里新建条目并写出处；用户不知道就不写。关节的 `damping`、`friction` 只有用户或规格书明确给出才填；自写相机或 IMU 按手册可填 `fovy_deg`、`imu = true`。不许凭记忆填数字。
 
 - 零件名末尾的 `v12` 是版本号，可以写成 `名字 v*`；但如果还有 `名字 v2 (1)` 这种兄弟件，会一起匹配进来，改完要跑 check。
 - 零位和限位一次只问一个关节，问法是「CAD 里画的姿态相对你想要的零位转了多少度、往哪边」。
@@ -93,4 +94,4 @@ description: 为 Fusion 里的机器人总装起草并调通 Furdf 配置文件�
 - 不改 CAD，不写 `cache/` 下的任何文件。
 - link 和关节的名字只用英文字母、数字、下划线。
 - 长度单位毫米，角度单位度。
-- `[mujoco]` 默认不写；只有用户明确要改底座、执行器、碰撞块的粗细（`coacd_threshold`，默认不写，用户嫌碰撞块太粗或太多时才写）或关掉 MuJoCo 输出时才写。
+- `[mujoco]` 默认不写；只有用户明确要改底座、执行器、碰撞块的粗细（`coacd_threshold`，默认不写，用户嫌碰撞块太粗或太多时才在 `[mujoco]` 或单个 `[[link]]` 上写；不需碰撞的单个 `[[link]]` 可写 `collision = false`）、排除碰撞对（`exclude_contacts`）、闭环铰接（`[[mujoco.connect]]`，回路关节零位须保持 CAD 姿态）或关掉 MuJoCo 输出（`enabled = false`）时才写。

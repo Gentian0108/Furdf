@@ -37,6 +37,16 @@ class CalculationAccuracy:
     VeryHighCalculationAccuracy = 3
 
 
+class JointTypes:
+    RigidJointType = 0
+    RevoluteJointType = 1
+    SliderJointType = 2
+    CylindricalJointType = 3
+    PinSlotJointType = 4
+    PlanarJointType = 5
+    BallJointType = 6
+
+
 class PhysicalProperties(_Obj):
     """真接口的单位（cm 制）：mass kg、volume cm³、density kg/cm³、centerOfMass cm、惯量 kg·cm²。内部字典是 mm 制，这里换算。"""
 
@@ -91,6 +101,338 @@ class Occurrences(_Coll):
 
 class OccurrenceList(_Coll):
     pass
+
+
+class JointList(_Coll):
+    pass
+
+
+class AsBuiltJointList(_Coll):
+    pass
+
+
+class RigidGroupList(_Coll):
+    pass
+
+
+class JointLimits(_Obj):
+    """真接口的单位：角度是弧度，位移是 cm。"""
+
+    def __init__(self, design, min_enabled=False, max_enabled=False, min_val=0.0, max_val=0.0):
+        _init(self, _design=design, _min_on=bool(min_enabled), _max_on=bool(max_enabled),
+              _min=float(min_val), _max=float(max_val))
+
+    @property
+    def isMinimumValueEnabled(self):
+        return self._min_on
+
+    @property
+    def isMaximumValueEnabled(self):
+        return self._max_on
+
+    @property
+    def minimumValue(self):
+        return self._min
+
+    @property
+    def maximumValue(self):
+        return self._max
+
+
+class JointGeometry(_Obj):
+    def __init__(self, design, origin=None, primary_axis=None):
+        _init(self, _design=design, _origin=origin, _axis=primary_axis)
+
+    @property
+    def origin(self):
+        if callable(self._origin):
+            return self._origin()
+        return self._origin
+
+    @property
+    def primaryAxisVector(self):
+        return self._axis
+
+
+class JointOrigin(_Obj):
+    def __init__(self, design, geometry=None, transform=None, primary_axis=None):
+        _init(self, _design=design, _geo=geometry, _tr=transform, _axis=primary_axis)
+
+    @property
+    def geometry(self):
+        return self._geo
+
+    @property
+    def transform(self):
+        return self._tr
+
+    @property
+    def primaryAxisVector(self):
+        return self._axis
+
+
+class JointMotion(_Obj):
+    def __init__(self, design, joint_type):
+        _init(self, _design=design, _jt=joint_type)
+
+    @property
+    def jointType(self):
+        return self._jt
+
+
+class RigidJointMotion(JointMotion):
+    def __init__(self, design):
+        super().__init__(design, JointTypes.RigidJointType)
+
+
+class RevoluteJointMotion(JointMotion):
+    def __init__(self, design, axis_vec=None, limits=None):
+        super().__init__(design, JointTypes.RevoluteJointType)
+        _init(self, _axis=axis_vec, _limits=limits or JointLimits(design))
+
+    @property
+    def rotationAxisVector(self):
+        return self._axis
+
+    @property
+    def rotationLimits(self):
+        return self._limits
+
+
+class SliderJointMotion(JointMotion):
+    def __init__(self, design, dir_vec=None, limits=None):
+        super().__init__(design, JointTypes.SliderJointType)
+        _init(self, _dir=dir_vec, _limits=limits or JointLimits(design))
+
+    @property
+    def slideDirectionVector(self):
+        return self._dir
+
+    @property
+    def slideLimits(self):
+        return self._limits
+
+
+class CylindricalJointMotion(JointMotion):
+    def __init__(self, design, axis_vec=None, rot_limits=None, slide_limits=None):
+        super().__init__(design, JointTypes.CylindricalJointType)
+        _init(self, _axis=axis_vec, _rot_lim=rot_limits or JointLimits(design), _slide_lim=slide_limits or JointLimits(design))
+
+    @property
+    def rotationAxisVector(self):
+        return self._axis
+
+    @property
+    def rotationLimits(self):
+        return self._rot_lim
+
+    @property
+    def slideLimits(self):
+        return self._slide_lim
+
+
+class PinSlotJointMotion(JointMotion):
+    def __init__(self, design, rot_vec=None, slide_vec=None, rot_limits=None, slide_limits=None):
+        super().__init__(design, JointTypes.PinSlotJointType)
+        _init(self, _rot=rot_vec, _slide=slide_vec,
+              _rot_lim=rot_limits or JointLimits(design), _slide_lim=slide_limits or JointLimits(design))
+
+    @property
+    def rotationAxisVector(self):
+        return self._rot
+
+    @property
+    def slideDirectionVector(self):
+        return self._slide
+
+    @property
+    def rotationLimits(self):
+        return self._rot_lim
+
+    @property
+    def slideLimits(self):
+        return self._slide_lim
+
+
+class PlanarJointMotion(JointMotion):
+    def __init__(self, design, normal_vec=None, rot_limits=None, p_limits=None, s_limits=None):
+        super().__init__(design, JointTypes.PlanarJointType)
+        _init(self, _normal=normal_vec, _rot_lim=rot_limits or JointLimits(design),
+              _p_lim=p_limits or JointLimits(design), _s_lim=s_limits or JointLimits(design))
+
+    @property
+    def normalDirectionVector(self):
+        return self._normal
+
+    @property
+    def rotationLimits(self):
+        return self._rot_lim
+
+    @property
+    def primarySlideLimits(self):
+        return self._p_lim
+
+    @property
+    def secondarySlideLimits(self):
+        return self._s_lim
+
+
+class BallJointMotion(JointMotion):
+    def __init__(self, design, pitch_limits=None, yaw_limits=None, roll_limits=None):
+        super().__init__(design, JointTypes.BallJointType)
+        _init(self, _pitch=pitch_limits or JointLimits(design),
+              _yaw=yaw_limits or JointLimits(design), _roll=roll_limits or JointLimits(design))
+
+    @property
+    def pitchLimits(self):
+        return self._pitch
+
+    @property
+    def yawLimits(self):
+        return self._yaw
+
+    @property
+    def rollLimits(self):
+        return self._roll
+
+
+class Joint(_Obj):
+    def __init__(self, design, name, occ_one, occ_two, motion, geo_one=None, geo_two=None,
+                 tr_one=None, tr_two=None, suppressed=False, valid=True, ctx=None):
+        _init(self, _design=design, _name=name, _o1=occ_one, _o2=occ_two, _motion=motion,
+              _g1=geo_one, _g2=geo_two, _t1=tr_one, _t2=tr_two,
+              _sup=bool(suppressed), _valid=bool(valid), _ctx=ctx)
+
+    @property
+    def name(self):
+        return self._name
+
+    @property
+    def isSuppressed(self):
+        return self._sup
+
+    @property
+    def isValid(self):
+        return self._valid
+
+    @property
+    def occurrenceOne(self):
+        if callable(self._o1):
+            return self._o1()
+        return self._o1
+
+    @property
+    def occurrenceTwo(self):
+        if callable(self._o2):
+            return self._o2()
+        return self._o2
+
+    @property
+    def geometryOrOriginOne(self):
+        if callable(self._g1):
+            return self._g1()
+        return self._g1
+
+    @property
+    def geometryOrOriginTwo(self):
+        if callable(self._g2):
+            return self._g2()
+        return self._g2
+
+    @property
+    def geometryOneTransform(self):
+        if callable(self._t1):
+            return self._t1()
+        return self._t1
+
+    @property
+    def geometryTwoTransform(self):
+        if callable(self._t2):
+            return self._t2()
+        return self._t2
+
+    @property
+    def jointMotion(self):
+        if callable(self._motion):
+            return self._motion()
+        return self._motion
+
+    @property
+    def assemblyContext(self):
+        return self._ctx
+
+
+class AsBuiltJoint(_Obj):
+    def __init__(self, design, name, occ_one, occ_two, motion, geometry=None, transform=None,
+                 suppressed=False, valid=True, ctx=None):
+        _init(self, _design=design, _name=name, _o1=occ_one, _o2=occ_two, _motion=motion,
+              _geo=geometry, _tr=transform, _sup=bool(suppressed), _valid=bool(valid), _ctx=ctx)
+
+    @property
+    def name(self):
+        return self._name
+
+    @property
+    def isSuppressed(self):
+        return self._sup
+
+    @property
+    def isValid(self):
+        return self._valid
+
+    @property
+    def occurrenceOne(self):
+        return self._o1
+
+    @property
+    def occurrenceTwo(self):
+        return self._o2
+
+    @property
+    def geometry(self):
+        if callable(self._geo):
+            return self._geo()
+        return self._geo
+
+    @property
+    def transform(self):
+        if callable(self._tr):
+            return self._tr()
+        return self._tr
+
+    @property
+    def jointMotion(self):
+        return self._motion
+
+    @property
+    def assemblyContext(self):
+        return self._ctx
+
+
+class RigidGroup(_Obj):
+    def __init__(self, design, name, occurrences, suppressed=False, valid=True, ctx=None):
+        _init(self, _design=design, _name=name, _occs=OccurrenceList(design, list(occurrences)),
+              _sup=bool(suppressed), _valid=bool(valid), _ctx=ctx)
+
+    @property
+    def name(self):
+        return self._name
+
+    @property
+    def isSuppressed(self):
+        return self._sup
+
+    @property
+    def isValid(self):
+        return self._valid
+
+    @property
+    def occurrences(self):
+        return self._occs
+
+    @property
+    def assemblyContext(self):
+        return self._ctx
 
 
 class BRepFaces(_Coll):
@@ -300,6 +642,9 @@ class Component(_Obj):
         object.__setattr__(self, "_bodies", BRepBodies(design, [BRepBody(design, "native", key, b["index"], b) for b in bodies]))
         object.__setattr__(self, "_occs", Occurrences(design, []))
         object.__setattr__(self, "_all", OccurrenceList(design, []))
+        object.__setattr__(self, "_all_joints", JointList(design, []))
+        object.__setattr__(self, "_all_as_built_joints", AsBuiltJointList(design, []))
+        object.__setattr__(self, "_all_rigid_groups", RigidGroupList(design, []))
 
     @property
     def id(self):
@@ -324,6 +669,18 @@ class Component(_Obj):
     @property
     def allOccurrences(self):
         return self._all
+
+    @property
+    def allJoints(self):
+        return self._all_joints
+
+    @property
+    def allAsBuiltJoints(self):
+        return self._all_as_built_joints
+
+    @property
+    def allRigidGroups(self):
+        return self._all_rigid_groups
 
     @property
     def isBodiesFolderLightBulbOn(self):

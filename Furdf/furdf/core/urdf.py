@@ -110,6 +110,13 @@ def _joint(j: JointModel, by_name: dict[str, JointModel]) -> str:
                 f'velocity="{f(lim.velocity)}"/>\n')
     elif j.type == "continuous" and j.motor is not None:     # 没有上下限，只写型号给的最大力矩和转速
         out += f'    <limit effort="{"%g" % j.motor.effort}" velocity="{f(j.motor.velocity)}"/>\n'
+    if j.damping is not None or j.friction is not None:
+        dyn = []
+        if j.damping is not None:
+            dyn.append(f'damping="{_fmt("%.6g", j.damping)}"')
+        if j.friction is not None:
+            dyn.append(f'friction="{_fmt("%.6g", j.friction)}"')
+        out += f'    <dynamics {" ".join(dyn)}/>\n'
     m = j.mimic
     if m is not None:
         master = by_name.get(m.joint)
@@ -129,7 +136,7 @@ def urdf_text(model: RobotModel, output_dir: Path) -> str:
         has_mesh = bool(model.plan.meshes.get(k.name, []))
         if inertial is not None or has_mesh:
             body = (_inertial(inertial) if inertial is not None else "") + (_visual(model, k, output_dir) if has_mesh else "")
-            if has_mesh and model.plan.collision:
+            if has_mesh and model.plan.collision and k.collision:
                 body += _collision(model, k, output_dir)
             out += f'  <link name={quoteattr(k.name)}>\n{body}  </link>\n'
         else:
@@ -138,7 +145,7 @@ def urdf_text(model: RobotModel, output_dir: Path) -> str:
         out += _joint(j, by_name)
     if model.plan.collision:
         for k in model.links:
-            if model.plan.meshes.get(k.name, []):
+            if k.collision and model.plan.meshes.get(k.name, []):
                 out += _gazebo(k.name, model.plan.gazebo)
     if model.plan.extra_xml:
         lines = model.plan.extra_xml.splitlines()
@@ -174,6 +181,8 @@ class UrdfJoint:
     axis: Vec | None
     limit: dict | None
     mimic: dict | None
+    damping: float | None = None
+    friction: float | None = None
 
 
 @dataclass
@@ -244,8 +253,11 @@ def _doc(root: ET.Element) -> UrdfDoc:
         if mi is not None:
             mimic = {"joint": mi.get("joint") or "", "multiplier": float(mi.get("multiplier", "1")),
                      "offset": float(mi.get("offset", "0"))}
+        dyn = j.find("dynamics")
+        damping = float(dyn.get("damping")) if dyn is not None and dyn.get("damping") is not None else None
+        friction = float(dyn.get("friction")) if dyn is not None and dyn.get("friction") is not None else None
         joints.append(UrdfJoint(j.get("name") or "", typ, j.find("parent").get("link"), j.find("child").get("link"),
-                                xyz, rpy, axis, limit, mimic))
+                                xyz, rpy, axis, limit, mimic, damping, friction))
     visuals: list[UrdfVisual] = []
     for l in root.findall("link"):
         for v in l.findall("visual"):

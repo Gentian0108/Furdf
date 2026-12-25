@@ -17,10 +17,14 @@ def entry(): return load_library(BUILTIN, None, Diagnostics())["livox_mid360"]
 def test_builtin_entry_matches_the_manual():
     d = Diagnostics(); e = load_library(BUILTIN, None, d)["livox_mid360"]
     assert not d.codes() and e.status == "verified" and e.shell_size_mm == (65.0, 65.0, 60.0) and e.shell_tol_mm == 3.0
-    assert e.offset == ((0.0, 0.0, 47.0), (0.0, 0.0, 0.0)) and e.extra_frames == (ExtraFrame("imu", (11.0, 23.29, -44.12), (0.0, 0.0, 0.0)),)
+    assert e.offset == ((0.0, 0.0, 47.0), (0.0, 0.0, 0.0)) and e.extra_frames == (ExtraFrame("imu", (11.0, 23.29, -44.12), (0.0, 0.0, 0.0), imu=True),)
+    assert e.fovy_deg is None and e.imu is False
     assert e.origin == {"feature": "bbox_center", "bbox_face": "-y", "bbox_about": "largest_cylinder"} and e.shell_about == "largest_cylinder" and e.axes["keep"] == "z" and "v1.2" in e.manual
     assert e.path == BUILTIN / "livox_mid360.toml" and e.part_hints[0] == "MID-360*" and e.z_along_origin_face is True
-    assert sorted(p.name for p in BUILTIN.iterdir()) == ["livox_avia.toml", "livox_mid360.toml", "livox_mid360s.toml"]
+    assert sorted(p.name for p in BUILTIN.iterdir()) == [
+        "livox_avia.toml", "livox_mid360.toml", "livox_mid360s.toml",
+        "realsense_d405.toml", "realsense_d435.toml", "realsense_d435i.toml",
+    ]
 
 def test_local_overrides_builtin_and_bad_files_are_E604(tmp_path):
     loc = tmp_path / "sensors"; loc.mkdir(); src = (BUILTIN / "livox_mid360.toml").read_text(encoding="utf-8")
@@ -29,12 +33,13 @@ def test_local_overrides_builtin_and_bad_files_are_E604(tmp_path):
     (loc / "broken.toml").write_text('name = "broken"\nstatus = "verified"\n', encoding="utf-8")  # 缺 origin、axes
     (loc / "wrong_name.toml").write_text(src, encoding="utf-8")  # name 和文件名不一致
     d = Diagnostics(); lib = load_library(BUILTIN, loc, d)
-    assert sorted(lib) == ["livox_avia", "livox_mid360", "livox_mid360s", "my_cam"] and lib["livox_mid360"].path.parent == loc and lib["livox_mid360"].status == "unverified"
+    want_names = ["livox_avia", "livox_mid360", "livox_mid360s", "my_cam", "realsense_d405", "realsense_d435", "realsense_d435i"]
+    assert sorted(lib) == want_names and lib["livox_mid360"].path.parent == loc and lib["livox_mid360"].status == "unverified"
     assert d.codes() == ["E604", "E604"] and all(".toml" in x.message for x in d.items)
     (loc / "gbk.toml").write_bytes(b'name = "gbk"\nmanual = "\xff\xfe\x80"\n')  # 非 UTF-8
     (loc / "syntax.toml").write_text("name = = 1", encoding="utf-8"); (loc / "dir.toml").mkdir()  # 语法错、读不了
     d = Diagnostics(); lib = load_library(BUILTIN, loc, d)
-    assert sorted(lib) == ["livox_avia", "livox_mid360", "livox_mid360s", "my_cam"] and d.codes() == ["E604"] * 5
+    assert sorted(lib) == want_names and d.codes() == ["E604"] * 5
     assert {x.where for x in d.items} == {"broken.toml", "wrong_name.toml", "gbk.toml", "syntax.toml", "dir.toml"}
     (loc / "no_about.toml").write_text(src.replace('name = "livox_mid360"', 'name = "no_about"').replace('about = "largest_cylinder"', "", 1), encoding="utf-8")
     (loc / "bad_about.toml").write_text(src.replace('name = "livox_mid360"', 'name = "bad_about"').replace('about = "largest_cylinder"', 'about = "bbox"', 1), encoding="utf-8")
@@ -85,8 +90,10 @@ def test_bad_mass_fields_skip_the_entry(tmp_path, extra):
 def test_builtin_mid360s_and_avia_resolve_to_manual_frames(tmp_path):
     lib = load_library(BUILTIN, None, Diagnostics())
     assert lib["livox_mid360s"].status == "verified" and lib["livox_mid360s"].mass_g == 265.0
+    assert lib["livox_mid360s"].extra_frames[0].imu is True
     assert isinstance(lib["livox_mid360s"].mass_source, str) and "265 g" in lib["livox_mid360s"].mass_source
     assert lib["livox_avia"].status == "verified" and lib["livox_avia"].mass_g == 498.0
+    assert lib["livox_avia"].extra_frames[0].imu is True
     assert isinstance(lib["livox_avia"].mass_source, str) and "498 g" in lib["livox_avia"].mass_source
 
     # 按官方 STEP 真实包围盒、最大圆柱与接插件子零件构造 MID-360S_ASM
@@ -153,3 +160,102 @@ def test_builtin_mid360s_and_avia_resolve_to_manual_frames(tmp_path):
     cands_a = fill.sensor_candidates(s_avia, lib)
     assert [(c["path"][-1], c["type"], c["size_ok"]) for c in cands_a] == [("LIVOX_AVIA:1", "livox_avia", True)]
     assert {c["path"][-1] for c in cands_a}.isdisjoint({"LIVOX_AVIA_ASM:1", "LIVOX_AVIA_FOV:1"})
+
+
+def test_fovy_deg_and_imu_fields_parse_and_validate(tmp_path):
+    loc = tmp_path / "sensors"
+    loc.mkdir()
+    good = (
+        'name = "cam_imu"\n'
+        'status = "verified"\n'
+        'fovy_deg = 58\n'
+        'imu = true\n'
+        '[origin]\n'
+        'feature = "part_origin"\n'
+        '[axes]\n'
+        'z = "+Z"\n'
+        'y = "-Y"\n'
+        'keep = "z"\n'
+        '[[extra_frame]]\n'
+        'name = "rgb"\n'
+        'xyz_mm = [-15.0, 0.0, 0.0]\n'
+        'rpy_deg = [0.0, 0.0, 0.0]\n'
+        'fovy_deg = 42.5\n'
+        '[[extra_frame]]\n'
+        'name = "motion"\n'
+        'xyz_mm = [1.0, 2.0, 3.0]\n'
+        'rpy_deg = [0.0, 0.0, 0.0]\n'
+        'imu = true\n'
+    )
+    (loc / "cam_imu.toml").write_text(good, encoding="utf-8")
+    d = Diagnostics()
+    lib = load_library(BUILTIN, loc, d)
+    assert not d.codes()
+    e = lib["cam_imu"]
+    assert e.fovy_deg == 58.0 and isinstance(e.fovy_deg, float) and e.imu is True
+    assert e.extra_frames[0].fovy_deg == 42.5 and e.extra_frames[0].imu is False
+    assert e.extra_frames[1].fovy_deg is None and e.extra_frames[1].imu is True
+
+
+@pytest.mark.parametrize(
+    "top_line",
+    [
+        "fovy_deg = 0\n",
+        "fovy_deg = 0.0\n",
+        "fovy_deg = -15.0\n",
+        "fovy_deg = 180\n",
+        "fovy_deg = 180.0\n",
+        "fovy_deg = 210.5\n",
+        "fovy_deg = nan\n",
+        "fovy_deg = inf\n",
+        "fovy_deg = -inf\n",
+        "fovy_deg = true\n",
+        'fovy_deg = "58"\n',
+        "imu = 1\n",
+        "imu = 0\n",
+        'imu = "true"\n',
+    ],
+)
+def test_bad_top_level_fovy_or_imu_is_E604(tmp_path, top_line):
+    loc = tmp_path / "sensors"
+    loc.mkdir()
+    body = (
+        'name = "bad_top"\n'
+        'status = "unverified"\n'
+        + top_line
+        + '[origin]\nfeature = "part_origin"\n[axes]\nz = "+Z"\ny = "-Y"\nkeep = "z"\n'
+    )
+    (loc / "bad_top.toml").write_text(body, encoding="utf-8")
+    d = Diagnostics()
+    lib = load_library(BUILTIN, loc, d)
+    assert "bad_top" not in lib and d.codes() == ["E604"]
+
+
+@pytest.mark.parametrize(
+    "ef_line",
+    [
+        "fovy_deg = 0.0\n",
+        "fovy_deg = 180.0\n",
+        "fovy_deg = -1.0\n",
+        "fovy_deg = nan\n",
+        "fovy_deg = inf\n",
+        "fovy_deg = false\n",
+        'fovy_deg = "42"\n',
+        "imu = 1\n",
+        'imu = "false"\n',
+    ],
+)
+def test_bad_extra_frame_fovy_or_imu_is_E604(tmp_path, ef_line):
+    loc = tmp_path / "sensors"
+    loc.mkdir()
+    body = (
+        'name = "bad_ef"\n'
+        'status = "unverified"\n'
+        '[origin]\nfeature = "part_origin"\n[axes]\nz = "+Z"\ny = "-Y"\nkeep = "z"\n'
+        '[[extra_frame]]\nname = "sub"\nxyz_mm = [0, 0, 0]\nrpy_deg = [0, 0, 0]\n'
+        + ef_line
+    )
+    (loc / "bad_ef.toml").write_text(body, encoding="utf-8")
+    d = Diagnostics()
+    lib = load_library(BUILTIN, loc, d)
+    assert "bad_ef" not in lib and d.codes() == ["E604"]

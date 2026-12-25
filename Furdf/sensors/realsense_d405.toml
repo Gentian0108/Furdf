@@ -1,0 +1,23 @@
+name = "realsense_d405"
+status = "verified"  # verified | unverified
+part_hints = ["D405", "D405_*", "D405-*", "D405 *", "d405", "d405_*", "d405-*", "*RealSense*D405*", "*realsense*d405*"]
+manual = "RealSense Product Family D400 Series Datasheet（337029-017，Rev 023，2026.03）：第 44 页 Table 3-20 与第 65 页 Table 3-49（无独立彩色镜头，左目传感器经 ISP 输出无视差彩色，深度与彩色 HD 16:9 垂直视场角均为 58°），第 88–89 页 Figure 4-4 / Table 4-17、第 92 页 Figure 4-9 / Table 4-22 与第 144 页 Figure 10-14（深度原点在左目中心：前盖玻璃后方 3.7 mm、1/4-20 中心线偏左目 9.0 mm）"
+mass_g = 58.0
+mass_source = "RealSense Product Family D400 Series Datasheet（337029-017，Rev 023，2026.03）第 67 页 Table 3-54（D405 Mechanical Dimensions）：Weight Nominal 58 g"
+fovy_deg = 58.0
+
+[shell]
+size_mm = [42.0, 42.0, 23.0]  # 外壳三边（厂商 CAD D405_Solid 裸机 42.09 × 42.00 × 23.00 mm；含前盖保护膜撕手 d405 cover 时总宽 46.84 mm）
+tol_mm = 5.0
+
+[origin]  # 厂商 CAD（D405_Solid）原点在正面边框中心（Z = 0，对应图纸 Z = ZERO 基准面；前盖玻璃外表面 Z = −0.07 mm，背面 Z = −23.00 mm）；用 part_origin 避开保护膜撕手（向 +X 伸出至 +25.75 mm）带偏包围盒中心
+feature = "part_origin"
+
+[axes]  # 相机光学坐标系约定：+Z 朝前（出镜头）、+X 朝右、+Y 朝下
+z = { feature = "bbox_center", bbox_face = "+z", sense = "outward" }  # 正面朝外法向即光学系 +Z（朝前）
+y = { feature = "bbox_center", bbox_face = "-y", sense = "outward" }  # 底面（1/4-20 螺孔面）朝外法向即光学系 +Y（朝下）
+keep = "z"  # 由 x = y × z 得光学系 +X 朝右（从相机往外看指向右侧，即厂商 CAD 自身 −x）
+
+[offset]  # 从正面中心移到左目光学原点：向光学系左方（−X = CAD +X）9.0 mm，前盖玻璃（Z = −0.07 mm）后方 3.7 mm（Z = −3.77 mm）
+xyz_mm = [-9.0, 0.0, -3.77]
+rpy_deg = [0.0, 0.0, 0.0]

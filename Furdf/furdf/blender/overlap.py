@@ -53,7 +53,7 @@ def link_triangles(robot: RobotModel, meshes_dir: Path, progress=None) -> dict[s
     q = dict(fk_check.sample_poses(robot.joints)).get("cad", {})      # 全是固定关节的机器人没有 "cad" 这一组：CAD 姿态 = 零位
     frames = tree.fk(robot.joints, robot.root, q)
     cad_of = {k.name: k.cad_frame for k in robot.links}
-    todo = [k.name for k in robot.links if (Path(meshes_dir) / f"{k.name}.dae").is_file()]
+    todo = [k.name for k in robot.links if k.collision and (Path(meshes_dir) / f"{k.name}.dae").is_file()]
     out: dict[str, Tris] = {}
     for i, name in enumerate(todo):
         P, _N, T, _c, unit = preview.load_dae(Path(meshes_dir) / f"{name}.dae")
@@ -77,8 +77,10 @@ def run(ctx: BuildContext) -> None:
             return
         t0 = time.perf_counter()
         prog(0, 1, "穿插检查：读网格")
-        tris = link_triangles(robot, steps.robot_paths(ctx)["meshes"], prog)
-        adjacent = {frozenset(p) for p in tree.adjacent_pairs(robot.joints, set(tris))}      # 中间隔着只有坐标系的 link 也算相邻
+        meshes_dir = steps.robot_paths(ctx)["meshes"]
+        tris = link_triangles(robot, meshes_dir, prog)
+        all_meshed = {k.name for k in robot.links if (Path(meshes_dir) / f"{k.name}.dae").is_file()}
+        adjacent = {frozenset(p) for p in tree.adjacent_pairs(robot.joints, all_meshed)}      # 中间隔着只有坐标系的 link 也算相邻；关掉碰撞的实体 link 仍隔开两端
         pairs = find_overlaps(tris, adjacent)
     except (OSError, ValueError, KeyError, AttributeError) as e:
         ctx.diags.error("E702", "", f"穿插检查读不了输入：{e}", "先重跑前面的步骤")

@@ -1,4 +1,3 @@
-import json
 import posixpath
 import re
 import tomllib
@@ -7,7 +6,7 @@ from urllib.parse import unquote
 
 import pytest
 
-from furdf.core import cli, config, fill, pipeline
+from furdf.core import cli, config, pipeline
 from furdf.core.diag import Diagnostics
 from helpers.tools import REPO, tracked_files
 
@@ -17,10 +16,13 @@ LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 CMD = re.compile(r"(?:rerun\.command|rerun\.bat|blender_main\.py[ \t]+--|furdf\.core\.cli)((?:[ \t]+[A-Za-z0-9_.,=/\-]+)*)")
 TOML_BLOCK = re.compile(r"^```toml\n(.*?)^```", re.S | re.M)
 REPO_PATH = re.compile(r"`((?:Furdf|tools|tests|docs|examples|skill)/[^`\s*<>]+)`")
-README_SECTIONS = ["## 是什么", "## 需要什么", "## 没有 Fusion，先试试", "## 装进 Fusion", "## 三步上手", "## 三种填配置的办法", "## skill 装在哪",
-                   "## 改配置后重跑", "## 状态和已知限制", "## 公开前要删或换的清单", "## 开发"]
+README_SECTIONS = ["## 是什么", "## 需要什么", "## 没有 Fusion，先试试", "## 装进 Fusion", "## 三步上手",
+                   "## 三种填配置的办法", "## 和现有开源工具比", "## 已知限制", "## 公开前要删或换的清单", "## 开发"]
 if not (REPO / "docs" / "superpowers").is_dir():                       # 公开版：没有清单，改有许可证一节
     README_SECTIONS = [h for h in README_SECTIONS if h != "## 公开前要删或换的清单"] + ["## 许可证"]
+EN_SECTIONS = ["## What it is", "## Requirements", "## No Fusion? Try the example", "## Install into Fusion",
+               "## First URDF in three steps", "## Three ways to write the config",
+               "## How it compares to existing open-source tools", "## Known limits", "## Development", "## License"]
 LAUNCHERS = ("rerun.command", "rerun.bat")
 
 
@@ -123,17 +125,20 @@ def test_readme_has_the_agreed_sections_and_statements():
     text = read("README.md")
     pos = [heading(text, h).start() for h in README_SECTIONS]
     assert pos == sorted(pos)
-    for must in ("git clone", "脚本和附加模块", "Furdf/", "Windows 未实测", "fusion2urdf", "docs/usage.md", "docs/format.md",
-                 "skill/README.md", f"提示词包上限 {fill.PROMPT_MAX_CHARS} 字符"):
+    if (REPO / "README.en.md").is_file():
+        en_text = read("README.en.md")
+        en_pos = [heading(en_text, h).start() for h in EN_SECTIONS]
+        assert en_pos == sorted(en_pos)
+    for must in ("git clone", "脚本和附加模块", "Furdf/", "Windows 未实测", "fusion2urdf", "docs/usage.md", "docs/format.md", "skill/README.md"):
         assert must in text, must
     assert [m for m in ("structure.txt", "prompt.md", "SKILL.md") if m not in section(text, "## 三种填配置的办法")] == []
     assert {sub for sub, _ in commands(text + read("docs/usage.md"))} == {"build", "check", "compare", "calib-add", "selftest", "materials"}
 
 
 def test_readme_says_where_each_agent_looks_for_skills():
-    rows = [ln for ln in section(read("README.md"), "## skill 装在哪").splitlines() if ln.startswith("|")]
-    assert rows[0].replace(" ", "") == "|智能体|skill目录|核对日期|出处链接|" and "`~/.agents/skills/`" in rows[2]
-    assert all(r.count("|") == 5 for r in rows)
+    rows = [ln for ln in section(read("README.md"), "## 三种填配置的办法").splitlines() if ln.startswith("|")]
+    assert rows[0].replace(" ", "") == "|智能体|用户级skill目录|" and "`~/.agents/skills/`" in rows[2]
+    assert all(r.count("|") == 3 for r in rows)
 
 
 def test_extending_guide_names_the_file_for_each_extension_point():
@@ -148,33 +153,6 @@ def test_extending_guide_names_the_file_for_each_extension_point():
 def test_no_local_absolute_paths():
     pat = re.compile(r"/Users/|/home/[a-z]|[A-Za-z]:\\Users\\")
     assert [rel for rel in DOCS if pat.search(read(rel)) or str(Path.home()) in read(rel)] == []
-
-
-def test_prompt_limit_statement_matches_the_trial_record():
-    text, n = read("README.md"), fill.PROMPT_MAX_CHARS
-    rows = [ln for ln in read("docs/prompt_trials.md").splitlines() if re.match(r"^\|\s*(国产|海外)\s*\|", ln)]
-    if f"提示词包上限 {n} 字符：已在两个模型上实测" in text:
-        assert {ln.split("|")[1].strip() for ln in rows} == {"国产", "海外"}
-    else:
-        assert f"提示词包上限 {n} 字符：默认值，还没有在真实模型上实测" in text and rows == []
-
-
-def test_readme_final_status_matches_the_acceptance_record():
-    text = read("README.md")
-    assert "开发中" not in text and "Windows 未实测" in text and re.search(r"验收 1（[^）]+）：通过", text)
-    record = REPO / "examples" / "arm" / "acceptance.json"
-    passed = record.is_file() and json.loads(record.read_text(encoding="utf-8"))["rounds"][-1]["verdict"] == "pass"
-    assert (re.search(r"验收 2（开源机械臂）：(通过|未通过|未做)", text).group(1) == "通过") == passed
-    mass_passed = record.is_file() and json.loads(record.read_text(encoding="utf-8"))["rounds"][-1].get("mass_verdict") == "pass"
-    assert (re.search(r"验收 4（开源机械臂的质量）：(通过|未通过|未做)", text).group(1) == "通过") == mass_passed
-    collision_passed = record.is_file() and json.loads(record.read_text(encoding="utf-8"))["rounds"][-1].get("collision_verdict") == "pass"
-    assert (re.search(r"验收 6（开源机械臂的碰撞）：(通过|未通过|未做)", text).group(1) == "通过") == collision_passed
-
-
-def test_acceptance_numbers_are_unique():
-    pairs = re.findall(r"验收 (\d+)（([^）]+)）", read("README.md"))
-    numbers, names = [n for n, _ in pairs], [name for _, name in pairs]
-    assert pairs and len(set(numbers)) == len(numbers) and len(set(names)) == len(names), pairs
 
 
 def test_readme_example_commands():

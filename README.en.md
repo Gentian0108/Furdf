@@ -6,245 +6,120 @@
 [![Latest release](https://img.shields.io/github/v/release/Gentian0108/Furdf)](https://github.com/Gentian0108/Furdf/releases/latest)
 [![License](https://img.shields.io/github/license/Gentian0108/Furdf)](LICENSE)
 
-**No joints to model in Fusion: write one TOML config (or let an AI coding agent write it) and get a URDF, a MuJoCo model, decimated meshes, a Blender preview with draggable joints, and a check report.**
+**No joints to model in Fusion, no component tree to reorganize: write one TOML config (or let an AI coding agent write it) to export a URDF, a MuJoCo model, decimated meshes, a Blender preview with draggable joints, and a check report.**
 
 ![Furdf demo: one config lights up each link, and the exported joints move](docs/media/furdf-promo.en.gif)
 
-**Fastest path, 4 steps** (details in the sections below):
+[What it is](#-what-it-is) · [Try without Fusion](#-no-fusion-try-the-example) · [Install](#-install-into-fusion) · [First URDF](#-first-urdf-in-three-steps) · [Write the config](#-three-ways-to-write-the-config) · [Usage (Chinese)](docs/usage.md) · [Format (Chinese)](docs/format.md)
 
-1. Download `Furdf-<version>.zip` from [Releases](https://github.com/Gentian0108/Furdf/releases/latest) and unzip it. In Fusion press `Shift+S`, click **+**, choose **Script or add-in from my computer**, and pick the `Furdf/` folder from the zip.
-2. Open your assembly in Fusion, run Furdf, choose **否** ("No — only generate the fill-in materials") and pick an empty folder.
-3. Put `skill/furdf/SKILL.md` from the zip into `~/.agents/skills/furdf/` (Claude Code: `~/.claude/skills/furdf/`), open your coding agent in that folder, ask it to "use the furdf skill to write the config for this robot", and answer its questions.
-4. Run Furdf again, choose **是** ("Yes — export and build"), pick the config, and wait for the summary: the URDF, meshes, preview and report are in that folder.
-
-No Fusion at hand? You can [try a ready-made example first](#-no-fusion-try-the-example).
-
-If you want the MuJoCo model (MuJoCo is a physics simulator), run `pip install coacd` once in a terminal first (CoACD is an open-source tool that splits a concave mesh into convex pieces; the MuJoCo collision shapes need it). Without it the build reports E904 and skips the MuJoCo files; everything else is still written. See [Requirements](#-requirements).
-
-[Install](#-install-into-fusion) · [Try without Fusion](#-no-fusion-try-the-example) · [First URDF](#-first-urdf-in-three-steps) · [Agent skill](#-three-ways-to-write-the-config) · [Docs (Chinese)](docs/usage.md) · [FAQ](#-faq) · [Feedback](#-feedback)
-
-> The detailed documentation and the Furdf user interface are in Chinese. This page covers what Furdf is, how to install it and how to get a first URDF out.
+> The detailed manuals and Furdf dialogs are in Chinese. This README covers setup and daily workflow in English.
 
 ## 🤖 What it is
 
-Furdf is a Fusion script that turns a robot assembly into a URDF (the robot description format used by most robot simulators and motion-planning tools) and an MJCF model for MuJoCo.
+- **Config-driven, read-only on CAD:** link grouping, joint axes, and mass rules live in a TOML file. Meshes export from a temporary document that closes automatically, leaving your design untouched and repeatable on reruns.
+- **URDF and verification in one run:** outputs `<robot>.urdf`, deviation-bounded decimated `meshes/`, `<robot>_preview.blend` with draggable joints, `report.md`, and four-view `renders/`.
+- **MuJoCo MJCF included:** outputs `<robot>.xml` and `scene.xml`, splits concave collision meshes into convex pieces via CoACD (`meshes/collision/`, preserving gripper gaps), sizes default actuators from carried inertia and weight, and cross-checks structure against the URDF.
+- **Built-in motor and sensor libraries:** set `motor = "sts3215_12v"` on a joint or `type = "livox_mid360"` / `"realsense_d435i"` on a sensor to pull manufacturer-verified specs including camera FOV and built-in IMU (full reference in [docs/format.md](docs/format.md), local custom entries in [docs/usage.md](docs/usage.md)).
 
-- **Config-driven:** you state which parts belong to which link and how links are joined; Furdf builds exactly that, and the same config can be rerun any time.
-- **Read-only on your CAD:** Furdf only reads the design. Mesh export happens in a temporary document it creates and closes itself.
-- **What it covers:** how parts are grouped into links, joint axes and origins, sensor frames, visual and collision meshes, and the mass and inertia of every link.
-- **One run, all outputs:** `<robot>.urdf`, `meshes/`, `<robot>_preview.blend`, `report.md` (check report) and `renders/` (images from four fixed views).
-- **MuJoCo model included:** `<robot>.xml` and `scene.xml`. Movable joints get actuators by default, with stiffness computed from the inertia and weight each joint carries. Collision shapes are split into convex pieces with CoACD, so the gap in a gripper is not filled in. Every build compares the structure with the URDF. How to use it: the section 「在 MuJoCo 里打开」 in [docs/usage.md](docs/usage.md) (Chinese).
-- **Motor library:** write `motor = "sts3215_12v"` on a joint, and the peak torque of that model goes into the URDF and the MuJoCo model, and its top speed into the URDF (in MuJoCo only `continuous` joints, which have no limits, use the speed). Eight models are built in, with torque and speed from the manufacturers' documents; the list is in [docs/format.md](docs/format.md#电机库). If yours is missing, add a small file for it as described in 「本地电机库」 in [docs/usage.md](docs/usage.md#本地电机库) (Chinese).
-- **Docs (Chinese):** config format in [docs/format.md](docs/format.md), daily use and commands in [docs/usage.md](docs/usage.md), adding new options or sensors in [docs/extending.md](docs/extending.md).
-
-Below, left: the original assembly in Fusion. Right: the Blender preview Furdf builds after export, read back from the exported URDF and the decimated meshes, with every link's frame and name labelled and joints you can drag. This wheeled robot's model is not in the repository; the bundled example is the SO-101 arm (`examples/arm/`).
-
-| Original assembly in Fusion | Blender preview generated by Furdf |
+| Original assembly in Fusion | Blender preview generated by Furdf (link frames labeled, joints draggable) |
 | --- | --- |
 | ![A wheeled robot's original assembly in Fusion](docs/media/compare-fusion.jpg) | ![The Blender preview after export, with every link's frame and name labelled](docs/media/compare-blender.jpg) |
 
 ## 🧰 Requirements
 
-- Fusion (Windows or Mac).
-- Blender, used in the background for the preview and mesh decimation. Furdf finds it on its own; see the [FAQ](#-faq) if it doesn't.
-- For the URDF and the preview only: no separate Python, the ones inside Fusion and Blender are enough.
-- For the MuJoCo files (written by default): a Python with CoACD installed. Run `pip install coacd` once in a terminal. Furdf tries Blender's own Python, then `python3` and `python` on `PATH`, then Homebrew's Python on macOS or any Python installed from python.org on Windows (it does not have to be on `PATH`); any one of them will do. If none has it, the screen and the report show an install command naming one of these Pythons.
-
-| Your situation | What happens, what to do |
-|---|---|
-| You build without CoACD | The build stops at the convex decomposition step with E904. The URDF, `meshes/`, Blender preview, renders and report are still written; only the MuJoCo files are missing (those from an earlier build are deleted). Install CoACD and build again, nothing else to change |
-| You don't need the MuJoCo files | Set `enabled = false` under `[mujoco]` in the config; CoACD is not needed |
-| You want the MuJoCo files without collision shapes | Set `collision = false` under `[robot]`; CoACD is not needed, and the URDF no longer has `<collision>` either |
-| Mac with an Intel chip | CoACD has no prebuilt package, so `pip install coacd` falls back to compiling from source and will most likely fail. Use one of the two settings above, or build CoACD yourself |
-
-- `mujoco` (`pip install mujoco`) is optional and separate from CoACD. With it, the build ends by loading the model and simulating 2 seconds, and you can open the model in its viewer. Without it the report only shows the note I901.
+- **Fusion** (Windows or Mac) and **Blender** (used headless for decimation and preview; auto-detected, or set `FURDF_BLENDER`).
+- **CoACD** (required for MuJoCo collision shapes, enabled by default): run `pip install coacd` once. Set `enabled = false` under `[mujoco]` to skip MuJoCo output, or `collision = false` under `[robot]` to omit collision geometry (Intel Macs lack prebuilt CoACD wheels—use either setting or compile CoACD from source). Without CoACD, the build reports E904 with an install command while still writing the URDF, preview, and report.
+- **`mujoco`** (optional, `pip install mujoco`): runs a 2-second load-and-simulation check at the end of each build and lets you inspect `scene.xml` in `mujoco.viewer`.
 
 ## 🧪 No Fusion? Try the example
 
-You can run a build on a ready-made example without Fusion and see what comes out. The example is the SO-101, an open-source 6-joint arm; its source and license are in `SOURCE.md` inside the package.
+Run a full build on the open-source 6-joint SO-101 arm without Fusion:
 
-1. Install Blender (tested with 5.2) and run `pip install coacd` once in a terminal (see [Requirements](#-requirements) for which Python). If a Mac cannot find `pip`, run `python3 -m pip install coacd` instead; for externally-managed-environment, see [docs/usage.md](docs/usage.md#在-mujoco-里打开) (Chinese).
-2. Download `Furdf-<version>.zip` and `so101-example.zip` from [Releases](https://github.com/Gentian0108/Furdf/releases/latest) and unzip both. If you cloned the repository, you only need `so101-example.zip`.
-3. Move the `so101-example/` folder next to the `Furdf/` folder, so the two are side by side. "Extract All" on Windows adds an extra folder with the same name; move the inner one.
-4. Open a terminal in the folder that holds both, and run the command for your system.
+1. Install Blender and CoACD (`pip install coacd`, or `python3 -m pip install coacd` on macOS).
+2. Download and unzip `Furdf-<version>.zip` and `so101-example.zip` from [Releases](https://github.com/Gentian0108/Furdf/releases/latest) (if you cloned the repo, only download `so101-example.zip`), placing `Furdf/` and `so101-example/` side by side.
+3. From their parent folder, run the command for your OS:
 
-Mac (tested):
+Mac:
 
 ```
 /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -P Furdf/blender_main.py -- build --work so101-example
 ```
 
-Windows (PowerShell, not tested):
+Windows (PowerShell):
 
 ```
 & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" -b --factory-startup -P Furdf\blender_main.py -- build --work so101-example
 ```
 
-Linux (not tested):
+Linux:
 
 ```
 blender -b --factory-startup -P Furdf/blender_main.py -- build --work so101-example
 ```
 
-The first build takes about 1 minute, spent on splitting the meshes into convex pieces; later ones take seconds. The results are in `so101-example/`:
-
-- Open `so101_preview.blend` in Blender and drag the joints.
-- Read `report.md` to see what the check report covers (Chinese).
-- Open the model in MuJoCo: run `pip install mujoco`, then `python -m mujoco.viewer --mjcf so101-example/scene.xml`. If a Mac cannot find `pip` or `python`, use `python3 -m pip` and `python3`.
+The first run takes ~1 minute (convex decomposition; cached reruns take seconds). Inspect `so101-example/so101_preview.blend` in Blender, check `report.md`, or run `python -m mujoco.viewer --mjcf so101-example/scene.xml`.
 
 ## 📦 Install into Fusion
 
-1. Get Furdf, either way:
-   - Without git: download `Furdf-<version>.zip` from [Releases](https://github.com/Gentian0108/Furdf/releases/latest) and unzip it.
-   - With git: `git clone https://github.com/Gentian0108/Furdf.git`.
-2. In Fusion press `Shift+S` to open **Scripts and Add-Ins**, click **+**, choose **Script or add-in from my computer**, and pick the unzipped or cloned `Furdf/` folder.
-3. To update later, replace the old folder with the newly unzipped one in the same place, or run `git pull` in the repository folder. Either way there is no need to add it to Fusion again.
+1. Download and unzip `Furdf-<version>.zip` from [Releases](https://github.com/Gentian0108/Furdf/releases/latest), or run `git clone https://github.com/Gentian0108/Furdf.git`.
+2. In Fusion press `Shift+S` (**Scripts and Add-Ins**), click **+** → **Script or add-in from my computer**, and select `Furdf/`.
+3. Update later by replacing the folder in place or running `git pull`—no need to re-add in Fusion.
 
 ## 🚀 First URDF in three steps
 
 ```mermaid
-flowchart TD
-    A["① Run Furdf in Fusion<br>choose No"] --> B["4 fill-in files<br>in the work folder"]
-    B --> C["② Write the config<br>easiest: agent skill"]
-    C --> D{"check<br>any errors?"}
-    D -- yes, fix them --> C
-    D -- no --> E["③ Run Furdf again<br>choose Yes"]
-    E --> F["URDF, MuJoCo model<br>meshes, preview, report, renders"]
+flowchart LR
+    A["① Run Furdf in Fusion<br>choose No for materials"] --> B["② Write config + check<br>easiest via agent skill"] --> C["③ Run Furdf again<br>choose Yes to build"]
 ```
 
-1. **Get the materials.** Open your assembly in Fusion and run Furdf. In the dialog choose **否（只生成填写材料）** ("No — only generate the fill-in materials") and pick an empty work folder. After a few dozen seconds the folder holds `structure.txt` (part tree and candidate joint axes), `prompt.md` (a prompt pack for language models), `furdf_format.md` (the format reference) and `config_template.toml`.
-2. **Write the config.** Write a `<robot>.toml` that says which parts belong to which link and where the joint axes are. The easiest way is the agent skill: it reads the materials, runs the check and fixes what it reports, and you only answer a few questions (who does what is in the next section). If you write it yourself, run `./rerun.command check` in the work folder (`rerun.bat check` on Windows) and fix what it reports until there are no errors.
-3. **Export and build.** Run Furdf again and choose **是（导出并构建）** ("Yes — export and build"). The next dialog asks for the config file: pick yours (the folder it is in becomes the work folder) and wait for the summary. Exporting a full robot takes about a minute; Fusion briefly shows an extra untitled document tab while exporting. The first convex decomposition takes a while longer: about 1 minute for the SO-101 (7 links). Results are cached, so unchanged meshes are not computed again.
+1. **Generate fill-in materials:** open your assembly in Fusion, run Furdf, choose **否（只生成填写材料）** ("No"), and pick an empty work folder to get `structure.txt`, `prompt.md`, `furdf_format.md`, and `config_template.toml` (plus a pre-filled `fusion_draft.toml` when the design already has Fusion joints or rigid groups).
+2. **Write the config:** create `<robot>.toml` and run `./rerun.command check` (`rerun.bat check` on Windows) until error-free—or hand this to the agent skill below.
+3. **Export and build:** run Furdf in Fusion again, choose **是（导出并构建）** ("Yes"), and pick your config file (see `examples/arm/` for a complete example).
 
-Outputs go next to the config file by default. The MuJoCo files are `<robot>.xml` and `scene.xml` (adds a floor and lights), with an STL per link for display in `meshes/` and the convex pieces in `meshes/collision/`. A complete example is in `examples/arm/` (config, reference URDF, acceptance record, report and renders; download the STEP file as described in its SOURCE.md and open it in Fusion before building).
+After that, config edits do not need Fusion—double-click `rerun.command` / `rerun.bat` to rebuild. Re-export from Fusion only when the CAD geometry changes. All six subcommands and troubleshooting codes are in [docs/usage.md](docs/usage.md).
 
 ## 📝 Three ways to write the config
 
-| | Agent skill (recommended) | Prompt pack | By hand |
-|---|---|---|---|
-| What you need | A coding agent that can read and write files and run commands | A chat window with any language model | A text editor |
-| What you do | Answer questions and look at the renders | Paste the whole `prompt.md` from the work folder, then save only the TOML code block from the reply as your config | Write it from `structure.txt` and `furdf_format.md` (the same content as [docs/format.md](docs/format.md)) |
-| Who runs `check` and fixes errors | The agent, until there are no errors | You | You |
-| Mass and sensor data | Asks you one question at a time; when it looks up a datasheet it records the source, and it leaves a TODO rather than guess a number | You check it | You check it |
-
-Who does what with the skill (following the nine steps in `skill/furdf/SKILL.md`):
-
-| Stage | The agent | You |
-|---|---|---|
-| Materials | Asks you to run Furdf in Fusion if `structure.txt` is missing | Run Furdf in Fusion and choose No |
-| Draft | Reads `furdf_format.md` and `structure.txt`; copies part names exactly | Answer a few questions: which way is front, which way is up, which parts move together, which motor each joint uses (skip it if you don't know) |
-| Debug | Runs `check` and fixes errors until there are none; stops and asks you if the same error survives three fixes | Nothing |
-| Build | Runs the build; tells you when the mesh cache is missing | Run Furdf in Fusion again and choose Yes |
-| Review | Reads the report; asks about mass one question at a time | Answer the mass questions; check that each color in the renders is exactly a set of parts that move together |
-| Hand-over | Lists what it changed and the TODOs and warnings left | Drag the joints in the Blender preview and confirm their directions |
-
-**Installing the skill:** the skill is a single file, [`skill/furdf/SKILL.md`](skill/furdf/SKILL.md), also included in the release zip. Create the folder `~/.agents/skills/furdf/` (Claude Code uses `~/.claude/skills/furdf/`; on Windows `~` is `%USERPROFILE%`) and put the file in it. The folders other agents use are in the table in the Chinese README; more notes in [skill/README.md](skill/README.md). Then open your agent in the work folder and ask it to "use the furdf skill to write the config for this robot".
-
-## ⚖️ How it compares to existing open-source tools
-
-The existing open-source Fusion exporters (fusion2urdf and its forks, ACDC4Robot, ExportURDF, fusion360descriptor, FusionSDF) all read the Fusion joints already modelled in the design, so before exporting you reshape the design to suit the tool: one component per link, every joint created in Fusion, the base renamed or grounded. Furdf writes all of that in the config and leaves the design as it is:
-
-- **No joints to model in CAD, no component tree to rearrange.** An assembly imported from STEP with no joints at all works as is; the SO-101 in `examples/arm/` was done that way. A joint axis points at geometry the design already has, such as "the largest cylinder on this servo".
-- **The design file is read-only.** The fusion2urdf README tells you to copy the design first because the script changes the model. Furdf exports inside a temporary document it creates and closes afterwards.
-- **Results come with checks.** Every build writes a check report, renders from four fixed views and a Blender preview with draggable joints. With a reference URDF at hand, `compare` lists the differences in frames, joint axes, meshes and inertia.
-- **The config is a text file an AI can write.** It goes into version control and diffs cleanly; when the design changes, rerun the same config. An LLM can draft it for you (prompt pack and agent skill).
-
-When another tool is the better fit:
-
-- The joints in your design are already modelled cleanly: a tool that reads them needs no config and is quicker.
-- You need SDF: ACDC4Robot and FusionSDF write it directly; Furdf writes URDF and MJCF only.
-- You want ready-made simulator launch files: fusion2urdf and similar tools generate them; Furdf does not.
-- You do not want to install Blender: Furdf needs it for decimation and the preview.
+- **Agent skill (recommended):** copy [`skill/furdf/SKILL.md`](skill/furdf/SKILL.md) into `~/.agents/skills/furdf/` (`~/.claude/skills/furdf/` for Claude Code; see below or [skill/README.md](skill/README.md)), open your agent in the work folder, and ask it to "use the furdf skill to write the config for this robot". It reads `structure.txt`, asks about orientation and mass, and loops on `check` until clean.
+- **Prompt pack:** paste `prompt.md` from the work folder into any LLM chat, save only the TOML inside the code fence (not the triple backticks), and run `check`.
+- **By hand:** write `<robot>.toml` against `structure.txt` and `furdf_format.md` (same as [docs/format.md](docs/format.md)), then validate with `check`.
 
 <details>
-<summary>Three more differences, and what each tool's README says</summary>
+<summary>Where each agent looks for skills</summary>
 
-- **Meshes are decimated to a deviation limit.** At most 0.1 mm by default (`mesh_max_dev_mm`), so no separate decimation pass in another program.
-- **Mass can follow rules.** Bought parts by datasheet mass, printed parts by material density, each recorded in the config with its source. Parts without a rule use their Fusion material and are listed in the report.
-- **Output formats: plain URDF, plus MJCF for MuJoCo.** Collision shapes in the MJCF are already split into convex pieces. No launch files or plugins are generated.
-
-What each tool does is taken from its own README, checked on 2026-12-18:
-
-| Tool | What its README says | Source |
-|---|---|---|
-| fusion2urdf | Warns "This script will change your model" and asks for a copy first; nested components unsupported; base must be renamed `base_link`; rigid, slider and revolute joints only | https://github.com/syuntoku14/fusion2urdf |
-| ACDC4Robot | Writes URDF, SDF and MJCF; components are connected into one tree with Fusion joints | https://github.com/bionicdl-sustech/ACDC4Robot |
-| ExportURDF | Each link is a top-level component, connected with Fusion joints; does not modify the design | https://github.com/david-dorf/ExportURDF |
-| fusion360descriptor | Reads Fusion joints and rigid groups; previews joint relationships before export; export settings can be saved as YAML | https://github.com/cadop/fusion360descriptor |
-| FusionSDF | Writes SDF; each link is a component, and a rigid group becomes one link | https://github.com/andreasBihlmaier/FusionSDF |
+| Agent | User-level skill directory |
+|---|---|
+| Shared convention (Codex CLI, Goose, etc.) | `~/.agents/skills/` |
+| Claude Code | `~/.claude/skills/` |
+| Gemini CLI | `~/.gemini/skills/` or `~/.agents/skills/` |
+| GitHub Copilot | `~/.copilot/skills/` or `~/.agents/skills/` |
+| Cursor | `~/.cursor/skills/` or `~/.agents/skills/` |
+| OpenCode | `~/.config/opencode/skills` (also reads `~/.claude/skills`, `~/.agents/skills`) |
 
 </details>
 
-## 🔁 Rerun after editing the config
+## ⚖️ How it compares to existing open-source tools
 
-Double-click `rerun.command` (`rerun.bat` on Windows) in the work folder, or run it in a terminal with a subcommand, for example `./rerun.command check`. The six subcommands (`build`, `check`, `compare`, `calib-add`, `selftest`, `materials`) and their options are listed in [docs/usage.md](docs/usage.md). Config changes don't need Fusion; only a changed design needs another export from Fusion.
+Existing Fusion exporters (`fusion2urdf`, ACDC4Robot, ExportURDF, fusion360descriptor, FusionSDF) read Fusion joints modeled inside the CAD file, often requiring you to restructure components and build joints before export. Furdf keeps topology and joint definitions in an external config:
 
-## ❓ FAQ
+- **No CAD joints or tree restructuring:** works directly on STEP-imported assemblies with zero Fusion joints, referencing existing geometry (such as the largest cylinder on a servo housing) for joint axes.
+- **Read-only CAD:** never renames or mutates your assembly; temporary export documents close automatically.
+- **Built-in verification:** generates a check report, four-view renders, and a draggable Blender preview on every build, plus `compare` against reference URDFs.
 
-**Blender not found (E706)?** Furdf looks in this order: `blender` under `[robot]` in the config → the `FURDF_BLENDER` environment variable → the path found when the rerun files were written → the default install location for your system → `blender` on `PATH`. If none works, install Blender or set `FURDF_BLENDER` to its full path.
+If your Fusion joints are already cleanly modeled, a joint-reading exporter requires no config and will be faster. Pick ACDC4Robot or FusionSDF if you need SDF output, `fusion2urdf` if you want generated simulator launch files, or another tool if you prefer not to install Blender.
 
-**The build reports E904 and there are no MuJoCo files?** No Python with CoACD was found. Run the install command shown on screen and in the report once, then build again. If you don't need the MuJoCo files, set `enabled = false` under `[mujoco]`. A Python inside conda, pyenv or a venv is not found when the build is started from Fusion on macOS, but it is found when you run `./rerun.command` in a terminal.
+## 📋 Known limits
 
-**How do I open the model in MuJoCo?** Run `pip install mujoco`, then `python -m mujoco.viewer --mjcf scene.xml` in the output folder. To add a table or a cube to grasp, create another file that includes `scene.xml` (which is rewritten on every build); there is an example in [docs/usage.md](docs/usage.md) (Chinese).
-
-**Does it work on Windows?** The automated tests run on Windows on every push; the test badge at the top shows the result. The full workflow with Fusion and Blender has not been tried on a Windows machine yet. Please open an [issue](https://github.com/Gentian0108/Furdf/issues) if something breaks.
-
-**How do I update?** Zip: replace the old folder with the newly unzipped one in the same place. Git: run `git pull` in the repository folder. No need to add it to Fusion again.
-
-**Do I need Fusion again after editing the config?** No: double-click `rerun.command` (`rerun.bat` on Windows) in the work folder. Only a changed design needs another export from Fusion (choose Yes); when the mesh cache no longer matches the design, the build reports E703.
-
-**E102 after saving a config an LLM wrote?** The code fence line (three backticks) from the reply was saved into the file too. Save only the TOML inside the fence.
-
-More in the FAQ of [docs/usage.md](docs/usage.md) (Chinese).
-
-## 📋 Status and known limits
-
-The current version is 0.6.1. What each version added:
-
-| Version | Added |
-|---|---|
-| 0.6.1 | Built-in sensor library adds `livox_mid360s` and `livox_avia` (static frames, shell sizes and masses verified against manufacturer manuals and official STEP files); convex decomposition runs two workers in parallel and deduplicates identical meshes (~1 min instead of ~2 min on SO-101), keeps the 64 most recently used cache files and no longer invalidates on minor Furdf updates; much faster fill-in material generation on large assemblies; edge-case fixes for zero joint limits, extra-XML joint topology, home-path masking next to CJK text, floor-height wording and camera detection |
-| 0.6.0 | Motor library: write `motor` on a joint and torque, speed and rotor inertia are filled in for that model; candidate joint axes in `structure.txt` now name the parts on the same axis, a hint at what each one drives; an example package you can try without Fusion; a wrong link name in a joint of the extra XML is reported before building; reports no longer contain your home folder path |
-| 0.5.0 | MuJoCo collision shapes are split into convex pieces with CoACD instead of one convex hull per link; default actuators can hold the weight each joint carries; default friction settings let a gripper hold objects more firmly; far fewer screws are mistaken for bearings among the candidate joint axes |
-| 0.4.0 | An MJCF model for MuJoCo next to the URDF, compared with the URDF on every build |
-| 0.3.0 | Collision meshes (the same mesh as the visual one), an overlap check at the CAD pose, an optional `[gazebo]` table and extra XML |
-| 0.2.0 | Mass and inertia |
-
-**Upgrading from 0.5:** configs need no change, and without `motor` the URDF and MJCF stay the same except for the version line. The first build runs the convex decomposition again (about 1 minute for the SO-101, longer for big meshes; upgrading from 0.6.0 to 0.6.1 rebuilds the cache one last time, after which minor Furdf updates keep it). To use `motor` or see the same-axis hints in an old work folder, run `./rerun.command materials` there once (`rerun.bat materials` on Windows) to rewrite the fill-in materials; Fusion is not needed.
-
-**Upgrading from 0.3:** configs usually need no change, but MuJoCo output is on by default, so without CoACD the build ends with E904 (the URDF, meshes, preview and report are still written). Install CoACD or set `enabled = false` under `[mujoco]`; see [Requirements](#-requirements).
-
-Not verified yet:
-
-- The full workflow on a Windows machine with Fusion and Blender; only the automated tests cover Windows.
-- Starting a 0.5 or 0.6 build from the Fusion dialog (choosing Yes). All builds of these versions so far were started from a terminal on a Mac.
-- Simulation with motor models has not been compared with a real robot. The rotor inertia of the two STS3215 entries comes from a third-party simulation model, not from the manufacturer; the other models have none.
-- Reproducible decomposition: the same input gives byte-identical pieces when decomposed twice, measured only on a Mac with Apple silicon. On Linux and Windows only an automated test with one small part covers this, and results have not been compared between systems.
-- Blender has been tested on 5.2.3 only (4.2 should work according to its API docs, untested), MuJoCo on 4.2.0 only and CoACD on 1.0.14 only.
-- The 60000-character prompt pack limit is a default that has not been tried on real models yet.
-
-Checked on a real wheeled robot (frames, mass) whose data is not public, and on the open-source SO-101 arm (joints, mass, collision, MuJoCo model) in `examples/arm/`.
-
-Limits and what is out of scope:
-
-- MuJoCo collision shapes are an approximation built from convex pieces; a link made of several parts comes out about 0.5% of its longest side larger all round. The URDF still uses the original mesh for collision.
-- The default actuator stiffness in the MJCF comes from inertia and weight only; the torque limit of a real motor applies only when you write `motor`. Weak motors overshoot unless the target moves gradually; see 「弱电机的目标要慢慢给」 in [docs/usage.md](docs/usage.md#弱电机的目标要慢慢给) (Chinese). Legged robots, heavily loaded wheeled bases and heavy objects need your own values under `[[mujoco.actuator]]`: stiffness `kp` or velocity gain `kv` (section 15 of [docs/format.md](docs/format.md), Chinese).
-- Furdf does not estimate friction or damping and does not write simulator plugins; add those by hand, or paste them in with `extra_xml`. This is the main difference from tools like fusion2urdf that generate Gazebo plugins.
-
-## 💬 Feedback
-
-- Found a bug or want a feature: open an [issue](https://github.com/Gentian0108/Furdf/issues). Attaching `report.md` and `cache/build/blender.log` from the work folder helps a lot; leave out any model you can't share.
-- Exported your own robot with Furdf? Share a screenshot and what tripped you up in an issue.
-- Adding new options, sensors or built-in motor models: start with [docs/extending.md](docs/extending.md) (Chinese). Motor numbers need a source in the manufacturer's documents.
+- **No friction/damping estimation or simulator plugins:** paste Gazebo plugins or custom tags via `extra_xml`.
+- **MuJoCo collision and default actuators:** MJCF collisions use CoACD convex approximations (URDF keeps original meshes); default actuator stiffness is sized for carried inertia and gravity only—set custom `kp`/`kv` under `[[mujoco.actuator]]` for legged robots, heavy payloads, or weak motors ([docs/usage.md](docs/usage.md#弱电机的目标要慢慢给)).
+- **Platform testing:** developed and verified daily on macOS with Fusion and Blender; Windows and Linux run automated CI on every push, while the end-to-end desktop flow inside Fusion on Windows has not been manually tested yet.
 
 ## 🛠️ Development
 
-- Tests: install [uv](https://docs.astral.sh/uv/), then run `tools/t` (Python 3.11 by default) or `PY=3.14 tools/t`. Tests that need Blender or local acceptance data skip with a reason when those are missing.
-- `MJ=1 COACD=1 tools/t` also runs the tests that use the real MuJoCo and CoACD; uv downloads both the first time. With Blender installed, `tests/blender` needs `COACD=1` too.
-- Continuous integration: once pushed to GitHub, `.github/workflows/test.yml` runs the tests on Windows, Mac and Linux with Python 3.11 and 3.14, once without extra packages and once with the real MuJoCo and CoACD.
-- The example package `so101-example.zip` holds `arm.toml`, `SOURCE.md` and `UPSTREAM_LICENSE` from `examples/arm/`, plus `cache/structure.json` and `cache/meshes/` (91 STL files, `export.json`, `manifest.jsonl`), in a top folder named `so101-example`; no `report.json` and no `cache/build`. When the structure list's format version changes, export and pack it again. After publishing a release, download the attachments and run "No Fusion? Try the example" once.
-- After changing the config reference text, the sensor library or the motor library, run `python3 tools/gen_docs.py` to regenerate `docs/format.md` and commit it.
+- **Tests:** install [uv](https://docs.astral.sh/uv/) and run `tools/t` (Python 3.11 by default; `PY=3.14 tools/t` for 3.14; add `MJ=1 COACD=1` for real MuJoCo and CoACD tests).
+- **Docs & extensions:** run `python3 tools/gen_docs.py` after editing config schema docs, sensors, or motors to update `docs/format.md`; see [docs/extending.md](docs/extending.md) to add new kinds or sensors.
+- **Issues:** attach `report.md` and `cache/build/blender.log` from your work folder when opening an [issue](https://github.com/Gentian0108/Furdf/issues) (omit proprietary CAD files).
 
 ## 📄 License
 
-[Apache-2.0](LICENSE). The SO-101 reference URDF and meshes in `examples/arm/` come from the upstream SO-ARM100 project, also Apache-2.0; see [examples/arm/SOURCE.md](examples/arm/SOURCE.md) and `examples/arm/UPSTREAM_LICENSE`. The MuJoCo model used for comparison in `examples/arm/reference_menagerie/` comes from MuJoCo Menagerie, also Apache-2.0; see its [SOURCE.md](examples/arm/reference_menagerie/SOURCE.md).
+[Apache-2.0](LICENSE). The SO-101 reference files in `examples/arm/` come from SO-ARM100, and the comparison MJCF in `examples/arm/reference_menagerie/` comes from MuJoCo Menagerie, both under Apache-2.0 (see [examples/arm/SOURCE.md](examples/arm/SOURCE.md) and [reference_menagerie/SOURCE.md](examples/arm/reference_menagerie/SOURCE.md)).

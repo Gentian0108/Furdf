@@ -12,7 +12,8 @@ KEYS = ("name output front up mesh_max_dev_mm mesh_uri include_hidden unclaimed 
         "type parent child axis zero_offset_deg zero_offset_mm limit lower_deg upper_deg effort velocity_deg_s lower_mm upper_mm velocity_mm_s "
         "mimic joint multiplier offset_deg offset_mm child_axes axes offset xyz_mm rpy_deg part extra_frames keep motor "
         "frame aliases relative_to xyz_m rpy_rad joint_positions source "
-        "feature radius_mm pick at bbox_face bbox_about facing direction sense vector toward away_from nearest_own_axis on_axis_at from of height_mm lowest_of total_mass_kg total_mass_g mass_g mass_kg density_g_cm3 density_kg_m3 mass_source collision extra_xml mu1 mu2 self_collide").split()
+        "feature radius_mm pick at bbox_face bbox_about facing direction sense vector toward away_from nearest_own_axis on_axis_at from of height_mm lowest_of total_mass_kg total_mass_g mass_g mass_kg density_g_cm3 density_kg_m3 mass_source collision extra_xml mu1 mu2 self_collide "
+        "coacd_threshold damping friction fovy_deg imu").split()
 
 
 def read(name):
@@ -67,5 +68,5 @@ def test_prompt_rules_and_clues():
 
 def test_guide_documents_every_mujoco_key():
     g = read("guide.md")
-    names = [k.name for k in config.MUJOCO_KEYS + config.MUJOCO_ACTUATOR_KEYS]
+    names = [k.name for k in config.MUJOCO_KEYS + config.MUJOCO_ACTUATOR_KEYS + config.MUJOCO_CONNECT_KEYS]
     assert [n for n in names if f"`{n}`" not in g] == []

@@ -8,7 +8,7 @@ REPO = Path(__file__).resolve().parents[2]
 
 def test_version():
     import furdf
-    assert furdf.__version__ == "0.6.1"
+    assert furdf.__version__ == "0.7.0"
 
 
 def test_package_is_the_one_inside_Furdf():

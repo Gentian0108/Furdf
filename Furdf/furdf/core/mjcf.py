@@ -11,7 +11,7 @@ from xml.sax.saxutils import quoteattr
 
 import furdf
 
-from .config import FOOTPRINT_LINK
+from .config import FOOTPRINT_LINK, sensor_prefix
 from .diag import Diagnostics
 from .kinds.joint_types import PLACEHOLDER_EFFORT
 from .meshfmt import dae_triangles
@@ -313,6 +313,10 @@ _MOUNT_TOKENS = frozenset({"mount", "bracket", "holder", "plate", "stand", "supp
 
 
 def _is_camera(k: LinkModel, joint: JointModel | None = None) -> bool:
+    if k.fovy_deg is not None:
+        return True
+    if k.is_imu:
+        return False
     low = k.name.lower()
     tokens = set(re.split(r"[^a-z]+", low))
     if "camera" not in (k.sensor_type or "").lower() and "imu" in tokens:
@@ -326,19 +330,21 @@ def _is_camera(k: LinkModel, joint: JointModel | None = None) -> bool:
 
 
 def _is_site(k: LinkModel, joint: JointModel | None = None) -> bool:
-    """写 site 的 link：有 sensor_type 的传感器、纯坐标系 link（frame_only，footprint 除外；传感器的附加坐标系也是这种）、通过 _is_camera 的相机 link。
-    留下的缺口：有零件、没写 type、名字里也没有 camera 的自写传感器，模型里和普通 link 分不开，得不到 site。"""
-    return k.sensor_type is not None or (k.frame_only and k.name != FOOTPRINT_LINK) or _is_camera(k, joint)
+    """写 site 的 link：有 sensor_type 的传感器、标记了 is_imu 的传感器、纯坐标系 link（frame_only，footprint 除外；传感器的附加坐标系也是这种）、通过 _is_camera 的相机 link。
+    留下的缺口：有零件、没写 type、名字里也没有 camera 的自写传感器（且未标记 imu），模型里和普通 link 分不开，得不到 site。"""
+    return k.is_imu or k.sensor_type is not None or (k.frame_only and k.name != FOOTPRINT_LINK) or _is_camera(k, joint)
 
 
 def _joint_xml(j: JointModel, armature: float | None = None) -> str:
     arm = "" if armature is None else f' armature="{_g(armature)}"'
+    dmp = "" if j.damping is None else f' damping="{_g(j.damping)}"'
+    frc = "" if j.friction is None else f' frictionloss="{_g(j.friction)}"'
     ax = _xyz(j.axis or (0.0, 0.0, 1.0), _ang)
     if j.type == "continuous":
-        return f'<joint name={_q(j.name)} type="hinge" axis="{ax}" limited="false"{arm}/>'
+        return f'<joint name={_q(j.name)} type="hinge" axis="{ax}" limited="false"{arm}{dmp}{frc}/>'
     f = _ang if _is_rot(j) else _len
     rng = f' range="{f(j.limit.lower)} {f(j.limit.upper)}"' if j.limit is not None else ""
-    return f'<joint name={_q(j.name)} type="{"hinge" if _is_rot(j) else "slide"}" axis="{ax}"{rng}{arm}/>'
+    return f'<joint name={_q(j.name)} type="{"hinge" if _is_rot(j) else "slide"}" axis="{ax}"{rng}{arm}{dmp}{frc}/>'
 
 
 def _body(model: RobotModel, k: LinkModel, joint: JointModel | None, kids: dict, links: dict, mins: set[str], free: bool,
@@ -362,8 +368,9 @@ def _body(model: RobotModel, k: LinkModel, joint: JointModel | None, kids: dict,
     if model.plan.meshes.get(k.name, []):
         design = Frame.identity().express_in(k.cad_frame)
         rgba = " ".join("%g" % c for c in (k.color or GRAY))
-        split = pieces is not None and model.plan.collision      # 0.5 写法：显示 geom 不碰撞（group 2），碰撞交给凸块（group 3）
-        flags = ' contype="0" conaffinity="0" group="2"' if split else ("" if model.plan.collision else ' contype="0" conaffinity="0"')
+        has_col = model.plan.collision and k.collision
+        split = pieces is not None and has_col      # 0.5 写法：显示 geom 不碰撞（group 2），碰撞交给凸块（group 3）
+        flags = ' contype="0" conaffinity="0" group="2"' if split else ("" if has_col else ' contype="0" conaffinity="0"')
         pose = f'pos="{_pos(design)}" euler="{_euler(design)}"'
         massless = ' mass="0"' if inertial is None and k.name not in mins else ""      # 上面没写 <inertial>：不写明质量 0，MuJoCo 会按网格体积给它补一份
         out += f'{ind}  <geom type="mesh" mesh={_q(k.name)} rgba="{rgba}" {pose}{flags}{massless}/>\n'
@@ -373,37 +380,75 @@ def _body(model: RobotModel, k: LinkModel, joint: JointModel | None, kids: dict,
     if _is_site(k, joint):
         out += f'{ind}  <site name={_q(k.name + "_site")} pos="0 0 0"/>\n'
         if _is_camera(k, joint):   # 光学系（Z 朝前、Y 朝下）→ MuJoCo 相机（看 −Z、上 +Y）：绕 X 转 π
-            out += f'{ind}  <camera name={_q(k.name + "_cam")} pos="0 0 0" euler="{_ang(math.pi)} 0 0"/>\n'
+            fovy = "" if k.fovy_deg is None else f' fovy="{_g(k.fovy_deg)}"'
+            out += f'{ind}  <camera name={_q(k.name + "_cam")} pos="0 0 0" euler="{_ang(math.pi)} 0 0"{fovy}/>\n'
     for j in kids.get(k.name, ()):
         out += _body(model, links[j.child], j, kids, links, mins, free, diags, depth + 1, pieces, arms)
     return out + f"{ind}</body>\n"
 
 
 def contact_excludes(model: RobotModel) -> list[tuple[str, str]]:
-    """固定底座时要写的 <exclude> 对。MuJoCo 自动跳过父子 body 的碰撞，但父是世界（或焊在世界上的 body）时这条规则不生效，这里补齐：
-    世界焊接组 G0（根加上只经 fixed 关节能到的 link）里有网格的 link，和每个「挂在 G0 上的能动关节的子 link」的焊接组里有网格的 link，两两互不碰撞。
-    自由底座、碰撞关掉（geom 已经 contype=0）时返回空。"""
-    if base_kind(model)[0] != "fixed" or not model.plan.collision:
-        return []
-    kids = _kids(model)
-
-    def weld(start: str) -> list[str]:
-        seen, stack = {start}, [start]
-        while stack:
-            for j in kids.get(stack.pop(), ()):
-                if j.type == "fixed" and j.child not in seen:
-                    seen.add(j.child)
-                    stack.append(j.child)
-        return [k.name for k in model.links if k.name in seen]
-
-    meshed = {k.name for k in model.links if model.plan.meshes.get(k.name, [])}
-    g0 = weld(model.root)
-    in_g0 = set(g0)
+    """要写的 <exclude> 对（无序对去重）：
+    1) 固定底座且开启碰撞时，世界焊接组 G0 里有碰撞网格的 link 和每个挂在 G0 上能动关节子焊接组里有碰撞网格的 link 两两排除；
+    2) 配置里 [mujoco].exclude_contacts 手写的对；
+    3) 配置里 [[mujoco.connect]] 闭环连接的两端（免得铰接处在销轴位置自碰撞）。"""
     out: list[tuple[str, str]] = []
-    for j in model.joints:
-        if j.parent in in_g0 and j.type != "fixed":
-            out += [(a, b) for a in g0 if a in meshed for b in weld(j.child) if b in meshed and (a, b) not in out]
+    seen: set[frozenset[str]] = set()
+
+    def add(a: str, b: str) -> None:
+        if a == b:
+            return
+        key = frozenset((a, b))
+        if key not in seen:
+            seen.add(key)
+            out.append((a, b))
+
+    if base_kind(model)[0] == "fixed" and model.plan.collision:
+        kids = _kids(model)
+
+        def weld(start: str) -> list[str]:
+            visited, stack = {start}, [start]
+            while stack:
+                for j in kids.get(stack.pop(), ()):
+                    if j.type == "fixed" and j.child not in visited:
+                        visited.add(j.child)
+                        stack.append(j.child)
+            return [k.name for k in model.links if k.name in visited]
+
+        meshed = {k.name for k in model.links if k.collision and model.plan.meshes.get(k.name, [])}
+        g0 = weld(model.root)
+        in_g0 = set(g0)
+        for j in model.joints:
+            if j.parent in in_g0 and j.type != "fixed":
+                for a in g0:
+                    if a in meshed:
+                        for b in weld(j.child):
+                            if b in meshed:
+                                add(a, b)
+
+    cfg = model.plan.mujoco
+    for pair in cfg.get("exclude_contacts", ()):
+        if isinstance(pair, (list, tuple)) and len(pair) == 2 and isinstance(pair[0], str) and isinstance(pair[1], str):
+            add(pair[0], pair[1])
+    for conn in cfg.get("connects", ()):
+        if isinstance(conn, dict) and isinstance(conn.get("body1"), str) and isinstance(conn.get("body2"), str):
+            add(conn["body1"], conn["body2"])
     return out
+
+
+def _sensor_xml(imu_links: list[LinkModel]) -> str:
+    out = "  <sensor>\n"
+    used: set[str] = set()
+    for k in imu_links:
+        pfx = sensor_prefix(k.name)
+        if pfx in used:
+            pfx = k.name
+        used.add(pfx)
+        site = f"{k.name}_site"
+        out += (f"    <accelerometer name={_q(pfx + '_accel')} site={_q(site)}/>\n"
+                f"    <gyro name={_q(pfx + '_gyro')} site={_q(site)}/>\n"
+                f"    <framequat name={_q(pfx + '_quat')} objtype=\"site\" objname={_q(site)}/>\n")
+    return out + "  </sensor>\n"
 
 
 def mjcf_text(model: RobotModel, diags: Diagnostics, obj_links: Collection[str] = (), pieces: Mapping[str, int] | None = None) -> str:
@@ -420,7 +465,8 @@ def mjcf_text(model: RobotModel, diags: Diagnostics, obj_links: Collection[str] 
     if meshed:
         out += "  <asset>\n" + "".join(f'    <mesh name={_q(n)} file={_q(n + (".obj" if n in obj_links else ".stl"))}/>\n' for n in meshed)
         if pieces is not None and model.plan.collision:
-            out += "".join(f'    <mesh name={_q(piece_name(n, i))} file={_q(piece_file(n, i))}/>\n' for n in meshed for i in range(pieces.get(n, 0)))
+            out += "".join(f'    <mesh name={_q(piece_name(n, i))} file={_q(piece_file(n, i))}/>\n'
+                           for n in meshed if links[n].collision for i in range(pieces.get(n, 0)))
         out += "  </asset>\n"
     mins = set(min_mass_links(model))
     arms = joint_armature(model)
@@ -439,11 +485,18 @@ def mjcf_text(model: RobotModel, diags: Diagnostics, obj_links: Collection[str] 
         mult = _mimic_coef(j, master)
         off = (_ang if _is_rot(j) else _len)(m.offset)
         eq += f'    <joint joint1={_q(j.name)} joint2={_q(m.joint)} polycoef="{off} {_fmt("%.8g", mult)} 0 0 0"/>\n'
+    for conn in model.plan.mujoco.get("connects", ()):
+        if isinstance(conn, dict) and "body1" in conn and "body2" in conn and "anchor_mm" in conn:
+            anc = _xyz(tuple(conn["anchor_mm"]), _len)
+            eq += f'    <connect body1={_q(conn["body1"])} body2={_q(conn["body2"])} anchor="{anc}"/>\n'
     if eq:
         out += f"  <equality>\n{eq}  </equality>\n"
     rows = actuator_table(model, diags)
     if rows:
         out += _actuator_xml(rows)
+    imu_links = [k for k in model.links if k.is_imu]
+    if imu_links:
+        out += _sensor_xml(imu_links)
     return out + "</mujoco>\n"
 
 
@@ -507,7 +560,10 @@ def read_mjcf(path: Path) -> UrdfDoc:
                 if rng is not None and typ != "continuous":
                     lo, hi = (float(c) for c in rng.split())
                     lim = {"lower": lo, "upper": hi}
-                joints.append(UrdfJoint(j.get("name") or "", typ, parent, name, xyz, rpy, _vec(j.get("axis"), (0.0, 0.0, 1.0)), lim, None))
+                damping = float(j.get("damping")) if j.get("damping") is not None else None
+                friction = float(j.get("frictionloss")) if j.get("frictionloss") is not None else None
+                joints.append(UrdfJoint(j.get("name") or "", typ, parent, name, xyz, rpy, _vec(j.get("axis"), (0.0, 0.0, 1.0)), lim, None,
+                                        damping, friction))
         i = b.find("inertial")
         if i is not None:
             if i.get("fullinertia") is not None:
@@ -572,6 +628,13 @@ def structure_diffs(mj: UrdfDoc, ur: UrdfDoc, skip_mass: Collection[str] = ()) -
                 out.append(f"关节 {y.name} 的 mimic 倍数对不上：MJCF 是 {mx['multiplier']:.8g}，URDF 是 {my['multiplier']:.8g}")
             if abs(mx["offset"] - my["offset"]) > 1e-9:
                 out.append(f"关节 {y.name} 的 mimic 偏移对不上：MJCF 是 {mx['offset']:.8g}，URDF 是 {my['offset']:.8g}")
+        if x.type != "fixed":
+            for attr, word in (("damping", "阻尼"), ("friction", "静摩擦")):
+                vx, vy = getattr(x, attr, None), getattr(y, attr, None)
+                if (vx is None) != (vy is None):
+                    out.append(f"关节 {y.name} 的{word}对不上：MJCF {'有' if vx is not None else '没有'}，URDF {'有' if vy is not None else '没有'}")
+                elif vx is not None and vy is not None and abs(vx - vy) > REL_TOL * max(abs(vy), 1e-12) + 1e-9:
+                    out.append(f"关节 {y.name} 的{word}对不上：MJCF 是 {vx:.8g}，URDF 是 {vy:.8g}")
     if a == b and _root_link(mj) == _root_link(ur) and _root_link(ur) is not None:
         for r in compare_frames(mj, ur):
             if r["d_pos_mm"] > FRAME_TOL_MM or r["d_ang_deg"] > FRAME_TOL_DEG:

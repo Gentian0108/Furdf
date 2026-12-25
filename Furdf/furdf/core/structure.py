@@ -101,6 +101,27 @@ class Target:
     body: int | None  # None 表示整个零件
 
 
+FUSION_JOINT_KINDS = ("rigid", "revolute", "slider", "cylindrical", "pin_slot", "planar", "ball")
+
+
+@dataclass(frozen=True)
+class FusionJoint:
+    name: str
+    kind: str
+    occurrence_one: tuple[str, ...]
+    occurrence_two: tuple[str, ...]
+    origin_mm: Vec | None = None
+    axis: Vec | None = None
+    limits: tuple[float, float] | None = None
+
+
+@dataclass(frozen=True)
+class RigidGroup:
+    name: str
+    include_children: bool
+    occurrences: tuple[tuple[str, ...], ...]
+
+
 
 VERSION = 2
 TIE_TOL = 0.01
@@ -121,14 +142,20 @@ def _inv_rigid(m: Mat4) -> Mat4:
 
 
 class Structure:
-    def __init__(self, document: Document, components: dict[str, Component], instances: list[Instance]) -> None:
+    def __init__(self, document: Document, components: dict[str, Component], instances: list[Instance],
+                 fusion_joints: tuple[FusionJoint, ...] = (), rigid_groups: tuple[RigidGroup, ...] = ()) -> None:
         self.document = document
         self.components = components
         self.instances = instances
+        self.fusion_joints = tuple(fusion_joints)
+        self.rigid_groups = tuple(rigid_groups)
         self._children = {i.id: [] for i in instances}
         for i in instances:
             if i.parent is not None:
                 self._children[i.parent].append(i.id)
+
+    def to_dict(self) -> dict:
+        return dumps(self)
 
     def component_of(self, inst: int) -> Component:
         return self.components[self.instances[inst].component]
@@ -325,6 +352,50 @@ def _props_dict(p: MassProps) -> dict:
     return {"mass_kg": p.mass_kg, "com": list(p.com), "inertia": list(p.inertia)}
 
 
+def _v3_opt(x: Any) -> Vec | None:
+    if x is None:
+        return None
+    v = _v(x)
+    if len(v) != 3 or not all(math.isfinite(c) for c in v):
+        raise ValueError("vec3")
+    return v
+
+
+def _path_tuple(x: Any) -> tuple[str, ...]:
+    if not isinstance(x, (list, tuple)) or not all(isinstance(s, str) for s in x):
+        raise TypeError("path")
+    return tuple(x)
+
+
+def _limits_opt(x: Any) -> tuple[float, float] | None:
+    if x is None:
+        return None
+    if isinstance(x, dict):
+        lo, hi = float(x["lower"]), float(x["upper"])
+    elif isinstance(x, (list, tuple)) and len(x) == 2:
+        lo, hi = float(x[0]), float(x[1])
+    else:
+        raise TypeError("limits")
+    if not (math.isfinite(lo) and math.isfinite(hi)):
+        raise ValueError("limits")
+    return (lo, hi)
+
+
+def _fusion_joint(x: Any) -> FusionJoint:
+    name, kind = x["name"], x["kind"]
+    if not isinstance(name, str) or kind not in FUSION_JOINT_KINDS:
+        raise ValueError("fusion_joints")
+    return FusionJoint(name, kind, _path_tuple(x["occurrence_one"]), _path_tuple(x["occurrence_two"]),
+                       _v3_opt(x.get("origin_mm")), _v3_opt(x.get("axis")), _limits_opt(x.get("limits")))
+
+
+def _rigid_group(x: Any) -> RigidGroup:
+    name, inc, occs = x["name"], x["include_children"], x["occurrences"]
+    if not isinstance(name, str) or not isinstance(inc, bool) or not isinstance(occs, (list, tuple)):
+        raise TypeError("rigid_groups")
+    return RigidGroup(name, inc, tuple(_path_tuple(p) for p in occs))
+
+
 def loads(data: dict) -> Structure:
     try:
         if data["format"] != "furdf.structure" or data["version"] != VERSION:
@@ -351,7 +422,13 @@ def loads(data: dict) -> Structure:
             insts.append(Instance(i["id"], i["parent"], i["component"], i["name"], tuple(i["path"]), _v(i["transform"]), i["mirrored"], i["visible"], i["effective_visible"]))
         if not insts:
             raise KeyError("instances")
-        return Structure(document, comps, insts)
+        raw_joints = data.get("fusion_joints", ())
+        raw_groups = data.get("rigid_groups", ())
+        if not isinstance(raw_joints, (list, tuple)) or not isinstance(raw_groups, (list, tuple)):
+            raise TypeError("fusion_joints / rigid_groups")
+        fjoints = tuple(_fusion_joint(j) for j in raw_joints)
+        rgroups = tuple(_rigid_group(g) for g in raw_groups)
+        return Structure(document, comps, insts, fjoints, rgroups)
     except (KeyError, TypeError, IndexError, ValueError, AttributeError) as e:
         raise fail("E701", "", f"结构清单的内容不完整或格式不对：{e!r}", "在 Fusion 里重新运行 Furdf，选「否（只生成填写材料）」") from None
 
@@ -372,6 +449,17 @@ def dumps(s: Structure) -> dict:
             for cid, c in s.components.items()},
         "instances": [{"id": i.id, "parent": i.parent, "component": i.component, "name": i.name, "path": L(i.path), "transform": L(i.transform),
                        "mirrored": i.mirrored, "visible": i.visible, "effective_visible": i.effective_visible} for i in s.instances],
+        "fusion_joints": [
+            {"name": j.name, "kind": j.kind, "occurrence_one": L(j.occurrence_one), "occurrence_two": L(j.occurrence_two),
+             "origin_mm": None if j.origin_mm is None else L(j.origin_mm),
+             "axis": None if j.axis is None else L(j.axis),
+             "limits": None if j.limits is None else {"lower": j.limits[0], "upper": j.limits[1]}}
+            for j in s.fusion_joints
+        ],
+        "rigid_groups": [
+            {"name": g.name, "include_children": g.include_children, "occurrences": [L(p) for p in g.occurrences]}
+            for g in s.rigid_groups
+        ],
     }
 
 

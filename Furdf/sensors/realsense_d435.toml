@@ -1,0 +1,30 @@
+name = "realsense_d435"
+status = "verified"  # verified | unverified
+part_hints = ["D435", "D435_*", "D435-*", "D435 *", "d435", "d435_*", "d435-*", "d435 *", "*RealSense*D435", "*RealSense*D435_*", "*RealSense*D435-*", "*RealSense*D435 *", "*realsense*d435", "*realsense*d435_*", "*realsense*d435-*"]
+manual = "RealSense Product Family D400 Series Datasheet（337029-017，Rev 023，2026.03）：第 65 页 Table 3-49（深度 HD 16:9 垂直视场角 58°、彩色垂直视场角 42°），第 88–91 页 Figure 4-4 / Table 4-17 / Figure 4-7 / Table 4-20 与第 139 页 Figure 10-9（深度原点在左目中心：前盖玻璃后方 4.2 mm、1/4-20 螺孔中心线偏左目 17.5 mm，彩色镜头再偏 15.0 mm）"
+mass_g = 75.0
+mass_source = "RealSense Product Family D400 Series Datasheet（337029-017，Rev 023，2026.03）第 67 页 Table 3-52（D43x Mechanical Dimensions）：Weight Nominal 75 g"
+fovy_deg = 58.0
+
+[shell]
+size_mm = [90.0, 25.0, 25.05]  # 外壳三边（厂商 CAD D435_Solid 实测 89.83 × 25.00 × 25.05 mm），顺序无关
+tol_mm = 3.0
+
+[origin]  # 厂商 CAD（D435_Solid）是 +Z 朝前（正面铝框 Z = 0，前盖玻璃外表面 Z = −0.10 mm，背面 Z = −25.05 mm）、+Y 朝上、−Y 为底部 1/4-20 螺孔面、−X 为侧面 USB-C 口端
+feature = "bbox_center"
+bbox_face = "+z"
+
+[axes]  # 相机光学坐标系约定：+Z 朝前（出镜头）、+X 朝右、+Y 朝下
+z = { feature = "bbox_center", bbox_face = "+z", sense = "outward" }  # 正面朝外法向即光学系 +Z（朝前）
+y = { feature = "bbox_center", bbox_face = "-y", sense = "outward" }  # 底面朝外法向即光学系 +Y（朝下）
+keep = "z"  # 由 x = y × z 得光学系 +X 朝右（指向侧面 USB-C 口端，即厂商 CAD 自身 −x）
+
+[offset]  # 从正面中心移到左目红外镜头深度光学原点：向光学系左方（−X = CAD +X）17.5 mm，前盖玻璃（Z = −0.10 mm）后方 4.2 mm（Z = −4.30 mm）
+xyz_mm = [-17.5, 0.0, -4.3]
+rpy_deg = [0.0, 0.0, 0.0]
+
+[[extra_frame]]  # 彩色相机（OV2740）光学坐标系：位于左目镜头继续向左（光学系 −X = CAD +X）15.0 mm（即 CAD X = +32.5 mm）
+name = "color"
+xyz_mm = [-15.0, 0.0, 0.0]
+rpy_deg = [0.0, 0.0, 0.0]
+fovy_deg = 42.0

@@ -204,12 +204,15 @@ class _Job:
     out_path: Path
 
 
-def _make_row(link: str, key: str, entry: dict, *, cached: bool, seconds: float) -> dict:
+def _make_row(link: str, key: str, entry: dict, *, cached: bool, seconds: float, threshold: float | None = None) -> dict:
     kept = kept_pieces(entry)
     pieces_m3 = sum(p["m3"] for p in kept)
     mesh_m3 = entry.get("mesh_m3")
-    return {"link": link, "key": key, "pieces": len(kept), "dropped": len(entry["pieces"]) - len(kept), "mesh_m3": mesh_m3,
-            "pieces_m3": pieces_m3, "ratio": pieces_m3 / mesh_m3 if mesh_m3 else None, "cached": cached, "seconds": seconds}
+    row = {"link": link, "key": key, "pieces": len(kept), "dropped": len(entry["pieces"]) - len(kept), "mesh_m3": mesh_m3,
+           "pieces_m3": pieces_m3, "ratio": pieces_m3 / mesh_m3 if mesh_m3 else None, "cached": cached, "seconds": seconds}
+    if threshold is not None:
+        row["threshold"] = threshold
+    return row
 
 
 def _prune_cache(cache_dir: Path, used: set[str]) -> None:
@@ -302,7 +305,9 @@ def decompose(model: RobotModel, output_dir: Path, cache_dir: Path, build_dir: P
     target = build_dir / FILE_NAME
     target.unlink(missing_ok=True)
     threshold = float(model.plan.mujoco.get("coacd_threshold", 0.05))
-    names = [k.name for k in model.links if model.plan.meshes.get(k.name)]
+    colliding = [k for k in model.links if model.plan.collision and k.collision and model.plan.meshes.get(k.name)]
+    names = [k.name for k in colliding]
+    thr_of = {k.name: float(k.coacd_threshold) if k.coacd_threshold is not None else threshold for k in colliding}
     py, version = None, None
     if names:
         tried: list[str] = []
@@ -321,6 +326,7 @@ def decompose(model: RobotModel, output_dir: Path, cache_dir: Path, build_dir: P
     staged: list[Path] = []
     try:
         for k, link in enumerate(names, 1):
+            eff_thr = thr_of[link]
             if progress is not None:
                 progress(k, len(names), f"凸分解 {link}（{k}/{len(names)}）")
             dae = output_dir / "meshes" / f"{link}.dae"
@@ -337,7 +343,7 @@ def decompose(model: RobotModel, output_dir: Path, cache_dir: Path, build_dir: P
             obj = build_dir / f"coacd_{k}_{link}.obj"
             staged.append(obj)
             write_obj(obj, verts, tris)
-            key = cache_key(obj.read_bytes(), threshold, version)
+            key = cache_key(obj.read_bytes(), eff_thr, version)
             entry = _read_cache(cache_dir, key)
             if entry is not None:
                 obj.unlink(missing_ok=True)
@@ -351,7 +357,7 @@ def decompose(model: RobotModel, output_dir: Path, cache_dir: Path, build_dir: P
             first_by_key[key] = k
             args_path, out_path = build_dir / f"coacd_args_{k}.json", build_dir / f"coacd_result_{k}.json"
             staged.extend((args_path, out_path))
-            args_path.write_text(json.dumps({"obj": str(obj.resolve()), "threshold": threshold, "seed": SEED}), encoding="utf-8")
+            args_path.write_text(json.dumps({"obj": str(obj.resolve()), "threshold": eff_thr, "seed": SEED}), encoding="utf-8")
             jobs.append(_Job(k, link, key, len(tris), obj, args_path, out_path))
             prepared.append(("job", k, link, key, None))
         results, total = _run_jobs(jobs, py, run, probe, build_dir, tick, starting, len(names), platform)
@@ -361,31 +367,32 @@ def decompose(model: RobotModel, output_dir: Path, cache_dir: Path, build_dir: P
     rows, failed = [], False
     outcomes: dict[int, tuple[dict | None, str | None, str | None]] = {}
     for kind, k, link, key, payload in prepared:
+        eff_thr = thr_of[link]
         if kind == "err":
-            _fail(diags, link, payload, threshold, HINT_MESH)
+            _fail(diags, link, payload, eff_thr, HINT_MESH)
             failed = True
             continue
         if kind == "cached":
-            rows.append(_make_row(link, key, payload, cached=True, seconds=0.0))
+            rows.append(_make_row(link, key, payload, cached=True, seconds=0.0, threshold=eff_thr))
             continue
         if kind == "dup":
             entry, reason, hint = outcomes[payload]
             if reason is not None:
-                _fail(diags, link, reason, threshold, hint)
+                _fail(diags, link, reason, eff_thr, hint)
                 failed = True
                 continue
-            rows.append(_make_row(link, key, entry, cached=True, seconds=0.0))
+            rows.append(_make_row(link, key, entry, cached=True, seconds=0.0, threshold=eff_thr))
             continue
         res, reason, hint, seconds = results[k]
         if reason is not None:
-            _fail(diags, link, reason, threshold, hint)
+            _fail(diags, link, reason, eff_thr, hint)
             failed = True
             outcomes[k] = (None, reason, hint)
             continue
-        entry = {"threshold": threshold, "seed": SEED, **res}
+        entry = {"threshold": eff_thr, "seed": SEED, **res}
         _write_cache(cache_dir, key, entry)
         outcomes[k] = (entry, None, None)
-        rows.append(_make_row(link, key, entry, cached=False, seconds=seconds))
+        rows.append(_make_row(link, key, entry, cached=False, seconds=seconds, threshold=eff_thr))
     if failed:
         return None
     data = {"format": "furdf.decompose", "version": 1, "python": py, "coacd_version": version, "threshold": threshold, "seed": SEED,

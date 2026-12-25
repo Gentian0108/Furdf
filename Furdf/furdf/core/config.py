@@ -51,6 +51,8 @@ class LinkCfg:
     parts: tuple[PartPattern, ...]
     color: tuple[float, float, float] | None
     where: str
+    collision: bool = True
+    coacd_threshold: float | None = None
 
 
 @dataclass
@@ -70,6 +72,8 @@ class JointCfg:
     where: str
     motor: str | None = None
     limit_written: tuple[str, ...] = ()     # limit 里手写了 "effort"、"velocity" 中的哪几个
+    damping: float | None = None
+    friction: float | None = None
 
 
 @dataclass
@@ -83,6 +87,8 @@ class SensorCfg:
     offset: tuple[Vec, Vec] | None
     extra_frames: bool
     where: str
+    fovy_deg: float | None = None
+    imu: bool | None = None
 
 
 @dataclass
@@ -102,6 +108,8 @@ class MujocoCfg:
     response_hz: float = 5.0  # > 0
     coacd_threshold: float = 0.05  # 0.01–1，CoACD 允许的凹陷程度，越小块越多
     overrides: dict[str, dict] = field(default_factory=dict)  # 关节名 → {"kp": float} 或 {"kv": float}
+    exclude_contacts: list[list[str]] = field(default_factory=list)  # [["link_a", "link_b"], ...]
+    connects: list[dict] = field(default_factory=list)  # config 阶段存 {"body1", "body2", "anchor", "where"}；plan 阶段换成 {"body1", "body2", "anchor_mm"}
 
 
 @dataclass
@@ -138,15 +146,19 @@ ROBOT_KEYS = (Key("name", "str", required=True), Key("output", "str", default=".
 GAZEBO_KEYS = (Key("mu1", "float"), Key("mu2", "float"), Key("self_collide", "bool"))
 MUJOCO_KEYS = (Key("enabled", "bool", default=True), Key("base", "str", default="auto"),
                Key("actuators", "str", default="auto"), Key("response_hz", "float", default=5.0),
-               Key("coacd_threshold", "float", default=0.05))
+               Key("coacd_threshold", "float", default=0.05), Key("exclude_contacts", "any"))
 MUJOCO_ACTUATOR_KEYS = (Key("joint", "str", required=True), Key("kp", "float"), Key("kv", "float"))
+MUJOCO_CONNECT_KEYS = (Key("body1", "str", required=True), Key("body2", "str", required=True), Key("anchor", "table", required=True))
 BASE_KEYS = (Key("link", "str", required=True), Key("origin", "table"), Key("footprint", "bool", default=False), Key("ground", "any", default="none"))
-LINK_KEYS = (Key("name", "str", required=True), Key("parts", "patterns"), Key("color", "vec3"))
+LINK_KEYS = (Key("name", "str", required=True), Key("parts", "patterns"), Key("color", "vec3"),
+             Key("collision", "bool", default=True), Key("coacd_threshold", "float"))
 JOINT_KEYS = (Key("name", "str", required=True), Key("type", "str", required=True), Key("parent", "str", required=True), Key("child", "str", required=True),
               Key("axis", "any"), Key("origin", "table"), Key("zero_offset", "float", unit="angle", default=0.0), Key("limit", "table"), Key("mimic", "table"),
-              Key("child_axes", "str", default="parent"), Key("axes", "table"), Key("offset", "table"), Key("motor", "str"))
+              Key("child_axes", "str", default="parent"), Key("axes", "table"), Key("offset", "table"), Key("motor", "str"),
+              Key("damping", "float"), Key("friction", "float"))
 SENSOR_KEYS = (Key("name", "str", required=True), Key("parent", "str", required=True), Key("part", "pattern"), Key("type", "str"), Key("origin", "table"),
-               Key("axes", "table"), Key("offset", "table"), Key("extra_frames", "bool", default=True))
+               Key("axes", "table"), Key("offset", "table"), Key("extra_frames", "bool", default=True),
+               Key("fovy_deg", "float"), Key("imu", "bool"))
 MASS_KEYS = (Key("parts", "patterns", required=True), Key("mass", "float", unit="mass"), Key("density", "float", unit="density"), Key("source", "str"))
 OFFSET_KEYS = (Key("xyz", "vec3", unit="length"), Key("rpy", "vec3", unit="angle"))
 AXES_KEYS = (Key("x", "any"), Key("y", "any"), Key("z", "any"), Key("keep", "str"))
@@ -256,7 +268,7 @@ def _read_mujoco(m: object, present: bool, d: Diagnostics) -> MujocoCfg:
     if not isinstance(m, dict):
         d.error("E111", "mujoco", "mujoco 要写成单个表 [mujoco]，不是 [[mujoco]] 数组")
         return cfg
-    schema.check_keys(m, MUJOCO_KEYS, "mujoco", d, extra=("actuator",))
+    schema.check_keys(m, MUJOCO_KEYS, "mujoco", d, extra=("actuator", "connect"))
     if isinstance(m.get("enabled"), bool):
         cfg.enabled = m["enabled"]
     for k, choices in (("base", ("auto", "fixed", "free")), ("actuators", ("auto", "none"))):
@@ -278,31 +290,64 @@ def _read_mujoco(m: object, present: bool, d: Diagnostics) -> MujocoCfg:
             cfg.coacd_threshold = float(ct)
         else:
             d.error("E111", "mujoco.coacd_threshold", "coacd_threshold 要在 0.01 到 1 之间", "默认 0.05；越小分得越细、碰撞块越多")
+    if "exclude_contacts" in m:
+        exc = m["exclude_contacts"]
+        if not isinstance(exc, list):
+            d.error("E111", "mujoco.exclude_contacts", "exclude_contacts 要写成二元字符串列表，例如 [[\"link_a\", \"link_b\"]]")
+        else:
+            for i, pair in enumerate(exc):
+                pw = f"mujoco.exclude_contacts[{i}]"
+                if not (isinstance(pair, list) and len(pair) == 2 and all(isinstance(x, str) and x for x in pair)):
+                    d.error("E111", pw, "每一项都要写成两个非空 link 名的列表 [\"link_a\", \"link_b\"]")
+                    continue
+                if pair[0] == pair[1]:
+                    d.error("E111", pw, f"不能把同一个 link {pair[0]!r} 和自己排除碰撞")
+                    continue
+                cfg.exclude_contacts.append([pair[0], pair[1]])
     acts = m.get("actuator", [])
     if not (isinstance(acts, list) and all(isinstance(t, dict) for t in acts)):
         d.error("E111", "mujoco.actuator", "actuator 要写成 [[mujoco.actuator]] 表数组")
-        return cfg
-    for n, t in enumerate(acts):
-        joint = t.get("joint")
-        w = f"mujoco.actuator[{joint if isinstance(joint, str) else n}]"
-        ok = schema.check_keys(t, MUJOCO_ACTUATOR_KEYS, w, d)
-        if not ok:
-            continue
-        if joint in cfg.overrides:
-            d.error("E111", w, f"关节 {joint} 的执行器写了两次")
-            continue
-        if ("kp" in t) == ("kv" in t):
-            d.error("E111", w, "kp 和 kv 要写且只写一个", "位置执行器写 kp，速度执行器写 kv")
-            continue
-        k = "kp" if "kp" in t else "kv"
-        v = float(t[k])
-        if k == "kp" and v <= 0:
-            d.error("E111", f"{w}.kp", "kp 要大于 0", "位置执行器的刚度必须是正数")
-            continue
-        if k == "kv" and v < 0:
-            d.error("E111", f"{w}.kv", "kv 不能小于 0", "阻尼系数不能是负数（0 可以）")
-            continue
-        cfg.overrides[joint] = {k: v}
+    else:
+        for n, t in enumerate(acts):
+            joint = t.get("joint")
+            w = f"mujoco.actuator[{joint if isinstance(joint, str) else n}]"
+            ok = schema.check_keys(t, MUJOCO_ACTUATOR_KEYS, w, d)
+            if not ok:
+                continue
+            if joint in cfg.overrides:
+                d.error("E111", w, f"关节 {joint} 的执行器写了两次")
+                continue
+            if ("kp" in t) == ("kv" in t):
+                d.error("E111", w, "kp 和 kv 要写且只写一个", "位置执行器写 kp，速度执行器写 kv")
+                continue
+            k = "kp" if "kp" in t else "kv"
+            v = float(t[k])
+            if k == "kp" and v <= 0:
+                d.error("E111", f"{w}.kp", "kp 要大于 0", "位置执行器的刚度必须是正数")
+                continue
+            if k == "kv" and v < 0:
+                d.error("E111", f"{w}.kv", "kv 不能小于 0", "阻尼系数不能是负数（0 可以）")
+                continue
+            cfg.overrides[joint] = {k: v}
+    conns = m.get("connect", [])
+    if not (isinstance(conns, list) and all(isinstance(t, dict) for t in conns)):
+        d.error("E111", "mujoco.connect", "connect 要写成 [[mujoco.connect]] 表数组")
+    else:
+        for n, t in enumerate(conns):
+            w = f"mujoco.connect[{n}]"
+            if not schema.check_keys(t, MUJOCO_CONNECT_KEYS, w, d):
+                continue
+            b1, b2 = t["body1"], t["body2"]
+            if not b1 or not b2:
+                if not b1:
+                    d.error("E111", f"{w}.body1", "body1 不能为空字符串")
+                if not b2:
+                    d.error("E111", f"{w}.body2", "body2 不能为空字符串")
+                continue
+            if b1 == b2:
+                d.error("E111", w, f"body1 和 body2 不能是同一个 link {b1!r}")
+                continue
+            cfg.connects.append({"body1": b1, "body2": b2, "anchor": t["anchor"], "where": w})
     return cfg
 
 
@@ -408,7 +453,15 @@ def _load(path: Path, d: Diagnostics) -> Config | None:
             if not all(0.0 <= c <= 1.0 for c in color):
                 d.error("E111", f"{w}.color", "颜色的三个数要在 0 到 1 之间")
             color = tuple(float(c) for c in color)
-        links.append(LinkCfg(name, tuple(parts), color, w))
+        col = t["collision"] if isinstance(t.get("collision"), bool) else True
+        link_ct: float | None = None
+        ct = t.get("coacd_threshold")
+        if schema.is_number(ct):
+            if 0.01 <= ct <= 1:
+                link_ct = float(ct)
+            else:
+                d.error("E111", f"{w}.coacd_threshold", "coacd_threshold 要在 0.01 到 1 之间", "默认沿用 [mujoco] coacd_threshold；越小分得越细、碰撞块越多")
+        links.append(LinkCfg(name, tuple(parts), color, w, col, link_ct))
 
     joints = []
     for n, t in enumerate(data.get("joint", [])):
@@ -418,12 +471,17 @@ def _load(path: Path, d: Diagnostics) -> Config | None:
         if isinstance(name, str) and names.check(name, f"{w}.name"):
             names.claim("joint", name, f"{w}.name", w)
         zero, limit, mimic = 0.0, None, None
+        damping: float | None = None
+        friction: float | None = None
         motor = t["motor"] if isinstance(t.get("motor"), str) else None
         written: tuple[str, ...] = ()
         if isinstance(t.get("type"), str):
             cls = schema.get_kind("joint_type", t["type"])
             if cls is None:
                 d.error("E108", f"{w}.type", f"未知的关节类型 {t['type']!r}", candidates=list(schema.kinds("joint_type")))
+                for dk in ("damping", "friction"):
+                    if schema.is_number(t.get(dk)) and t[dk] < 0:
+                        d.error("E111", f"{w}.{dk}", f"{dk} 不能小于 0")
             else:
                 jt = cls()
                 n_err = sum(i.level.value == "error" for i in d.items)
@@ -434,6 +492,7 @@ def _load(path: Path, d: Diagnostics) -> Config | None:
                 if sum(i.level.value == "error" for i in d.items) == n_err:  # 限位或读数没读出来时，零位 0.0 是顶替值，不拿它去比
                     jt.check_zero_in_limit(t, zero, limit, w, d)
                 mimic = jt.read_mimic(_tab(t, "mimic"), f"{w}.mimic", d)
+                damping, friction = jt.read_dynamics(t, w, d)
         axis = t.get("axis")
         if axis is not None and not isinstance(axis, (str, dict)):
             d.error("E111", f"{w}.axis", "axis 要写成方向词或内联表")
@@ -441,7 +500,8 @@ def _load(path: Path, d: Diagnostics) -> Config | None:
         if isinstance(child_axes, str) and child_axes not in ("parent", "z_along_axis"):
             d.error("E108", f"{w}.child_axes", f"未知的取值 {child_axes!r}", candidates=["parent", "z_along_axis"])
         joints.append(JointCfg(name, t.get("type"), t.get("parent"), t.get("child"), axis, _tab(t, "origin"), zero, limit, mimic, child_axes,
-                               _axes(_tab(t, "axes"), f"{w}.axes", d), _offset(_tab(t, "offset"), f"{w}.offset", d), w, motor, written))
+                               _axes(_tab(t, "axes"), f"{w}.axes", d), _offset(_tab(t, "offset"), f"{w}.offset", d), w, motor, written,
+                               damping, friction))
 
     sensors = []
     for n, t in enumerate(data.get("sensor", [])):
@@ -456,8 +516,16 @@ def _load(path: Path, d: Diagnostics) -> Config | None:
             d.error("E110", f"{w}.type", "要么写 type（传感器库里的条目），要么同时写 origin 和 axes")
         if "type" in t and "part" not in t:
             d.error("E110", f"{w}.part", "写了 type 就要写 part（传感器外壳是哪个零件）")
+        fovy_deg: float | None = None
+        fv = t.get("fovy_deg")
+        if schema.is_number(fv):
+            if 0 < fv < 180:
+                fovy_deg = float(fv)
+            else:
+                d.error("E111", f"{w}.fovy_deg", "fovy_deg 要在 0 到 180 之间（不含 0 和 180）")
+        imu = t["imu"] if isinstance(t.get("imu"), bool) else None
         sensors.append(SensorCfg(name, t.get("parent"), part, t.get("type"), _tab(t, "origin"), _axes(_tab(t, "axes"), f"{w}.axes", d),
-                                 _offset(_tab(t, "offset"), f"{w}.offset", d), t.get("extra_frames", True), w))
+                                 _offset(_tab(t, "offset"), f"{w}.offset", d), t.get("extra_frames", True), w, fovy_deg, imu))
 
     masses = []
     for n, t in enumerate(data.get("mass", [])):

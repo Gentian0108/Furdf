@@ -29,3 +29,4 @@ rpy_deg = [0.0, 0.0, 0.0]
 name = "imu"
 xyz_mm = [11.0, 23.29, -44.12]
 rpy_deg = [0.0, 0.0, 0.0]
+imu = true

@@ -36,6 +36,10 @@ class LinkModel:
     color: tuple[float, float, float, float] | None  # None 表示配置没写，由 meshplan.assign_colors 补
     frame_only: bool
     sensor_type: str | None
+    collision: bool = True
+    coacd_threshold: float | None = None
+    fovy_deg: float | None = None
+    is_imu: bool = False
 
 
 @dataclass
@@ -66,6 +70,8 @@ class JointModel:
     calibrated: bool
     notes: dict  # 键：direction、origin、off_axis_mm、axis_anchor、origin_anchor（只给报告看）
     motor: MotorUse | None = None
+    damping: float | None = None
+    friction: float | None = None
 
 
 @dataclass
@@ -143,11 +149,13 @@ def _opt(v: T | None, fn: Callable[[T], U]) -> U | None:
 
 def _link(k: LinkModel) -> dict:
     return {"name": k.name, "cad_frame": _frame(k.cad_frame), "color": _opt(k.color, list), "frame_only": k.frame_only,
-            "sensor_type": k.sensor_type}
+            "sensor_type": k.sensor_type, "collision": k.collision, "coacd_threshold": k.coacd_threshold,
+            "fovy_deg": k.fovy_deg, "is_imu": k.is_imu}
 
 
 def _unlink(d: dict) -> LinkModel:
-    return LinkModel(d["name"], _unframe(d["cad_frame"]), _opt(d["color"], tuple), d["frame_only"], d["sensor_type"])
+    return LinkModel(d["name"], _unframe(d["cad_frame"]), _opt(d["color"], tuple), d["frame_only"], d["sensor_type"],
+                     d.get("collision", True), d.get("coacd_threshold"), d.get("fovy_deg"), d.get("is_imu", False))
 
 
 def _joint(j: JointModel) -> dict:
@@ -156,14 +164,14 @@ def _joint(j: JointModel) -> dict:
                                               "placeholder": m.placeholder}),
             "mimic": _opt(j.mimic, lambda m: {"joint": m.joint, "multiplier": m.multiplier, "offset": m.offset}),
             "zero_offset": j.zero_offset, "calibrated": j.calibrated, "notes": j.notes,
-            "motor": _opt(j.motor, asdict)}
+            "motor": _opt(j.motor, asdict), "damping": j.damping, "friction": j.friction}
 
 
 def _unjoint(d: dict) -> JointModel:
     return JointModel(d["name"], d["type"], d["parent"], d["child"], _unframe(d["origin"]), _opt(d["axis"], tuple),
                       _opt(d["limit"], lambda m: Limit(m["lower"], m["upper"], m["effort"], m["velocity"], m["placeholder"])),
                       _opt(d["mimic"], lambda m: Mimic(m["joint"], m["multiplier"], m["offset"])), d["zero_offset"], d["calibrated"], d["notes"],
-                      _opt(d.get("motor"), lambda m: MotorUse(**m)))
+                      _opt(d.get("motor"), lambda m: MotorUse(**m)), d.get("damping"), d.get("friction"))
 
 
 def _plan(p: BuildPlan) -> dict:

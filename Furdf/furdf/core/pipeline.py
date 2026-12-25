@@ -504,9 +504,11 @@ def _mjcf_inputs(ctx: BuildContext) -> list[Path | str]:
 
 
 def _piece_links(ctx: BuildContext, m: model.RobotModel) -> list[str]:
-    """带碰撞体的 link：配了网格的全部 link。一个 DAE 都没有（没有 Blender 的核心层构建）时是空表；只缺一部分，decompose 会对缺的那个报 E905。"""
-    names = [k.name for k in m.links if m.plan.meshes.get(k.name)]
-    return names if any((ctx.output_dir / "meshes" / f"{n}.dae").is_file() for n in names) else []
+    """带碰撞体的 link：配了网格且开启碰撞的全部 link。一个 DAE 都没有（没有 Blender 的核心层构建）时是空表；只缺一部分，decompose 会对缺的那个报 E905。"""
+    meshed = [k.name for k in m.links if m.plan.meshes.get(k.name)]
+    if not any((ctx.output_dir / "meshes" / f"{n}.dae").is_file() for n in meshed):
+        return []
+    return [k.name for k in m.links if k.collision and m.plan.meshes.get(k.name)]
 
 
 def _decompose_links(ctx: BuildContext) -> list[str] | None:
