@@ -1,6 +1,6 @@
-# 推到 GitHub 后自动跑测试：Windows、Mac、Linux 各用 Python 3.11 和 3.14 跑两种。
-# test：什么都不额外装，和只要 URDF 的用户一样。
-# mujoco-coacd：装上真的 MuJoCo 和 CoACD，真的加载写出的模型、真的做凸分解，并查同样输入分解两次结果逐字节相同。
+# 推到 GitHub 后自动跑测试（Python 3.11 和 3.14）：
+# test（Linux、macOS Intel、Windows）：什么都不额外装，和只要 URDF 的用户一样（macOS 用 macos-15-intel 避开免费层 arm64 排队超时）。
+# mujoco-coacd（Linux、Windows）：装上真的 MuJoCo 和 CoACD，真的加载写出的模型、真的做凸分解，并查同样输入分解两次结果逐字节相同（Intel Mac 无预编译 coacd wheel，故不在该矩阵跑）。
 # 没有 Fusion、Blender 和本机验收数据的测试会带原因跳过（-rs 把原因打出来）。
 name: test
 
@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-15-intel, windows-latest]
         python: ["3.11", "3.14"]
     runs-on: ${{ matrix.os }}
     steps:
@@ -37,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         python: ["3.11", "3.14"]
     runs-on: ${{ matrix.os }}
     steps:

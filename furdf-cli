@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+"""Furdf 零安装命令行入口（无需预先配置 PYTHONPATH）。"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+
+def _run() -> int:
+    tool = str(Path(__file__).resolve().parent / "Furdf")
+    if sys.path[:1] != [tool]:
+        sys.path.insert(0, tool)
+    from furdf.core.cli import main
+
+    return main()
+
+
+if __name__ == "__main__":
+    raise SystemExit(_run())

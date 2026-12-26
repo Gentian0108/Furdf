@@ -1,0 +1,8 @@
+# 达妙 DM-J4340P-2EC 减速电机（40:1，交叉滚子轴承），24 V；V1.1 版与 48 V 版是另外的规格
+name = "dm_j4340p_24v"
+status = "verified"
+effort = 27            # 峰值
+velocity_deg_s = 315   # 空载最大 52.5 rpm（24 V）
+source = "DM-J4340P-2EC 减速电机使用说明书 V1.2（2026-09-14）第 7 页，产品页 https://www.mdmbot.com/index.php?c=show&id=101"
+armature_kg_m2 = 0.032
+armature_source = "2026年-达妙科技-产品选型表（2026-10-28）第 1 页：转子转动惯量 2.00e-5 kg·m² × 减速比 40²，https://gitee.com/kit-miao/damiao"

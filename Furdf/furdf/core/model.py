@@ -44,6 +44,10 @@ class LinkModel:
     collision_shape: str = "mesh"
     prim_axis: Vec | None = None
     prim_points: tuple[Vec, ...] = ()
+    site_kind: str | None = None
+    site_radius_mm: float | None = None
+    is_sensor: bool = False
+    sensor_part: str | None = None
 
 
 @dataclass
@@ -138,6 +142,14 @@ class BuildPlan:
     mujoco: dict = field(default_factory=_mujoco_default)  # 计划 9：MujocoCfg 的 asdict
     visual_colors: str = "cad"
     poses: list[PoseModel] = field(default_factory=list)
+    urdf_collision: str = "visual"
+
+    def to_json(self) -> dict:
+        return _plan(self)
+
+    @classmethod
+    def from_json(cls, d: dict) -> "BuildPlan":
+        return _unplan(d)
 
 
 @dataclass
@@ -169,16 +181,27 @@ def _link(k: LinkModel) -> dict:
         out["prim_axis"] = list(k.prim_axis)
     if k.prim_points:
         out["prim_points"] = [list(p) for p in k.prim_points]
+    if k.site_kind is not None:
+        out["site_kind"] = k.site_kind
+    if k.site_radius_mm is not None:
+        out["site_radius_mm"] = k.site_radius_mm
+    if k.is_sensor:
+        out["is_sensor"] = True
+    if k.sensor_part is not None:
+        out["sensor_part"] = k.sensor_part
     return out
 
 
 def _unlink(d: dict) -> LinkModel:
     col = d.get("collision", True)
     default_shape = "mesh" if col else "none"
+    rad = d.get("site_radius_mm")
     return LinkModel(d["name"], _unframe(d["cad_frame"]), _opt(d["color"], tuple), d["frame_only"], d["sensor_type"],
                      col, d.get("coacd_threshold"), d.get("fovy_deg"), d.get("is_imu", False),
                      d.get("user_color", False), d.get("collision_shape", default_shape),
-                     _opt(d.get("prim_axis"), tuple), tuple(tuple(p) for p in d.get("prim_points", ())))
+                     _opt(d.get("prim_axis"), tuple), tuple(tuple(p) for p in d.get("prim_points", ())),
+                     d.get("site_kind"), None if rad is None else float(rad),
+                     d.get("is_sensor", False), d.get("sensor_part"))
 
 
 def _joint(j: JointModel) -> dict:
@@ -216,7 +239,8 @@ def _plan(p: BuildPlan) -> dict:
             "inertials": {k: {"mass_kg": i.mass_kg, "com": list(i.com), "inertia": list(i.inertia)} for k, i in p.inertials.items()},
             "mass_report": p.mass_report, "collision": p.collision, "gazebo": p.gazebo, "extra_xml": p.extra_xml,
             "mujoco": p.mujoco, "visual_colors": p.visual_colors,
-            "poses": [{"name": x.name, "default": x.default, "joints": dict(x.joints)} for x in p.poses]}
+            "poses": [{"name": x.name, "default": x.default, "joints": dict(x.joints)} for x in p.poses],
+            **({"urdf_collision": p.urdf_collision} if p.urdf_collision != "visual" else {})}
 
 
 def _unplan(d: dict) -> BuildPlan:
@@ -235,7 +259,8 @@ def _unplan(d: dict) -> BuildPlan:
                      {**_mujoco_default(), **d["mujoco"]} if "mujoco" in d else _mujoco_default(),
                      d.get("visual_colors", "cad"),
                      [PoseModel(x["name"], bool(x.get("default", False)), {k: float(v) for k, v in x.get("joints", {}).items()})
-                      for x in d.get("poses", ())])
+                      for x in d.get("poses", ())],
+                     d.get("urdf_collision", "visual"))
 
 
 def _write(path: Path, fmt: str, body: dict) -> None:

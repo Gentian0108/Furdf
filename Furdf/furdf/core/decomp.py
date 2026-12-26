@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import subprocess
 import threading
@@ -27,6 +28,9 @@ from .vec import Vec
 
 SEED = 1
 WORKERS = 2
+MAX_WORKERS = min(4, max(2, (os.cpu_count() or 4) // 2))
+COLLISION_MAX_TRIS = 12_000
+COLLISION_MIN_CELL_M = 0.0008
 FAT_THRESHOLD = 2.0
 SLIVER_M3 = 1e-9                 # 1 mm³：比这小的块是薄片，丢掉
 TIMEOUT_S = 600.0                # 每个 link 的子进程
@@ -120,6 +124,186 @@ def cache_key(obj_bytes: bytes, threshold: float, coacd_version: str) -> str:
     h = hashlib.sha256(obj_bytes)
     h.update(f"\0{threshold!r}\0{SEED}\0{coacd_version}\0{CACHE_VERSION}".encode("utf-8"))
     return h.hexdigest()
+
+
+def _canon_tri(a: int, b: int, c: int) -> tuple[tuple[int, int, int], int]:
+    """有向三角形的循环规范键与正反向标记：正向 (a,b,c) 与反向 (a,c,b) 映射到同一无向键并携带 +1 / -1。"""
+    if a < b and a < c:
+        return ((a, b, c), 1) if b < c else ((a, c, b), -1)
+    if b < c:
+        return ((b, c, a), 1) if c < a else ((b, a, c), -1)
+    return ((c, a, b), 1) if a < b else ((c, b, a), -1)
+
+
+def coarsen_for_collision(
+    verts: list[Vec],
+    tris: list[tuple[int, int, int]],
+    max_tris: int = COLLISION_MAX_TRIS,
+    min_cell_m: float = COLLISION_MIN_CELL_M,
+) -> tuple[list[Vec], list[tuple[int, int, int]]]:
+    """高模碰撞体确定性均匀三维网格预粗化（纯标准库）。面数 <= max_tris 时原样返回，保证已有小网格 OBJ 与缓存键零变化。"""
+    if max_tris <= 0 or len(tris) <= max_tris or not verts:
+        return verts, tris
+
+    u_map: dict[Vec, int] = {}
+    u_xs: list[float] = []
+    u_ys: list[float] = []
+    u_zs: list[float] = []
+    u0: list[int] = []
+    u1: list[int] = []
+    u2: list[int] = []
+    for a, b, c in tris:
+        pa, pb, pc = verts[a], verts[b], verts[c]
+        ia = u_map.get(pa)
+        if ia is None:
+            ia = len(u_xs)
+            u_map[pa] = ia
+            u_xs.append(pa[0])
+            u_ys.append(pa[1])
+            u_zs.append(pa[2])
+        ib = u_map.get(pb)
+        if ib is None:
+            ib = len(u_xs)
+            u_map[pb] = ib
+            u_xs.append(pb[0])
+            u_ys.append(pb[1])
+            u_zs.append(pb[2])
+        ic = u_map.get(pc)
+        if ic is None:
+            ic = len(u_xs)
+            u_map[pc] = ic
+            u_xs.append(pc[0])
+            u_ys.append(pc[1])
+            u_zs.append(pc[2])
+        if ia != ib and ib != ic and ia != ic:
+            u0.append(ia)
+            u1.append(ib)
+            u2.append(ic)
+
+    if len(u0) < 4:
+        return verts, tris
+    min_x, max_x = min(u_xs), max(u_xs)
+    min_y, max_y = min(u_ys), max(u_ys)
+    min_z, max_z = min(u_zs), max(u_zs)
+    dx, dy, dz = max_x - min_x, max_y - min_y, max_z - min_z
+    diag = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if diag <= 1e-12:
+        return verts, tris
+
+    eps_x, eps_y, eps_z = max(1e-12, dx * 1e-9), max(1e-12, dy * 1e-9), max(1e-12, dz * 1e-9)
+    lo_x, hi_x = min_x + eps_x, max_x - eps_x
+    lo_y, hi_y = min_y + eps_y, max_y - eps_y
+    lo_z, hi_z = min_z + eps_z, max_z - eps_z
+
+    step = max(min_cell_m, diag / 140.0)
+    nu = len(u_xs)
+    nt_u = len(u0)
+    best: tuple[list[Vec], list[tuple[int, int, int]]] | None = None
+
+    for _ in range(6):
+        inv = 1.0 / step
+        pack_int = int(max(dx, dy, dz) * inv) + 2 < (1 << 21)
+        cell_map: dict[int | tuple[int, int, int], int] = {}
+        u_to_cell = [0] * nu
+        sx_acc: list[float] = []
+        sy_acc: list[float] = []
+        sz_acc: list[float] = []
+        cnt_acc: list[int] = []
+        pin_x: list[int] = []
+        pin_y: list[int] = []
+        pin_z: list[int] = []
+
+        for i in range(nu):
+            x, y, z = u_xs[i], u_ys[i], u_zs[i]
+            ix, iy, iz = int((x - min_x) * inv), int((y - min_y) * inv), int((z - min_z) * inv)
+            ckey: int | tuple[int, int, int] = ((ix << 42) | (iy << 21) | iz) if pack_int else (ix, iy, iz)
+            cid = cell_map.get(ckey)
+            px = (-1 if x <= lo_x else 0) | (1 if x >= hi_x else 0)  # -1=min, 1=max, 0=内部, -1|1=-1 -> 用位掩码 1=min, 2=max, 3=跨越两端
+            bx = (1 if x <= lo_x else 0) | (2 if x >= hi_x else 0)
+            by = (1 if y <= lo_y else 0) | (2 if y >= hi_y else 0)
+            bz = (1 if z <= lo_z else 0) | (2 if z >= hi_z else 0)
+            del px
+            if cid is None:
+                cid = len(sx_acc)
+                cell_map[ckey] = cid
+                sx_acc.append(x)
+                sy_acc.append(y)
+                sz_acc.append(z)
+                cnt_acc.append(1)
+                pin_x.append(bx)
+                pin_y.append(by)
+                pin_z.append(bz)
+            else:
+                sx_acc[cid] += x
+                sy_acc[cid] += y
+                sz_acc[cid] += z
+                cnt_acc[cid] += 1
+                pin_x[cid] |= bx
+                pin_y[cid] |= by
+                pin_z[cid] |= bz
+            u_to_cell[i] = cid
+
+        n_cells = len(sx_acc)
+        c_verts: list[Vec] = []
+        for cid in range(n_cells):
+            inv_c = 1.0 / cnt_acc[cid]
+            bx, by, bz = pin_x[cid], pin_y[cid], pin_z[cid]
+            cx = min_x if bx == 1 else (max_x if bx == 2 else sx_acc[cid] * inv_c)
+            cy = min_y if by == 1 else (max_y if by == 2 else sy_acc[cid] * inv_c)
+            cz = min_z if bz == 1 else (max_z if bz == 2 else sz_acc[cid] * inv_c)
+            c_verts.append((cx, cy, cz))
+
+        # 统计有向重数并抵消折叠出的正反双面薄片 (a,b,c)+(a,c,b)=0，保持封闭二维流形的边界恒为零
+        net_count: dict[tuple[int, int, int], int] = {}
+        raw_mapped: list[tuple[int, int, int, tuple[int, int, int], int]] = []
+        for t in range(nt_u):
+            ca, cb, cc = u_to_cell[u0[t]], u_to_cell[u1[t]], u_to_cell[u2[t]]
+            if ca == cb or cb == cc or ca == cc:
+                continue
+            ukey, sgn = _canon_tri(ca, cb, cc)
+            net_count[ukey] = net_count.get(ukey, 0) + sgn
+            raw_mapped.append((ca, cb, cc, ukey, sgn))
+
+        emitted: set[tuple[int, int, int]] = set()
+        remap = [-1] * n_cells
+        out_verts: list[Vec] = []
+        out_tris: list[tuple[int, int, int]] = []
+        for ca, cb, cc, ukey, sgn in raw_mapped:
+            net = net_count.get(ukey, 0)
+            if net == 0 or (net > 0 and sgn < 0) or (net < 0 and sgn > 0) or ukey in emitted:
+                continue
+            pa, pb, pc = c_verts[ca], c_verts[cb], c_verts[cc]
+            ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
+            vx, vy, vz = pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]
+            nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+            if nx * nx + ny * ny + nz * nz <= 1e-24:
+                continue
+            emitted.add(ukey)
+            na = remap[ca]
+            if na < 0:
+                na = len(out_verts)
+                remap[ca] = na
+                out_verts.append(pa)
+            nb = remap[cb]
+            if nb < 0:
+                nb = len(out_verts)
+                remap[cb] = nb
+                out_verts.append(pb)
+            nc = remap[cc]
+            if nc < 0:
+                nc = len(out_verts)
+                remap[cc] = nc
+                out_verts.append(pc)
+            out_tris.append((na, nb, nc))
+
+        if len(out_tris) < 4:
+            return best if best is not None else (verts, tris)
+        best = (out_verts, out_tris)
+        if len(out_tris) <= max_tris or len(out_tris) < 1000:
+            return best
+        step *= 1.35
+
+    return best if best is not None else (verts, tris)
 
 
 def _num(x) -> bool:
@@ -237,10 +421,13 @@ def _prune_cache(cache_dir: Path, used: set[str]) -> None:
         f.unlink(missing_ok=True)
 
 
-def _probe_link(py, run, probe: Path, args_path: Path, out_path: Path, build_dir: Path, tick, platform):
+def _probe_link(py, run, probe: Path, args_path: Path, out_path: Path, build_dir: Path, tick, platform, omp_threads: str | None = None):
     """跑一次探针。返回 (结果 dict, None) 或 (None, 失败原因)。"""
     out_path.unlink(missing_ok=True)
-    env = {**os.environ, "OMP_NUM_THREADS": OMP_THREADS} if OMP_THREADS is not None else None
+    eff_omp = OMP_THREADS if omp_threads is None and OMP_THREADS is not None else omp_threads
+    if OMP_THREADS is None:
+        eff_omp = None
+    env = {**os.environ, "OMP_NUM_THREADS": eff_omp} if eff_omp is not None else None
     try:
         r = run([*py, str(probe), str(args_path), str(out_path)], cwd=build_dir, timeout=TIMEOUT_S, tick=tick, platform=platform, env=env)
     except subprocess.TimeoutExpired:
@@ -257,12 +444,27 @@ def _probe_link(py, run, probe: Path, args_path: Path, out_path: Path, build_dir
     return (res, None) if _valid(res) else (None, "子进程正常退出，却没有写出可用的结果")
 
 
+def _effective_workers(ordered: list[_Job]) -> int:
+    if not ordered:
+        return 1
+    if WORKERS != 2:
+        return max(1, min(WORKERS, len(ordered)))
+    if len(ordered) >= 4 or sum(j.tris for j in ordered) >= 1000:
+        return max(1, min(MAX_WORKERS, len(ordered)))
+    return max(1, min(WORKERS, len(ordered)))
+
+
 def _run_jobs(jobs: list[_Job], py, run, probe: Path, build_dir: Path,
               tick, starting, total_links: int, platform: str | None) -> tuple[dict[int, tuple[dict | None, str | None, str | None, float]], float]:
     """按面数降序并行跑未命中缓存的 link；starting/tick 经同一把锁串行调用，每个 job 结束必清理临时文件。"""
     if not jobs:
         return {}, 0.0
     cb_lock = threading.Lock()
+    ordered = sorted(jobs, key=lambda job: (-job.tris, job.index))
+    n_workers = _effective_workers(ordered)
+    omp_per_worker = OMP_THREADS
+    if omp_per_worker is not None and n_workers > 2 and omp_per_worker.isdigit():
+        omp_per_worker = str(max(1, min(2, int(omp_per_worker))))
 
     def safe_tick() -> None:
         with cb_lock:
@@ -275,7 +477,7 @@ def _run_jobs(jobs: list[_Job], py, run, probe: Path, build_dir: Path,
                     starting(job.index, total_links, job.link)      # 缓存里没有：真的要起子进程了
             t0, hint = time.monotonic(), None
             res, reason = _probe_link(py, run, probe, job.args_path, job.out_path, build_dir,
-                                      safe_tick if tick is not None else None, platform)
+                                      safe_tick if tick is not None else None, platform, omp_per_worker)
         finally:
             job.obj.unlink(missing_ok=True)
             job.args_path.unlink(missing_ok=True)
@@ -288,9 +490,8 @@ def _run_jobs(jobs: list[_Job], py, run, probe: Path, build_dir: Path,
                 reason, hint = "分出的块都是体积小于 1 mm³ 的薄片", HINT_SLIVER
         return res, reason, hint, seconds
 
-    ordered = sorted(jobs, key=lambda job: (-job.tris, job.index))
     batch_t0 = time.monotonic()
-    with ThreadPoolExecutor(max_workers=max(1, min(WORKERS, len(ordered)))) as pool:
+    with ThreadPoolExecutor(max_workers=n_workers) as pool:
         futs = [(job.index, pool.submit(work, job)) for job in ordered]
         results = {idx: fut.result() for idx, fut in futs}
     return results, time.monotonic() - batch_t0
@@ -340,6 +541,7 @@ def decompose(model: RobotModel, output_dir: Path, cache_dir: Path, build_dir: P
             if reason is not None:
                 prepared.append(("err", k, link, None, reason))
                 continue
+            verts, tris = coarsen_for_collision(verts, tris)
             obj = build_dir / f"coacd_{k}_{link}.obj"
             staged.append(obj)
             write_obj(obj, verts, tris)

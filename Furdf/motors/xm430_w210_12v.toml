@@ -1,0 +1,6 @@
+# Dynamixel XM430-W210-T/R（212.6:1），12.0 V
+name = "xm430_w210_12v"
+status = "verified"
+effort = 3.0           # 堵转，12.0 V
+velocity_deg_s = 462   # 空载 77 rpm，12.0 V
+source = "ROBOTIS e-Manual XM430-W210-T/R 的 Specifications 表（2026-12-25 查看），https://emanual.robotis.com/docs/en/dxl/x/xm430-w210/"

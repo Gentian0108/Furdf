@@ -13,10 +13,10 @@
   sensors/*.toml         本地传感器条目（可选）
   motors/*.toml          本地电机条目（可选）
   structure.txt  prompt.md  furdf_format.md  config_template.toml    填写材料
-  fusion_draft.toml                                                  预填配置草稿（设计里已有 Fusion 关节或刚性组时生成）
+  fusion_draft.toml  step_draft.toml                                 预填草稿（Fusion 含关节或 `import-step` 时生成；`step_draft.toml` 不自动选中）
   rerun.command  rerun.bat                                          重跑入口
   cache/                 结构清单、网格缓存、构建中间文件，不用手动改
-  <机器人名>.urdf  meshes/  <机器人名>_preview.blend  report.md  report.json  renders/    成品
+  <机器人名>.urdf  meshes/  <机器人名>_preview.html  <机器人名>_preview.blend  report.md  report.json  renders/    成品
   <机器人名>.xml  scene.xml                                         成品：MuJoCo 模型（要装 CoACD，见「在 MuJoCo 里打开」）
 ```
 
@@ -36,7 +36,7 @@
 
 ## 命令一览
 
-在工作文件夹里运行。Mac 双击或用终端运行 `rerun.command`，Windows 用 `rerun.bat`，后面接子命令；不接子命令就是 `build`。Linux 没有双击文件，直接敲命令（`<工具文件夹>` 见 `cache/rerun.json` 里的 `tool_dir`）：
+在工作文件夹里运行。Mac 双击或用终端运行 `rerun.command`，Windows 用 `rerun.bat`，后面接子命令；不接子命令就是 `build`。在仓库根目录无需设置 `PYTHONPATH` 也能直接运行零安装入口 `./furdf-cli <子命令>`（Windows 用 `furdf.bat <子命令>`）或 `python3 Furdf <子命令>`（把 `Furdf` 文件夹单独拷走后同样可用 `python3 <工具文件夹> <子命令>`）。Linux 没有双击文件，也可直接敲命令（`<工具文件夹>` 见 `cache/rerun.json` 里的 `tool_dir`）：
 
 ```
 blender -b --factory-startup -P <工具文件夹>/blender_main.py -- check --work <工作文件夹>
@@ -52,6 +52,8 @@ blender -b --factory-startup -P <工具文件夹>/blender_main.py -- check --wor
 | `calib-add` | 往标定文件末尾追加一条 | `--frame`、`--relative-to`、`--xyz-mm` 或 `--xyz-m`、`--rpy-deg` 或 `--rpy-rad`、`--joint`、`--source` |
 | `selftest` | 检查 Blender 环境能不能跑完整流程 | 无 |
 | `materials` | 用已有的 `cache/structure.json` 重新生成填写材料（含可选的 `fusion_draft.toml`） | `--work`、`--config` |
+| `pull` | 经 Fusion 官方内置本地 MCP 后台静默拉取填写材料与原始网格（零弹窗） | `--work`、`--config`、`--materials-only`、`--force`、`--url` |
+| `import-step` | 免 Fusion 直接导入 `.step` / `.stp` 装配体，生成填写材料、原始网格缓存与重跑脚本 | `装配体.step`、`--work`、`--mesh-max-dev-mm`、`--force` |
 
 例子：
 
@@ -59,12 +61,24 @@ blender -b --factory-startup -P <工具文件夹>/blender_main.py -- check --wor
 rerun.command check
 rerun.command build --force
 rerun.command materials --work .
+./rerun.command pull
+./furdf-cli import-step robot.step --work . --mesh-max-dev-mm 0.1
+python3 Furdf check --work .
+PYTHONPATH=<工具文件夹> python3 -m furdf.core.cli import-step robot.step --work . --mesh-max-dev-mm 0.1
 rerun.command selftest
 rerun.bat check
 rerun.bat compare reference.urdf --mode frames
 ```
 
-找配置的顺序：`--config` → `cache/rerun.json` 里记的正式配置 → 工作文件夹里唯一一个含 `[robot]` 表的正式 `.toml`（`calib.toml` 和 `config_template.toml` 不算；`fusion_draft.toml` 可与正式配置并存，仅在没有正式配置时才退回用它）。零个或多个正式配置都会报 E702。
+`pull` 后台免弹窗取图：先在 Fusion 里一次性打开 `偏好设置 → 常规 → API → Fusion MCP Server` 勾选启用内置本地 MCP 服务（默认地址 `http://127.0.0.1:27182/mcp`，可用环境变量 `FURDF_FUSION_MCP` 或 `--url` 覆盖），保持目标三维设计处于打开状态且没有未关闭的编辑命令弹窗，即可不弹任何 Fusion 对话框直接在后台拉取填写材料与原始网格（同时写入 `rerun.command` / `rerun.bat`）。空工作文件夹首次还没有重跑脚本时，可直接运行：
+
+```
+PYTHONPATH=<工具文件夹> python -m furdf.core.cli pull --work <工作文件夹> [--materials-only] [--force] [--url http://127.0.0.1:27182/mcp]
+```
+
+`import-step` 免 Fusion 直接导入 STEP：手头直接是 `.step` / `.stp` 装配体时，无需打开 Fusion，只要本机任一 Python 环境装有 `cadquery-ocp-novtk`（或 `cadquery-ocp`，也可用环境变量 `FURDF_STEP_PYTHON` 指定该 Python），运行 `PYTHONPATH=<工具文件夹> python3 -m furdf.core.cli import-step 装配体.step --work <工作文件夹>` 即可直接解析零件树、位姿、颜色、圆柱面/平面与几何惯量（自动统一换算为毫米；默认材料记为 `STEP 默认材料 (1.0 g/cm³)` 并在构建时触发 `W803` 提醒填写真实质量或 `total_mass_kg`），同时生成与 Fusion 导出一致的 `cache/meshes/`、`structure.txt`（含自动归纳的「识别到的疑似传动机构台账」与「电机型号匹配与近似变体提示」）、起步骨架 `step_draft.toml`（轴线与最大圆柱对齐时自动生成 `largest_cylinder` + `on_axis_at` 几何锚点并按由内向外推断串联父子链，含 `# TODO`，不被自动配置发现选中，复制细化为 `<机器人名>.toml`）、`prompt.md` 与 `rerun.command` / `rerun.bat`。
+
+找配置的顺序：`--config` → `cache/rerun.json` 里记的正式配置 → 工作文件夹里唯一一个含 `[robot]` 表的正式 `.toml`（`calib.toml`、`config_template.toml` 和 `step_draft.toml` 不算；`fusion_draft.toml` 可与正式配置并存，仅在没有正式配置时才退回用它）。零个或多个正式配置都会报 E702。
 
 `selftest` 第一次构建时会自动跑一次，通过后记在用户目录下，之后不再重复。
 
@@ -87,7 +101,7 @@ name = "base_link"
 parts = ["*"]
 ```
 
-`Furdf/spec/examples/` 里有五个能直接参考的完整例子：`arm_3dof.toml`（三级转动机械臂）、`gripper_mimic.toml`（带联动的夹爪）、`wheeled_base.toml`（带轮底盘）、`gantry_3axis.toml`（三轴滑台）、`drone_y_up.toml`（Y 轴朝上的无人机）。
+`Furdf/spec/examples/` 里有五个能直接参考的完整例子：`arm_3dof.toml`（三级转动机械臂）、`gripper_mimic.toml`（带联动的夹爪）、`wheeled_base.toml`（带轮底盘）、`gantry_3axis.toml`（三轴滑台）、`drone_y_up.toml`（Y 轴朝上的无人机）。双臂或四足等对称肢体可只写一侧再用 `[[mirror]]` 自动镜像展开（多块串联可由 1 条腿展开为 4 条腿），脚底触觉垫、腕部六维力或夹爪功能点位可写 `[[site]]`，详见 [format.md](format.md) 第 7、9 节。
 
 不想自己写时，见 README 的「三种填配置的办法」。
 
@@ -103,7 +117,7 @@ parts = ["*"]
 - 第 11 节「MuJoCo」：底座、执行器表、补了最小质量的 link、每个 link 的碰撞块数和胖度、加载检查的结果。
 - 第 12 节「提醒」：需要你知道但不算错的事。
 
-再打开 `renders/` 里的图：`overview.png` 等检查图始终按每个 link 一种颜色渲染，每种颜色应该正好是一起动的那些零件；若设计里带有零件外观色（默认 `visual_colors = "cad"`），还会多出一张保留真实 CAD 配色的 `appearance.png`，`.dae` 和 `<机器人名>_preview.blend` 也保留逐零件外观色（想一律按 link 上调色板色可在 `[robot]` 写 `visual_colors = "links"`）。最后打开 `<机器人名>_preview.blend` 拖动关节，对照每个活动关节上的 3D `+` 正向指示箭头（转动关节为橙金色右手定则圆弧箭头，滑动关节为青蓝色直箭头）确认正方向与限位无误。
+再打开 `renders/` 里的图：`overview.png` 等检查图始终按每个 link 一种颜色渲染，每种颜色应该正好是一起动的那些零件；若设计里带有零件外观色（默认 `visual_colors = "cad"`），还会多出一张保留真实 CAD 配色的 `appearance.png`，`.dae`、`<机器人名>_preview.html` 和 `<机器人名>_preview.blend` 也保留逐零件外观色（想一律按 link 上调色板色可在 `[robot]` 写 `visual_colors = "links"`）。最后直接在浏览器里双击打开 `<机器人名>_preview.html`（零安装离线单文件 3D 检查工作台，含地面朝向罗盘 `前方 +X` / `左 +Y` / `上 +Z`、单击 3D 模型点选任意 link 查看父关节 / 质量 / 外观面数 / 认领零件清单、一键复制当前滑块姿态为 `[[pose]]` TOML，并可切换真实外观 / 分块检查、碰撞体、质心与传感器 / `[[site]]` 标记及拖动关节滑块；也可在 Blender 打开 `<机器人名>_preview.blend`），对照每个活动关节上的 3D `+` 正向指示箭头（转动关节为橙金色右手定则圆弧箭头，滑动关节为青蓝色直箭头）确认正方向与限位无误。
 
 ## 标定
 
@@ -155,7 +169,7 @@ MuJoCo 文件默认每次构建都输出，但碰撞体要靠 CoACD（把凹的�
 pip install coacd
 ```
 
-装的是哪个 Python 要紧。从 macOS 上的 Fusion 启动时，Blender 看不到你终端里的 PATH，所以 conda、pyenv、venv 里的 Python 在那里找不到，尽管在终端里运行 `rerun.command` 找得到；这时把 coacd 装进 E904 点名的那个 Python（通常是 Homebrew 的 `/opt/homebrew/bin/python3`）。Furdf 依次找 Blender 自带的 Python、PATH 上的 `python3` 和 `python`，macOS 上再找 Homebrew 的 `/opt/homebrew/bin/python3`、`/usr/local/bin/python3`，Windows 上再找从 python.org 安装的（装的时候没勾「Add python.exe to PATH」也找得到），用第一个装了 `coacd` 的。不确定时先构建一次：没找到的话报告和屏幕上的 E904 会列出试过的 Python，并给一条点名其中一个的安装命令（Mac 自带的 `/usr/bin/python3` 排在最后，有别的就不点名它；Windows 上微软商店的占位程序不会列出来；`"<路径>" -m pip install coacd`，路径在你的家目录下时写成 `$HOME`，Windows 上是 `%USERPROFILE%` 且要在命令提示符里运行），照着敲就装在 Furdf 会去找的那个 Python 上。Homebrew 之类系统管着的 Python 会报 `externally-managed-environment`，那就在命令末尾加 `--break-system-packages`，或换一个自己装的 Python。
+装的是哪个 Python 要紧。从 macOS 上的 Fusion 启动时，Blender 看不到你终端里的 PATH，所以 conda、pyenv、venv 里的 Python 在那里找不到，尽管在终端里运行 `rerun.command` 找得到；这时把 coacd 装进 E904 点名的那个 Python（通常是 Homebrew 的 `/opt/homebrew/bin/python3`）。Furdf 先看显式环境变量 `FURDF_COACD_PYTHON`（找 `coacd`）与 `FURDF_MUJOCO_PYTHON`（找 `mujoco`），再依次找 Blender 自带的 Python、PATH 上的 `python3` 和 `python`，macOS 上再找 Homebrew 的 `/opt/homebrew/bin/python3`、`/usr/local/bin/python3`，Windows 上再找从 python.org 安装的（装的时候没勾「Add python.exe to PATH」也找得到），最后还会离线扫描本机 `uv` 缓存环境（`~/.cache/uv`、`~/Library/Caches/uv` 或 `%LOCALAPPDATA%\uv\cache`），用第一个装了目标模块的 Python。不确定时先构建一次：没找到的话报告和屏幕上的 E904 会列出试过的 Python，并给一条点名其中一个的安装命令（Mac 自带的 `/usr/bin/python3` 排在最后，有别的就不点名它；Windows 上微软商店的占位程序不会列出来；`"<路径>" -m pip install coacd`，路径在你的家目录下时写成 `$HOME`，Windows 上是 `%USERPROFILE%` 且要在命令提示符里运行），照着敲就装在 Furdf 会去找的那个 Python 上。Homebrew 之类系统管着的 Python 会报 `externally-managed-environment`，那就在命令末尾加 `--break-system-packages`，或换一个自己装的 Python。
 
 ### 没装 CoACD 会怎样
 
@@ -208,7 +222,7 @@ python -m mujoco.viewer --mjcf scene.xml
 - 测过的 MuJoCo 版本：4.2.0（Python 3.11 和 3.14）。最低要 3.1.0：Furdf 给位置执行器写的 `kv` 属性是 3.1.0 才有的。
 - 能动的关节默认带执行器，底座、执行器、`response_hz`、`coacd_threshold`、关节阻尼 `damping` 与静摩擦 `friction`、闭环铰接 `[[mujoco.connect]]` 怎么写见 [docs/format.md](format.md) 第 6、15 节；不想要这项输出就写 `[mujoco]` 的 `enabled = false`。
 - 并联或四杆等闭环机构：URDF 只能表达树，先断开回路里的一处关节，再在 `[mujoco]` 下写 `[[mujoco.connect]]`（指定 `body1`、`body2` 和球铰 `anchor`）在 MuJoCo 里闭合；闭环回路上的关节在零位读数（`qpos0`）下必须保持 CAD 装配姿态。
-- 相机与 IMU：库条目或 `[[sensor]]` 带 `fovy_deg` 时，MJCF 的 `<camera>` 自动写入垂直视场角 `fovy`；带 `imu = true`（如内置 `livox_*`、`realsense_d435i` 和 `orbbec_gemini_335*` 的 `imu` 附加坐标系，或手写 `imu = true`）时，自动在 `<sensor>` 下生成三轴加速度计、陀螺仪和四元数传感器。
+- 相机、IMU 与感应点（`[[site]]`）：库条目或 `[[sensor]]` 带 `fovy_deg` 时，MJCF 的 `<camera>` 自动写入垂直视场角 `fovy`；带 `imu = true`（如内置 `livox_*`、`realsense_d435i` 和 `orbbec_gemini_335*` 的 `imu` 附加坐标系，或手写 `imu = true`）时，自动在 `<sensor>` 下生成三轴加速度计、陀螺仪和四元数传感器；顶层 `[[site]]` 在父 body 上生成第 4 组球形 `<site>`，`kind = "touch"` 自动绑定 `<touch>` 触觉传感器，`kind = "force"` 自动绑定 `<force>` 与 `<torque>` 六维力/力矩传感器。
 - 预设姿态：需要站立、下蹲或收拢等关键帧时，在顶层写 `[[pose]]`（给 `name`、`joints = { 关节名 = 度或mm }`，可选 `default = true` 排到 keyframe 0；mimic 从动值与自由底座贴地高度自动推算）。
 - 默认的位置执行器能撑住关节带动的那些零件的自重（机械臂、云台）；腿式机器人站着时腿还要扛机身，默认值不够，要写 `kp`。`continuous` 关节用速度执行器，不算重力，偏心的会被自重带着慢慢转，要更有劲就写 `kv`。默认值也不知道真实电机多大力：写了 `effort` 或 `motor` 才会限制最大力，都不写的话目标离得越远推得越狠，可能压进别的东西里；要像真电机，在关节上写 `motor`（见下面「本地电机库」）；只想让关节更硬或更软，用 `[[mujoco.actuator]]` 写 `kp`。
 - 夹东西：MJCF 里的 `cone="elliptic" impratio="10"` 是给夹爪写的。MuJoCo 默认的摩擦算法会让夹住的东西慢慢滑出去：SO-101（`sts3215_12v`）夹一个边长 20 mm 的方块 10 秒，量方块相对夹爪移动了多少：这样写，10 g、200 g、500 g 的分别约 1.8、0.7、1.9 mm；换回默认算法，10 g 的滑约 14 mm，200 g 的约 9 秒、500 g 的约 5 秒就滑脱掉下去。代价是有接触时仿真一般慢一成左右，轮子持续打滑时最多慢三分之一；几个零件一开始就深深嵌在一起时也更容易发散（报 W903，先按报告里的穿插表 W806 处理）。不夹东西、想用回默认的，在自己的场景里 include 后面写 `<option cone="pyramidal" impratio="1"/>`。
@@ -216,8 +230,15 @@ python -m mujoco.viewer --mjcf scene.xml
 - 装了 `mujoco` 的 Python 时，构建最后会真的加载 `scene.xml`：编译失败报 E902，附 MuJoCo 的原话；把网格的位置和 URDF 在 CAD 姿态下的位置对一遍（对不上报 E901）；再不给控制量仿真两次、每次 2.0 秒，一次从 CAD 姿态起，一次从加载状态（关节全 0，也就是 `python -m mujoco.viewer --mjcf scene.xml` 打开时的样子）起（若设了 `default = true` 的 `[[pose]]`，还会从 keyframe 0 再跑一次 2.0 秒）。任何一次出现 NaN、MuJoCo 自己的不稳定警告、body 速度大得离谱，或自由底座掉到地面以下，报 W903，消息里说明是哪次起跑。没装就跳过这项检查，报告里给一条提示 I901，列出试过的 Python。找 Python 的顺序同上（按真实路径去重；Mac 没装命令行工具时，`/usr/bin` 里的 python3 是个会弹安装窗口的桩，跳过它；Windows 上注册表里登记的也算）；点名的安装命令是 `"<路径>" -m pip install mujoco`，写法和 coacd 那条一样，优先点名已经装了 coacd 的那个 Python。
 - 凸分解的结果按网格内容缓存在工作文件夹的 `cache/coacd/` 里，网格和 `coacd_threshold` 都没变时再构建不会重新分解；SO-101（7 个零件）第一次约 1 分钟，之后用缓存几秒；大网格更久，请耐心等（终端里每个 link 开始分解时会打印一行「凸分解 <link>（第几个/共几个）…」）。升级了 `coacd` 会重算；升级 Furdf 小版本不再无故重算（只有缓存格式或参数含义变了才会重算）。缓存默认保留最近使用的 64 份，删掉 `cache/coacd/` 只是让下次重算，不会出错。
 - 看碰撞体分得好不好：读报告第 11 节的碰撞块表（体积小于 1 mm³ 的薄片丢掉后，碰撞块重新编号）。「胖度」是碰撞块体积之和 ÷ 网格体积，越接近 1 越贴合；块之间有重叠时重叠部分算两遍，所以会略偏高；超过 2.0 报 W901。网格不封闭时没有体积，胖度写「量不出」，不报错。例如 SO-101 的活动夹爪（jaw）在默认的 `coacd_threshold` 下分成 37 块，胖度 1.06；同一个网格整个包成一个凸包是 2.33，夹爪的缝就被填平了。块太粗或太多时调 `coacd_threshold`（整机在 `[mujoco]` 调，个别 link 可在对应 `[[link]]` 里单独写 `coacd_threshold`），越小块越多、越贴合。
-- 碰撞块是凸的，所以 MuJoCo 里的碰撞只是原网格的近似，凹处是用若干凸块拼出来的，仍会比原网格略粗。URDF 不受影响，它的碰撞网格仍是原网格。网格不是单个干净封闭实体的 link（多个零件拼成的一般都是），碰撞块还会整体向外胖出最长边的 0.5% 左右（150 mm 长的 link 约 0.8 mm），因为 CoACD 会先把网格重新包一层；单个封闭的零件（比如 SO-101 的活动夹爪）没有这个偏差。做很小间隙的配合或夹取时要留意。
+- 碰撞块是凸的，所以 MuJoCo 里的碰撞只是原网格的近似，凹处是用若干凸块拼出来的，仍会比原网格略粗。URDF 默认不受影响，它的碰撞网格仍是原网格（在 `[robot]` 设 `urdf_collision = "convex"` 时则共用这套凸块）。网格不是单个干净封闭实体的 link（多个零件拼成的一般都是），碰撞块还会整体向外胖出最长边的 0.5% 左右（150 mm 长的 link 约 0.8 mm），因为 CoACD 会先把网格重新包一层；单个封闭的零件（比如 SO-101 的活动夹爪）没有这个偏差。做很小间隙的配合或夹取时要留意。
 - 凸分解出错：某个 link 分解失败就报 E905，消息里点名是哪个 link 和原因；这时同样不写 MuJoCo 文件，其余输出照常。原因是超时或 CoACD 自己出错时，把 `[mujoco]`（或该 `[[link]]`）的 `coacd_threshold` 调大一些再试；原因是「读不了 meshes/<link>.dae」或「没有三角形」时，是这个 link 的网格有问题，先在 Fusion 里检查它的零件，再在 Fusion 里重新运行 Furdf，选「是（导出并构建）」；原因是「分出的块都是体积小于 1 mm³ 的薄片」时，这个 link 太小或太薄，不需要它碰撞的话，可以在该 `[[link]]` 写 `collision = false`，或把它的零件并进别的 link。
+
+### 全向底盘与麦轮（omni / mecanum）
+
+全向移动底盘在 URDF 里始终将每个驱动轮保持为干净的单关节整轮（不把周边几十个被动小滚子写进 URDF）。需要在 MuJoCo 里做横移、斜移与原地自转时，在 `[mujoco]` 下二选一（语法见 [docs/format.md](format.md) 第 15 节）：
+
+- **真实滚子接触 `[[mujoco.wheel]]`**：适用于 45° X 形 `omni` 轮或四角平行轴麦克纳姆轮（`mecanum`，麦轮），支持起伏地面、摩擦滑移与整车载荷耦合。指定 `links = [...]`（或单轮 `link = "..."`，可配合 `[[mirror]]` 由单轮自动展开）与 `kind = "omni" | "mecanum"`（可选 `rollers`、`radius_mm`、`roller_radius_mm`、`roller_angle_deg`）：MJCF 自动为每轮生成一圈自由转动的被动胶囊滚子并跳过该轮的 CoACD 凸分解（`kind = "mecanum"` 默认按底盘前左/后右 `+45°`、前右/后左 `-45°` 自动配好 X 形螺旋角，无论左右轮关节轴同向还是 `sense = "outward"` 均一致），`<机器人名>_preview.html` 碰撞层同步显示胶囊滚子。
+- **虚拟平面底盘 `base = "planar"`**：只调上层导航或云台/机械臂控制、无需仿真轮地接触时，在 `[mujoco]` 写 `base = "planar"`。根 body 直接由 `planar_x`、`planar_y`、`planar_yaw` 三个速度执行器驱动平面三自由度运动（可在 `[[mujoco.actuator]]` 覆写 `kv`），自动排除底盘与直连轮子对世界地面的碰撞，同时保留与场景中动态障碍物的碰撞。
 
 ### 弱电机的目标要慢慢给
 
@@ -251,7 +272,7 @@ CAD 里本来就叠在一起的两个零件，在 MuJoCo 里一加载就会互�
 
 ## 碰撞体
 
-默认每个有网格的 link 都带 `<collision>`，用的网格和显示是同一个（`collision = true` 或 `"mesh"`，按 `mesh_max_dev_mm` 减过面，默认 0.1 mm）；轮子、连杆等也可在对应 `[[link]]` 写 `collision = "cylinder"`、`"box"`、`"capsule"` 或 `"sphere"` 拟合成基础几何体（MuJoCo 里直接用原生几何体，省去该 link 的凸分解），装饰件或护罩写 `collision = false`。整机不要碰撞就在 `[robot]` 里写 `collision = false`，这时不做穿插检查，也不写 `<gazebo>` 块（`[gazebo]` 表被忽略），附加 XML 照旧贴进去。`[gazebo]` 的摩擦系数和 `extra_xml` 的写法见 [docs/format.md](format.md) 第 14 节。
+默认每个有网格的 link 都带 `<collision>`，用的网格和显示是同一个（`collision = true` 或 `"mesh"`，按 `mesh_max_dev_mm` 减过面，默认 0.1 mm）；下游规划器或仿真器希望 URDF 里也用轻量多凸块碰撞体时，可在 `[robot]` 写 `urdf_collision = "convex"`（默认 `"visual"`），使网格碰撞 link 在 `.urdf` 中输出多条指向 `meshes/collision/<link>.c<i>.stl` 的 `<collision>`（即使 `[mujoco]` 设了 `enabled = false` 或配了 `[[mujoco.wheel]]` 也会对这些 link 运行 CoACD，基础几何体碰撞则保持不变）。轮子、连杆等也可在对应 `[[link]]` 写 `collision = "cylinder"`、`"box"`、`"capsule"` 或 `"sphere"` 拟合成基础几何体（MuJoCo 里直接用原生几何体，省去该 link 的凸分解），装饰件或护罩写 `collision = false`。整机不要碰撞就在 `[robot]` 里写 `collision = false`，这时不做穿插检查，也不写 `<gazebo>` 块（`[gazebo]` 表被忽略），附加 XML 照旧贴进去。`[gazebo]` 的摩擦系数和 `extra_xml` 的写法见 [docs/format.md](format.md) 第 14 节。
 
 已知限制：
 

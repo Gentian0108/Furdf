@@ -3,9 +3,9 @@ import ast
 from pathlib import Path
 
 CORE_ORDER: tuple[str, ...] = (
-    "vec", "diag", "names", "structure", "schema", "kinds", "config", "model", "frames", "claim",
-    "sensor_lib", "motor_lib", "tree", "calib", "mass", "resolve", "meshfmt", "urdf", "mjcf", "mjcheck", "decomp", "meshplan", "fill", "report",
-    "launcher", "pipeline", "selftest", "cli",
+    "vec", "diag", "names", "structure", "schema", "kinds", "symmetry", "config", "model", "frames", "claim",
+    "sensor_lib", "motor_lib", "tree", "calib", "mass", "resolve", "meshfmt", "urdf", "mjcf_read", "mjcf", "mjcheck", "decomp", "meshplan", "web_preview_js", "web_preview_tpl", "web_preview", "motor_match", "mech_ledger", "draft_gen", "fill", "report_md", "report",
+    "launcher", "pipeline", "selftest", "fusion_mcp", "step_probe_src", "step_import", "cli",
 )
 
 

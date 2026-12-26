@@ -38,7 +38,7 @@ def test_context_paths(ctx, tmp_path):
 def test_order_skip_rerun(ctx, monkeypatch):
     log = []; io = {n: fake(n, log, ctx) for n in ("urdf", "plan", "model")}  # 登记顺序是乱的
     assert pipeline.run_pipeline(ctx) and log == ["plan", "model", "urdf"]
-    assert ctx.diags.codes() == ["I703"] * 9 and not (ctx.build_dir / "lock").exists()  # mesh、mjcf、preview、fk_check、render、overlap、hull、mujoco_check、report 没登记
+    assert ctx.diags.codes() == ["I703"] * 10 and not (ctx.build_dir / "lock").exists()  # 其余 10 步没登记
     assert sorted(stamps(ctx)) == ["model", "plan", "urdf"] and len(stamps(ctx)["plan"]["inputs"]) == 40
     log.clear(); assert pipeline.run_pipeline(ctx) and log == []  # 输入没变：全部跳过
     io["model"][0].write_text("2", encoding="utf-8")
@@ -219,11 +219,13 @@ def test_overlap_is_a_blender_step_before_report():
 def test_step_order_lists_match():
     from furdf.core import report
     assert report.STEP_ORDER == pipeline.STEP_ORDER
-    assert pipeline.STEP_ORDER == ("plan", "mesh", "model", "urdf", "preview", "fk_check", "render", "overlap", "decompose", "mjcf", "mujoco_check", "report")
-    assert pipeline.STEP_ORDER.index("decompose") + 1 == pipeline.STEP_ORDER.index("mjcf") < pipeline.STEP_ORDER.index("report")
-    assert "mjcf" not in pipeline.BLENDER_STEPS and report.FILE_STEP["mjcf.json"] == "mjcf" and report.FILE_STEP["decompose.json"] == "decompose"
+    assert pipeline.STEP_ORDER == ("plan", "mesh", "model", "urdf", "preview", "fk_check", "render", "overlap", "decompose", "mjcf", "web_preview", "mujoco_check", "report")
+    assert pipeline.STEP_ORDER.index("decompose") + 1 == pipeline.STEP_ORDER.index("mjcf") == pipeline.STEP_ORDER.index("web_preview") - 1 < pipeline.STEP_ORDER.index("report")
+    assert "mjcf" not in pipeline.BLENDER_STEPS and "web_preview" not in pipeline.BLENDER_STEPS
+    assert report.FILE_STEP["mjcf.json"] == "mjcf" and report.FILE_STEP["decompose.json"] == "decompose"
     pipeline.reset(); pipeline.register_core_steps()
     assert "mjcf" in pipeline.registered() and pipeline.registered()["mjcf"].outputs is not None
+    assert "web_preview" in pipeline.registered() and pipeline.registered()["web_preview"].outputs is not None
     assert "decompose" in pipeline.registered() and pipeline.registered()["decompose"].outputs is not None
     pipeline.reset()
 

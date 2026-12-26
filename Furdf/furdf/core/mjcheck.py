@@ -284,13 +284,33 @@ def candidates(which=shutil.which, platform: str | None = None, xcode=_xcode_ok,
     return out
 
 
-def find_python(which=shutil.which, run=_run_polled, platform: str | None = None, xcode=_xcode_ok, exists=os.path.exists, tick=None,
-                tried: list[str] | None = None, module: str = "mujoco", registered=_registered_pythons) -> list[str] | None:
-    """依次试 candidates() 里的 Python，能 `import <module>`（默认 mujoco，凸分解找 coacd）的第一个返回。试过的追加进 tried（找到了就到它为止）。
+_UV_PY_VERSIONS = ("3.11", "3.12", "3.13", "3.14", "3.10")
+
+
+def find_python(which=shutil.which, run=None, platform: str | None = None, xcode=_xcode_ok, exists=os.path.exists, tick=None,
+                tried: list[str] | None = None, module: str = "mujoco", registered=_registered_pythons,
+                env: dict | None = None) -> list[str] | None:
+    """依次试 FURDF_<MODULE>_PYTHON、candidates() 里的 Python、以及本机离线 uv 缓存环境，能 `import <module>`（默认 mujoco，凸分解找 coacd）的第一个返回。
+    试过的 Python 追加进 tried（找到了就到它为止；失败的 uv 命令不进 tried）。
     微软商店的占位程序不进 tried：它不是 Python，安装提示不能点名它。真的 Python 没装这个包时退出码是 1，占位程序是别的数或者起不来。
     不加 -I / -s：用户 `pip install --user mujoco` 装的也要找得到。"""
+    if run is None:
+        run = _run_polled
     platform = platform or sys.platform
+    raw_cfg = ((os.environ if env is None else env).get(f"FURDF_{module.upper()}_PYTHON") or "").strip()
+    cfg = os.path.expanduser(raw_cfg) if raw_cfg else ""
+    if cfg:
+        if tried is not None:
+            tried.append(cfg)
+        try:
+            code = run([cfg, "-c", f"import {module}"], timeout=FIND_TIMEOUT_S, tick=tick, platform=platform).returncode
+        except (OSError, subprocess.SubprocessError):
+            code = None
+        if code == 0:
+            return [cfg]
     for exe in candidates(which, platform, xcode, exists, registered):
+        if cfg and exe == cfg:
+            continue
         if tried is not None:
             tried.append(exe)
         try:
@@ -301,6 +321,16 @@ def find_python(which=shutil.which, run=_run_polled, platform: str | None = None
             return [exe]
         if tried is not None and platform == "win32" and code != 1 and _store_alias(exe):
             tried.pop()
+    uv_bin = which("uv")
+    if uv_bin:
+        for py_ver in _UV_PY_VERSIONS:
+            cmd = [uv_bin, "run", "--offline", "--no-project", "--python", py_ver, "--with", module, "python"]
+            try:
+                code = run([*cmd, "-c", f"import {module}"], timeout=FIND_TIMEOUT_S, tick=tick, platform=platform).returncode
+            except (OSError, subprocess.SubprocessError):
+                code = None
+            if code == 0:
+                return cmd
     return None
 
 
@@ -431,9 +461,10 @@ def run_check(model: RobotModel, output_dir: Path, build_dir: Path, diags: Diagn
         data = _result("skipped", None, tried=tried, prefer=prefer)
     else:
         boxes = mjcf.link_boxes(model, output_dir)
-        free = mjcf.base_kind(model)[0] == "free"
+        free = mjcf.base_kind(model)[0] in ("free", "planar")
         qpos = _cad_values(model)
-        ctrl = {r["joint"]: 0.0 if r["kind"] == "velocity" else qpos[r["joint"]] for r in mjcf.actuator_table(model, Diagnostics())}
+        ctrl = {r["joint"]: 0.0 if r["kind"] == "velocity" else qpos.get(r["joint"], 0.0)
+                for r in mjcf.actuator_table(model, Diagnostics())}
         default_pose = next((p.name for p in model.plan.poses if p.default), None)
         args = {"scene": "scene.xml", "qpos": qpos, "ctrl": ctrl, "boxes": boxes, "seconds": SECONDS, "free_base": free,
                 "root": model.root, "floor_z": mjcf.floor_height_m(model, boxes)[0]}

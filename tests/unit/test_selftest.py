@@ -40,7 +40,7 @@ def test_selftest_outside_blender_runs_plan_only():
     assert r["python"] == ".".join(str(n) for n in sys.version_info[:3])
     assert r["steps"] == {"plan": "ok", "mesh": "skipped", "model": "skipped", "urdf": "skipped",
                           "preview": "skipped", "fk_check": "skipped", "render": "skipped", "overlap": "skipped", "decompose": "skipped",
-                          "mjcf": "skipped", "mujoco_check": "skipped", "report": "skipped"}
+                          "mjcf": "skipped", "web_preview": "skipped", "mujoco_check": "skipped", "report": "skipped"}
 
 
 def test_stamp_logic(tmp_path, monkeypatch):

@@ -1,11 +1,18 @@
 [project]
 name = "furdf"
-version = "0.8.3"
+version = "0.9.8"
 description = "Turn a robot assembly in Autodesk Fusion into a URDF and a MuJoCo model, driven by a TOML config"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
+
+[project.scripts]
+furdf = "furdf.core.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["Furdf"]
+include = ["furdf*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -398,7 +398,7 @@ def test_step_without_mujoco_builds_and_writes_i901(tmp_path, fake_coacd):
     data = json.loads((tmp_path / "cache" / "build" / "mujoco_check.json").read_text(encoding="utf-8"))
     assert data["status"] == "skipped"
     assert next(tmp_path.glob("*.xml")).is_file() and (tmp_path / "scene.xml").is_file()      # 其余输出都在
-    assert pipeline.STEP_ORDER.index("mujoco_check") == pipeline.STEP_ORDER.index("mjcf") + 1
+    assert pipeline.STEP_ORDER.index("mjcf") < pipeline.STEP_ORDER.index("web_preview") < pipeline.STEP_ORDER.index("mujoco_check")
 
 
 def test_python_choice_enters_fingerprint(tmp_path, monkeypatch, fake_coacd):

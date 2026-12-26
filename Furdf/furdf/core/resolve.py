@@ -10,7 +10,8 @@ from dataclasses import dataclass, field
 from . import frames, mass, vec
 from .calib import apply_calib, entry_from_json, entry_to_json
 from .claim import Finder, claim, claimed_bbox
-from .config import FOOTPRINT_JOINT, FOOTPRINT_LINK, PRIMITIVE_SHAPES, CalibEntry, Config, JointCfg, SensorCfg, sensor_joint_name
+from .config import (FOOTPRINT_JOINT, FOOTPRINT_LINK, PLANAR_JOINTS, PRIMITIVE_SHAPES, CalibEntry, Config, JointCfg, SensorCfg, SiteCfg,
+                     sensor_joint_name, site_joint_name)
 from .diag import Diagnostics
 from .kinds.anchors import resolve_anchor
 from .kinds.directions import has_explicit_sign, resolve_axis_line, resolve_direction
@@ -142,9 +143,16 @@ def _list_edges(config: Config, sens: _Sensors, diags: Diagnostics) -> tuple[lis
     joint_owner = {e.name.lower(): e.name for e in edges}
     for s in config.sensors:  # 后声明的传感器的关节名也要先登记，免得漏报
         joint_owner.setdefault(sensor_joint_name(s.name).lower(), sensor_joint_name(s.name))
+    for st in config.sites:
+        if isinstance(st.name, str) and st.name:
+            link_owner.setdefault(st.name.lower(), st.name)
+            joint_owner.setdefault(site_joint_name(st.name).lower(), site_joint_name(st.name))
     if config.base.footprint:
         link_owner.setdefault(FOOTPRINT_LINK.lower(), FOOTPRINT_LINK)
         joint_owner.setdefault(FOOTPRINT_JOINT.lower(), FOOTPRINT_JOINT)
+    if config.mujoco.enabled and config.mujoco.base == "planar":
+        for jn in PLANAR_JOINTS:
+            joint_owner.setdefault(jn.lower(), jn)
     for s in config.sensors:
         jname = sensor_joint_name(s.name)
         joint_owner.setdefault(jname.lower(), jname)
@@ -318,12 +326,20 @@ def _resolve_poses(config: Config, joint_models: Mapping[str, JointModel], all_k
     return out
 
 
-def _check_mujoco_overrides(overrides: dict[str, dict], joints: dict[str, JointModel], diags: Diagnostics) -> None:
+def _check_mujoco_overrides(overrides: dict[str, dict], joints: dict[str, JointModel], diags: Diagnostics,
+                            mujoco_base: str = "auto") -> None:
     """[[mujoco.actuator]] 的语义检查（语法部分在 config）：关节要存在、能配执行器、kp/kv 和关节类型相配。"""
+    planar_ok = mujoco_base == "planar"
     for name, ov in overrides.items():
         where, j = f"mujoco.actuator[{name}]", joints.get(name)
+        if planar_ok and name in PLANAR_JOINTS and j is None:
+            if "kp" in ov:
+                diags.error("E903", where, f"平面底盘虚拟关节 {name} 没有位置范围，不能写 kp",
+                            "平面底盘虚拟关节（planar_x / planar_y / planar_yaw）请配 kv（速度执行器）")
+            continue
         if j is None:
-            diags.error("E903", where, f"[[mujoco.actuator]] 引用了不存在的关节 {name}", "joint 要写 [[joint]] 里的名字", candidates=list(joints)[:10])
+            cands = list(PLANAR_JOINTS) + list(joints) if planar_ok else list(joints)
+            diags.error("E903", where, f"[[mujoco.actuator]] 引用了不存在的关节 {name}", "joint 要写 [[joint]] 里的名字", candidates=cands[:10])
         elif j.type == "fixed":
             diags.error("E903", where, f"关节 {name} 是 fixed，不能配执行器")
         elif j.mimic is not None:
@@ -379,6 +395,87 @@ def _resolve_mujoco_contacts_and_connects(config: Config, names: list[str], link
         where_map[len(resolved)] = w
         resolved.append({"body1": b1, "body2": b2, "anchor_mm": list(a1_mm)})
     return resolved, where_map
+
+
+def _resolve_mujoco_wheels(config: Config, all_link_names: Sequence[str], edges: Sequence[_Edge],
+                           link_models: Mapping[str, LinkModel], joint_models: Mapping[str, JointModel],
+                           diags: Diagnostics) -> list[dict]:
+    if not config.mujoco.wheels:
+        return []
+    known = set(all_link_names)
+    cands_pool = [n for n in all_link_names if n != FOOTPRINT_LINK]
+    edge_by_child: dict[str, tuple[str, str]] = {}
+    for e in edges:
+        jtype = e.joint.type if e.joint is not None else "fixed"
+        edge_by_child[e.child] = (e.name, jtype)
+    for st in config.sites:
+        if isinstance(st.name, str) and st.name:
+            edge_by_child.setdefault(st.name, (site_joint_name(st.name), "fixed"))
+
+    valid: list[tuple[dict, str, LinkModel]] = []
+    for i, w in enumerate(config.mujoco.wheels):
+        where = w.get("where") or f"mujoco.wheel[{i}]"
+        lk = w.get("link", "")
+        if lk == FOOTPRINT_LINK:
+            diags.error("E111", where, f"[[mujoco.wheel]] 不能写 {FOOTPRINT_LINK}：它是自动生成的地面投影坐标系，不是旋转轮子刚体",
+                        "请改写由 continuous 或 revolute 转动关节驱动的轮子 link")
+            continue
+        if lk not in known:
+            diags.error("E404", where, f"[[mujoco.wheel]] 引用了不存在的 link：{lk}", "检查拼写",
+                        candidates=similar(lk, cands_pool) or cands_pool[:10])
+            continue
+        parent_info = edge_by_child.get(lk)
+        if parent_info is None:
+            diags.error("E111", where, f"[[mujoco.wheel]] 指定的 {lk} 是根 link，没有父转动关节；[[mujoco.wheel]] 必须指向转动的轮子 link",
+                        "请把 link 改成由 continuous 或 revolute 关节驱动的轮子子 link")
+            continue
+        jname, jtype = parent_info
+        if jtype not in ("continuous", "revolute"):
+            diags.error("E111", where, f"[[mujoco.wheel]] 指定的 {lk} 由 {jtype} 关节 {jname} 连接，不是转动的轮子 link",
+                        "[[mujoco.wheel]] 只能配在 continuous 或 revolute 转动关节的 child link 上")
+            continue
+        lm = link_models.get(lk)
+        jm = joint_models.get(jname)
+        if lm is None or jm is None:
+            continue
+        valid.append((w, jm.name, lm))
+
+    if not valid:
+        return []
+
+    front = vec.norm(config.robot.front)
+    up = vec.norm(config.robot.up)
+    left = vec.norm(vec.cross(up, front))
+    coords = [(vec.dot(lm.cad_frame.origin, front), vec.dot(lm.cad_frame.origin, left)) for _, _, lm in valid]
+    if len(valid) >= 2:
+        f_c = sum(f for f, _ in coords) / len(valid)
+        l_c = sum(l for _, l in coords) / len(valid)
+    else:
+        base_lm = link_models.get(config.base.link)
+        base_origin = base_lm.cad_frame.origin if base_lm is not None else (0.0, 0.0, 0.0)
+        f_c = vec.dot(base_origin, front)
+        l_c = vec.dot(base_origin, left)
+
+    resolved: list[dict] = []
+    for (w, jname, _lm), (f_i, l_i) in zip(valid, coords):
+        if w.get("roller_angle_deg") is not None:
+            angle_deg = float(w["roller_angle_deg"])
+        elif w["kind"] == "omni":
+            angle_deg = 0.0
+        else:
+            df = f_i - f_c
+            dl = l_i - l_c
+            angle_deg = -45.0 if (df * dl) < 0.0 else 45.0
+        resolved.append({
+            "link": w["link"],
+            "joint": jname,
+            "kind": w["kind"],
+            "rollers": int(w["rollers"]),
+            "radius_mm": None if w.get("radius_mm") is None else float(w["radius_mm"]),
+            "roller_radius_mm": None if w.get("roller_radius_mm") is None else float(w["roller_radius_mm"]),
+            "roller_angle_deg": angle_deg,
+        })
+    return resolved
 
 
 def _check_connect_qpos0(connects: Sequence[dict], links_by_name: Mapping[str, LinkModel],
@@ -574,10 +671,42 @@ def _resolve_sensor(e: _Edge, P: Frame, finder: Finder, front: Vec, up: Vec, str
     fovy_deg = s.fovy_deg if s.fovy_deg is not None else entry_fovy
     entry_imu = bool(getattr(entry, "imu", False)) if entry is not None else False
     is_imu = s.imu if s.imu is not None else entry_imu
-    prim_axis, prim_points = _link_prim_fallback(structure, owner, s.name, F, "mesh") if part is not None else (None, ())
-    link = LinkModel(s.name, F, None, part is None, s.type, fovy_deg=fovy_deg, is_imu=is_imu,
-                     prim_axis=prim_axis, prim_points=prim_points)
+    prim_axis, prim_points = _link_prim_fallback(structure, owner, s.name, F, s.collision_shape) if part is not None else (None, ())
+    link = LinkModel(s.name, F, None, part is None, s.type, collision=s.collision, fovy_deg=fovy_deg, is_imu=is_imu,
+                     collision_shape=s.collision_shape, prim_axis=prim_axis, prim_points=prim_points,
+                     is_sensor=True, sensor_part=part.raw if part is not None else None)
     return JointModel(e.name, "fixed", s.parent, s.name, F.express_in(P), None, None, None, 0.0, False, {}), link, F
+
+
+def _resolve_site(st: SiteCfg, P: Frame, ctx: _Ctx, diags: Diagnostics) -> tuple[JointModel, LinkModel, Frame] | None:
+    if st.origin is None:
+        diags.error("E110", f"{st.where}.origin", "缺少必填的键 origin")
+        return None
+    origin = resolve_origin(st.origin, ctx, f"{st.where}.origin")
+    if origin is None:
+        return None
+    notes = {"origin": "config", "origin_anchor": _origin_anchor_text(st.origin, ctx)}
+    if st.axes is not None:
+        got: dict[str, Vec] = {}
+        for k, spec in st.axes.items():
+            if k == "keep":
+                continue
+            v = resolve_direction(spec, ctx, f"{st.where}.axes.{k}", None, origin)
+            if v is None:
+                return None
+            got[k] = v
+        built = frames.build_frame(origin, got, st.axes.get("keep"), f"{st.where}.axes", diags)
+        if built is None:
+            return None
+        F = built[0]
+    else:
+        F = Frame(origin, P.x, P.y, P.z)
+    F = frames.apply_offset(F, st.offset)
+    link = LinkModel(st.name, F, None, True, None, collision=False, collision_shape="none",
+                     site_kind=st.kind, site_radius_mm=st.radius_mm)
+    joint = JointModel(site_joint_name(st.name), "fixed", st.parent, st.name, F.express_in(P),
+                       None, None, None, 0.0, False, notes)
+    return joint, link, F
 
 
 def _forward(src: Diagnostics, diags: Diagnostics, codes: tuple[str, ...]) -> None:
@@ -677,6 +806,36 @@ def resolve_plan(config: Config, structure: Structure, library: dict[str, Sensor
     links = [link_models[n] for n in names if n in link_models]
     joints = [joint_models[e.name] for e in edges if e.name in joint_models]
 
+    real_set = set(names)
+    site_name_set = {st.name for st in config.sites if isinstance(st.name, str) and st.name}
+    for st in config.sites:
+        if st.parent == FOOTPRINT_LINK and FOOTPRINT_LINK not in real_set:
+            diags.error("E109", f"{st.where}.parent",
+                        f"感应点 {st.name} 的 parent 不能是 {FOOTPRINT_LINK}：它是自动生成的地面投影坐标系，没有实体",
+                        f"改写实际的刚体 link（如 {base.link}）", candidates=names[:10])
+            continue
+        if st.parent in site_name_set:
+            diags.error("E109", f"{st.where}.parent",
+                        f"感应点 {st.name} 的 parent 不能是另一个 [[site]]（{st.parent}）",
+                        "请直接挂在实际的刚体 link 上", candidates=names[:10])
+            continue
+        if not isinstance(st.parent, str) or st.parent not in real_set:
+            diags.error("E404", f"{st.where}.parent",
+                        f"感应点 {st.name} 的 parent 引用了不存在的 link：{st.parent}",
+                        "检查拼写", candidates=similar(st.parent or "", names) or names[:10])
+            continue
+        if st.parent in cad:
+            rs = _resolve_site(st, cad[st.parent], ctx, diags)
+            if rs is not None:
+                jm, lm, f = rs
+                cad[st.name] = f
+                link_models[st.name] = lm
+                joint_models[jm.name] = jm
+                links.append(lm)
+                joints.append(jm)
+        else:
+            _resolve_site(st, Frame.identity(), ctx, diags)
+
     spec = base.ground
     gt: set[tuple[int, int]] | None = set()
     if spec.kind in ("lowest_point", "lowest_of"):
@@ -689,12 +848,17 @@ def resolve_plan(config: Config, structure: Structure, library: dict[str, Sensor
             gt = leaves & set(cres.owner)
 
     _apply_motors(config, motors or {}, joint_models, diags)
-    _check_mujoco_overrides(config.mujoco.overrides, joint_models, diags)
+    _check_mujoco_overrides(config.mujoco.overrides, joint_models, diags, config.mujoco.base)
     known_joints = {e.name: (e.joint.type if e.joint is not None else "fixed") for e in edges}
+    for st in config.sites:
+        if isinstance(st.name, str) and st.name:
+            known_joints.setdefault(site_joint_name(st.name), "fixed")
     if config.base.footprint:
         known_joints.setdefault(FOOTPRINT_JOINT, "fixed")
     resolved_poses = _resolve_poses(config, joint_models, known_joints, diags)
     resolved_connects, connect_wheres = _resolve_mujoco_contacts_and_connects(config, names, link_models, ctx, diags)
+    all_wheel_link_names = list(names) + [st.name for st in config.sites if isinstance(st.name, str) and st.name and st.name not in real_set]
+    resolved_wheels = _resolve_mujoco_wheels(config, all_wheel_link_names, edges, link_models, joint_models, diags)
     inertials, mass_report = {}, {}
     if not diags.has_errors:
         inertials, mass_report = mass.compute(config, structure, cres.owner, links, library, finder, diags)
@@ -702,10 +866,11 @@ def resolve_plan(config: Config, structure: Structure, library: dict[str, Sensor
         return None
     mj_dict = dataclasses.asdict(config.mujoco)
     mj_dict["connects"] = resolved_connects
+    mj_dict["wheels"] = resolved_wheels
     plan = BuildPlan(config.robot.name, front, up, config.robot.mesh_max_dev_mm, config.robot.mesh_uri, base.link, base.footprint, spec,
                      links, joints, {n.name: [] for n in links}, cres.report, [], diags, [], sens.checks,
                      inertials=inertials, mass_report=mass_report, collision=config.robot.collision, gazebo=dict(config.gazebo), mujoco=mj_dict,
-                     visual_colors=config.robot.visual_colors, poses=resolved_poses)
+                     visual_colors=config.robot.visual_colors, poses=resolved_poses, urdf_collision=config.robot.urdf_collision)
     _calibrate(joints, base.link, [n.name for n in links], base.footprint, calib, diags, plan)
     _check_connect_qpos0(resolved_connects, link_models, joints, base.link, diags, connect_wheres)
     if diags.has_errors:

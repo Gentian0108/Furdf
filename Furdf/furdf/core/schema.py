@@ -30,6 +30,51 @@ class Key:
     doc: str = ""
 
 
+PLANAR_JOINTS = ("planar_x", "planar_y", "planar_yaw")
+WHEEL_KINDS = ("omni", "mecanum")
+URDF_COLLISIONS = ("visual", "convex")
+ROBOT_KEYS = (
+    Key("name", "str", required=True),
+    Key("output", "str", default="."),
+    Key("front", "str", required=True),
+    Key("up", "str", required=True),
+    Key("mesh_max_dev", "float", unit="length", default=0.1),
+    Key("mesh_uri", "str", default="relative"),
+    Key("include_hidden", "bool", default=False),
+    Key("unclaimed", "str", default="error"),
+    Key("blender", "str", default=""),
+    Key("calib", "str"),
+    Key("exclude", "patterns", default=()),
+    Key("total_mass", "float", unit="mass"),
+    Key("collision", "bool", default=True),
+    Key("extra_xml", "str"),
+    Key("visual_colors", "str", default="cad"),
+    Key("urdf_collision", "str", default="visual"),
+)
+MUJOCO_WHEEL_KEYS = (
+    Key("link", "str"),
+    Key("links", "strlist"),
+    Key("kind", "str", required=True),
+    Key("rollers", "int", default=12),
+    Key("radius", "float", unit="length"),
+    Key("roller_radius", "float", unit="length"),
+    Key("roller_angle", "float", unit="angle"),
+)
+SENSOR_KEYS = (
+    Key("name", "str", required=True),
+    Key("parent", "str", required=True),
+    Key("part", "pattern"),
+    Key("type", "str"),
+    Key("origin", "table"),
+    Key("axes", "table"),
+    Key("offset", "table"),
+    Key("extra_frames", "bool", default=True),
+    Key("fovy_deg", "float"),
+    Key("imu", "bool"),
+    Key("collision", "any", default=True),
+)
+
+
 class Kind:
     category: str = ""
     name: str = ""

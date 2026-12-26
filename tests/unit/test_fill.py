@@ -328,3 +328,35 @@ def test_write_materials_computes_candidates_and_format_once(tmp_path, monkeypat
     assert (tmp_path / "structure.txt").read_text(encoding="utf-8") == want_structure
     assert (tmp_path / "prompt.md").read_text(encoding="utf-8") == want_prompt
     assert (tmp_path / "furdf_format.md").read_text(encoding="utf-8") == want_format
+
+
+def test_structure_text_and_prompt_pack_include_mechanism_ledger_and_motor_hints(tmp_path):
+    b = SceneBuilder("mech_fill_check")
+    b.place(b.component("DM-J4310P-2EC 24V", [cyl(28, 38, axis="z")]), xyz=(0, 0, 20), index=1)
+    b.place(b.component("深沟球轴承 6804", [cyl(16, 7, axis="z")]), xyz=(0, 0, 50), index=1)
+    b.place(b.component("DM-J4310-48V", [cyl(26, 36, axis="y")]), xyz=(0, 80, 90), index=1)
+    b.place(b.component("供弹拨盘轮", [cyl(35, 14, axis="z")]), xyz=(-70, 0, 30), index=1)
+    s = b.build()
+
+    lib = load_library(TOOL / "sensors", None, Diagnostics())
+    motors = motor_lib.load_motors(TOOL / "motors", None, Diagnostics())
+    clues = fill.load_clues(TOOL)
+
+    # 5 参数旧签名兼容保留；传入 motors 后同时渲染传动机构台账与电机精确匹配/变体提示
+    plain_txt = fill.structure_text(s, None, None, clues, lib)
+    assert "## 识别到的疑似传动机构台账" in plain_txt
+    rich_txt = fill.structure_text(s, None, None, clues, lib, motors)
+    assert "## 识别到的疑似传动机构台账" in rich_txt
+    assert "## 电机型号匹配与近似变体提示" in rich_txt
+    assert '`motor = "dm_j4310p_24v"`' in rich_txt
+    assert "DM-J4310-48V" in rich_txt and "⚠️" in rich_txt
+
+    fill.write_materials(tmp_path, s, TOOL)
+    assert (tmp_path / "structure.txt").read_text(encoding="utf-8") == rich_txt
+    pack = (tmp_path / "prompt.md").read_text(encoding="utf-8")
+    assert "## 识别到的疑似传动机构台账" in pack and "## 电机型号匹配与近似变体提示" in pack
+    assert len(pack) <= fill.PROMPT_MAX_CHARS
+
+    # 极小预算回退时（TOO_BIG_NOTE）不夹带超长台账
+    tiny_pack = fill.prompt_pack(s, TOOL, lib, max_chars=1000, motors=motors)
+    assert fill.TOO_BIG_NOTE in tiny_pack and "## 识别到的疑似传动机构台账" not in tiny_pack

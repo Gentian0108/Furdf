@@ -293,7 +293,7 @@ def test_plan_carries_mujoco(tmp_path):
     s, text, _ = L.arm3()
     r, d = plan_of(tmp_path, s, text)
     assert r.plan.mujoco == {"enabled": True, "base": "auto", "actuators": "auto", "response_hz": 5.0, "coacd_threshold": 0.05,
-                             "overrides": {}, "exclude_contacts": [], "connects": []}
+                             "overrides": {}, "exclude_contacts": [], "connects": [], "wheels": []}
     r, d = plan_of(tmp_path, s, text + '\n[mujoco]\nbase = "free"\nresponse_hz = 3\n' + _act(("joint1", "kp = 7"))[len("\n[mujoco]\n"):])
     assert r.plan.mujoco["base"] == "free" and r.plan.mujoco["response_hz"] == 3.0 and r.plan.mujoco["overrides"] == {"joint1": {"kp": 7.0}}
 

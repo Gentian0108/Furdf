@@ -279,6 +279,85 @@ def _export_mode(r: _Run, design, cfg_path: Path | None, cfg) -> None:
         r.finish("lost", f"Blender 超过 30 秒没有更新进度，可能已经退出。日志：{log}{tail}")
 
 
+def pull_headless(work_dir: str | Path, *, mode: str = "export", config_path: str | Path | None = None,
+                  force_scan: bool = False) -> dict:
+    """后台静默取图入口：零弹窗、不启动 Blender、不改动也不保存用户的文档。"""
+    if mode not in ("export", "materials"):
+        raise ValueError(f"mode 必须是 'export' 或 'materials'，收到 {mode!r}")
+    app = adsk.core.Application.get()
+    design = adsk.fusion.Design.cast(app.activeProduct) if app is not None else None
+    document = app.activeDocument if app is not None else None
+    if design is None or document is None:
+        return {"ok": False, "outcome": "no_design", "error": "Fusion 当前没有打开的三维设计文档"}
+    work = Path(work_dir).expanduser().resolve()
+    work.mkdir(parents=True, exist_ok=True)
+    r = _Run(None, document, mode, work)
+    cfg = None
+    found = None
+    cfg_resolved = Path(config_path).expanduser().resolve() if config_path is not None else None
+    if cfg_resolved is not None:
+        diags = Diagnostics()
+        cfg = config.load_config(cfg_resolved, diags)
+        if cfg is None or diags.has_errors:
+            r.record("config_error")
+            return {"ok": False, "outcome": "config_error", "error": diags.format_text()}
+    else:
+        found = cli.find_config(None, str(work), Diagnostics())
+        if found is not None and found.is_file() and found.name != cli.DRAFT_TOML:
+            diags = Diagnostics()
+            loaded = config.load_config(found, diags)
+            if loaded is not None and not diags.has_errors:
+                cfg = loaded
+    data = _scan_or_reuse(r, force=(force_scan or mode == "materials"), write_materials=False)
+    if (r.rec["scanned"] or force_scan or mode == "materials" or not (work / "structure.txt").is_file()
+            or ((data.get("fusion_joints") or data.get("rigid_groups")) and not (work / cli.DRAFT_TOML).is_file())):
+        fill.write_materials(work, structure.loads(data), _tool_dir())
+    blender, _ = launcher.find_blender((cfg.robot.blender or None) if cfg else None)
+    rerun_cfg = cfg_resolved if cfg_resolved is not None else (found if found is not None and found.name != cli.DRAFT_TOML else None)
+    launcher.write_rerun_files(work, _tool_dir(), rerun_cfg, blender)
+    blender_str = str(blender) if blender is not None else None
+    if mode == "materials":
+        after = r.record("materials")
+        return {
+            "ok": True,
+            "outcome": "materials",
+            "document": document.name,
+            "work_dir": str(work),
+            "instances": r.rec["instances"],
+            "components": r.rec["components"],
+            "bodies": r.rec["bodies"],
+            "has_draft": (work / cli.DRAFT_TOML).is_file(),
+            "blender": blender_str,
+            "doc_modified_changed": after != r.before,
+        }
+    t0 = time.perf_counter()
+    try:
+        result = export.export_meshes(design, data, work / "cache" / "meshes", lambda _done, _n: True,
+                                      export.export_settings(cfg.robot.mesh_max_dev_mm if cfg else 0.1))
+    except export.PrecisionCheckFailed as e:
+        r.record("export_error")
+        return {"ok": False, "outcome": "export_error", "error": e.message}
+    r.rec["export_s"] = round(time.perf_counter() - t0, 2)
+    r.rec["export"] = result
+    after = r.record("exported")
+    return {
+        "ok": True,
+        "outcome": "exported",
+        "document": document.name,
+        "work_dir": str(work),
+        "instances": r.rec["instances"],
+        "components": r.rec["components"],
+        "bodies": r.rec["bodies"],
+        "exported": result["exported"],
+        "skipped": result["skipped"],
+        "hidden": len(result["hidden"]),
+        "failed": result["failed"],
+        "has_draft": (work / cli.DRAFT_TOML).is_file(),
+        "blender": blender_str,
+        "doc_modified_changed": after != r.before,
+    }
+
+
 def run(context) -> None:
     app = adsk.core.Application.get()
     ui = app.userInterface

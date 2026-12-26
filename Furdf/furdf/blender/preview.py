@@ -8,13 +8,19 @@ import numpy as np
 from mathutils import Euler, Matrix, Vector
 
 from furdf.blender import compat
-from furdf.core import kinds, meshfmt, schema, urdf  # noqa: F401  （kinds 只为登记关节类型）
+from furdf.core import kinds, meshfmt, model, schema, urdf  # noqa: F401  （kinds 只为登记关节类型）
+from furdf.core.diag import FurdfError
 from furdf.core.pipeline import BuildContext
 from furdf.core.vec import Vec
 
 _LOCK3 = (True, True, True)
 GUIDE_ROT_RGBA = (0.98, 0.55, 0.08, 1.0)
 GUIDE_TRANS_RGBA = (0.10, 0.72, 0.95, 1.0)
+SITE_GUIDE_RGBA = {
+    "touch": (0.15, 0.85, 0.45, 1.0),
+    "force": (0.95, 0.55, 0.15, 1.0),
+    "point": (0.95, 0.35, 0.65, 1.0),
+}
 DEFAULT_GUIDE_RADIUS = 0.045
 MIN_GUIDE_RADIUS = 0.035
 MAX_GUIDE_RADIUS = 0.12
@@ -130,7 +136,8 @@ def _find_dae(meshes_dir: Path, filename: str) -> Path:
     return p
 
 
-def build_scene(doc: urdf.UrdfDoc, meshes_dir: Path, progress=None) -> SceneInfo:
+def build_scene(doc: urdf.UrdfDoc, meshes_dir: Path, progress=None, *,
+                sites: dict[str, tuple[str, float]] | None = None) -> SceneInfo:
     """重置场景，按 URDF 建 link / 关节 / 网格物体。progress(done, total, message) 可省。网格读不了抛 ValueError / OSError。"""
     compat.reset_scene()
     sc = bpy.context.scene
@@ -139,7 +146,7 @@ def build_scene(doc: urdf.UrdfDoc, meshes_dir: Path, progress=None) -> SceneInfo
     coll = bpy.data.collections.new(doc.name or "robot")
     sc.collection.children.link(coll)
     info = SceneInfo()
-    by_child = {j.child: j for j in doc.joints}
+    meshed_links = {v.link for v in doc.visuals}
     n = len(doc.links)
 
     def new_empty(name, display, size):
@@ -150,7 +157,10 @@ def build_scene(doc: urdf.UrdfDoc, meshes_dir: Path, progress=None) -> SceneInfo
         return o
 
     for name in doc.links:
-        o = new_empty(name, "ARROWS", 0.06)
+        size = 0.06 if name in meshed_links else 0.04
+        if sites and name in sites:
+            size = min(0.04, max(sites[name][1] * 1.5, 0.015))
+        o = new_empty(name, "ARROWS", size)
         o.show_name, o.show_in_front = True, True
         _tag(o, "link", name)
         info.links[name] = o
@@ -223,6 +233,7 @@ def build_scene(doc: urdf.UrdfDoc, meshes_dir: Path, progress=None) -> SceneInfo
     sc["furdf_name"] = doc.name
     bpy.context.view_layer.update()
     _attach_joint_guides(coll, info)
+    _attach_site_guides(coll, info, sites)
     bpy.context.view_layer.update()
     return info
 
@@ -424,6 +435,80 @@ def _attach_joint_guides(coll, info: SceneInfo) -> None:
         guide.parent, guide.matrix_parent_inverse = joint_ob, Matrix.Identity(4)
 
 
+def _make_site_sphere_mesh(name: str, radius: float, segs: int = 16, rings: int = 8):
+    verts: list[tuple[float, float, float]] = [(0.0, 0.0, -radius)]
+    for k in range(1, rings):
+        phi = -0.5 * math.pi + math.pi * k / rings
+        rc, zs = radius * math.cos(phi), radius * math.sin(phi)
+        for i in range(segs):
+            th = 2.0 * math.pi * i / segs
+            verts.append((rc * math.cos(th), rc * math.sin(th), zs))
+    top_idx = len(verts)
+    verts.append((0.0, 0.0, radius))
+    tris: list[tuple[int, int, int]] = []
+    for i in range(segs):
+        j = (i + 1) % segs
+        tris.append((0, 1 + j, 1 + i))
+    for r_idx in range(rings - 2):
+        b0 = 1 + r_idx * segs
+        b1 = 1 + (r_idx + 1) * segs
+        for i in range(segs):
+            j = (i + 1) % segs
+            tris.append((b0 + i, b0 + j, b1 + j))
+            tris.append((b0 + i, b1 + j, b1 + i))
+    last_b = 1 + (rings - 2) * segs
+    for i in range(segs):
+        j = (i + 1) % segs
+        tris.append((top_idx, last_b + i, last_b + j))
+    return _raw_mesh(name, verts, tris)
+
+
+def _attach_site_guides(coll, info: SceneInfo, sites: dict[str, tuple[str, float]] | None) -> None:
+    if not sites:
+        return
+    mats: dict[str, object] = {}
+    meshes_by_key: dict[tuple[str, float], object] = {}
+    for name, (kind, radius_m) in sites.items():
+        link_ob = info.links.get(name)
+        if link_ob is None or radius_m <= 0.0:
+            continue
+        r_clean = round(float(radius_m), 6)
+        mkey = (kind, r_clean)
+        if mkey not in meshes_by_key:
+            if kind not in mats:
+                rgba = SITE_GUIDE_RGBA.get(kind, SITE_GUIDE_RGBA["point"])
+                mats[kind] = compat.new_material(f"furdf_site_{kind}", rgba)
+            me = _make_site_sphere_mesh(f"furdf_site_{kind}_{r_clean:g}", r_clean)
+            me.materials.append(mats[kind])
+            meshes_by_key[mkey] = me
+        guide = bpy.data.objects.new(f"{name}_site_guide", meshes_by_key[mkey])
+        coll.objects.link(guide)
+        _tag(guide, "site_guide", name, kind)
+        guide.rotation_mode = "XYZ"
+        guide.hide_render = True
+        guide.hide_select = True
+        guide.show_in_front = True
+        _lock(guide)
+        guide.parent, guide.matrix_parent_inverse = link_ob, Matrix.Identity(4)
+
+
+def _load_sites_from_model(ctx: BuildContext) -> dict[str, tuple[str, float]]:
+    model_path = ctx.build_dir / "model.json"
+    if not model_path.is_file():
+        return {}
+    try:
+        robot = model.load_model(model_path)
+    except (OSError, ValueError, FurdfError):
+        return {}
+    out: dict[str, tuple[str, float]] = {}
+    for k in robot.links:
+        if k.site_kind is None:
+            continue
+        r_mm = k.site_radius_mm if k.site_radius_mm is not None else (15.0 if k.site_kind == "touch" else 5.0)
+        out[k.name] = (k.site_kind, float(r_mm) * 0.001)
+    return out
+
+
 def _setup_view(info: SceneInfo) -> None:
     pts = _frame_points(info)
     if len(pts):
@@ -463,7 +548,7 @@ def ensure_scene(ctx: BuildContext) -> SceneInfo:
             info = scan_scene()
             if info.links:
                 return info
-    build_scene(urdf.read_urdf(paths["urdf"]), paths["meshes"])
+    build_scene(urdf.read_urdf(paths["urdf"]), paths["meshes"], sites=_load_sites_from_model(ctx))
     return scan_scene()
 
 
@@ -479,7 +564,7 @@ def run(ctx: BuildContext) -> None:
         return
     n = len(doc.links)
     try:
-        info = build_scene(doc, paths["meshes"], prog)
+        info = build_scene(doc, paths["meshes"], prog, sites=_load_sites_from_model(ctx))
     except (OSError, ValueError) as e:
         ctx.diags.error("E702", "", f"预览读不了网格：{e}", "先重跑 mesh 步骤")
         return

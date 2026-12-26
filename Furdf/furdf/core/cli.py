@@ -13,14 +13,15 @@ import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from pathlib import Path
 
-from . import calib, config, fill, launcher, model, pipeline, selftest, structure, urdf
+from . import calib, config, fill, fusion_mcp, launcher, model, pipeline, selftest, step_import, structure, urdf
 from .config import FOOTPRINT_LINK
 from .diag import Diagnostics, FurdfError
 
-SUBCOMMANDS = ("build", "check", "compare", "calib-add", "selftest", "materials")
-ALL_SUBCOMMANDS = ("build", "check", "compare", "calib-add", "selftest", "materials")
-EXCLUDED_TOML = ("calib.toml", "config_template.toml")
+SUBCOMMANDS = ("build", "check", "compare", "calib-add", "selftest", "materials", "pull", "import-step")
+ALL_SUBCOMMANDS = ("build", "check", "compare", "calib-add", "selftest", "materials", "pull", "import-step")
+EXCLUDED_TOML = ("calib.toml", "config_template.toml", fill.STEP_DRAFT_TOML)
 DRAFT_TOML = fill.DRAFT_TOML
+STEP_DRAFT_TOML = fill.STEP_DRAFT_TOML
 ACTIVE_STEP = {"revolute": 0.5, "continuous": 0.5, "prismatic": 0.05}  # compare frames 的第二个姿态：转动弧度、滑动米
 
 
@@ -55,7 +56,7 @@ def find_config(config_arg: str | None, work_arg: str | None, diags: Diagnostics
         recorded = None
     if isinstance(recorded, str) and recorded:
         p = work / Path(recorded).expanduser()
-        if p.is_file() and (p.name != DRAFT_TOML or p.parent.resolve() != work):
+        if p.is_file() and (p.name not in (DRAFT_TOML, STEP_DRAFT_TOML) or p.parent.resolve() != work):
             return p
     try:
         candidates = sorted(p for p in work.glob("*.toml") if p.is_file() and p.name not in EXCLUDED_TOML and _robot_table(p) is not None)
@@ -452,9 +453,71 @@ def _cmd_materials(argv: Sequence[str]) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- pull
+
+def _cmd_pull(argv: Sequence[str]) -> int:
+    p = argparse.ArgumentParser(prog="furdf pull", description="经 Fusion 官方本地 MCP 静默拉取填写材料与原始网格")
+    p.add_argument("--work", help="工作文件夹（默认当前目录；只给 --config 时默认取配置所在文件夹）")
+    p.add_argument("--config", help="配置文件路径")
+    p.add_argument("--materials-only", action="store_true", help="只拉取结构清单和填写材料，不导出网格")
+    p.add_argument("--force", action="store_true", help="忽略缓存，强制重新扫描 Fusion 设计")
+    p.add_argument("--url", help=f"Fusion 本地 MCP 地址（默认读 ${fusion_mcp.ENV_URL} 或 {fusion_mcp.DEFAULT_URL}）")
+    args = p.parse_args(argv)
+    cfg_path = Path(args.config).expanduser().resolve() if args.config else None
+    if args.work:
+        work = Path(args.work).expanduser().resolve()
+    elif cfg_path is not None:
+        work = cfg_path.parent
+    else:
+        work = Path(".").resolve()
+    mode = "materials" if args.materials_only else "export"
+    diags = Diagnostics()
+    res = fusion_mcp.pull_from_fusion(work, tool_dir(), diags, mode=mode, config_path=cfg_path,
+                                      force_scan=args.force, url=args.url)
+    if res is None or diags.has_errors:
+        return _finish(diags)
+    failed = res.get("failed") or []
+    if mode == "export" and failed:
+        bad_items = [f"{f.get('name', '?')}（{f.get('error', '?')}）" if isinstance(f, dict) else str(f) for f in failed]
+        diags.warn("W704", "", f"有 {len(failed)} 个实体导出网格失败，已跳过", "在 Fusion 里检查这些实体后再重跑 pull", bad_items)
+    print(f"设计：{res.get('document', '')}")
+    print(f"工作文件夹：{res.get('work_dir', work)}")
+    print(f"结构：{res.get('instances', 0)} 个实例、{res.get('components', 0)} 个组件、{res.get('bodies', 0)} 个实体")
+    if mode == "export":
+        print(f"网格：导出 {res.get('exported', 0)} 个、沿用 {res.get('skipped', 0)} 个、隐藏跳过 {res.get('hidden', 0)} 个")
+    print(f"草稿配置（{DRAFT_TOML}）：{'已生成' if res.get('has_draft') else '未生成'}")
+    return _finish(diags)
+
+
+# ---------------------------------------------------------------- import-step
+
+def _cmd_import_step(argv: Sequence[str]) -> int:
+    p = argparse.ArgumentParser(prog="furdf import-step", description="免 Fusion 直接导入 .step / .stp 装配体，生成缓存网格与填写材料")
+    p.add_argument("step_file", metavar="装配体.step", help="输入的 .step 或 .stp 文件路径")
+    p.add_argument("--work", help="工作文件夹（默认当前目录）")
+    p.add_argument("--mesh-max-dev-mm", type=float, default=0.1, help="网格减面总偏差上限 mm（默认 0.1）")
+    p.add_argument("--force", action="store_true", help="忽略缓存，强制重新解析 STEP 并导出网格")
+    args = p.parse_args(argv)
+    work = Path(args.work).expanduser().resolve() if args.work else Path(".").resolve()
+    diags = Diagnostics()
+    res = step_import.import_step(args.step_file, work, tool_dir(), diags,
+                                  mesh_max_dev_mm=args.mesh_max_dev_mm, force=args.force)
+    if res is None or diags.has_errors:
+        return _finish(diags)
+    print(f"设计：{res.get('document', '')}")
+    print(f"工作文件夹：{res.get('work_dir', work)}")
+    print(f"结构：{res.get('instances', 0)} 个实例、{res.get('components', 0)} 个组件、{res.get('bodies', 0)} 个实体")
+    exported = res.get("exported", 0)
+    print(f"网格：{'导出 ' + str(exported) + ' 个' if exported else '沿用已有缓存'}")
+    draft_path = work / STEP_DRAFT_TOML
+    if draft_path.is_file():
+        print(f"初始配置骨架（{STEP_DRAFT_TOML}）：已生成 {draft_path}（含 # TODO，请核对后复制或改名为 <机器人名>.toml 再运行 check / build）")
+    return _finish(diags)
+
+
 # ---------------------------------------------------------------- 分派
 
-_HANDLERS = {"build": _cmd_build, "check": _cmd_check, "compare": _cmd_compare, "calib-add": _cmd_calib_add, "selftest": _cmd_selftest, "materials": _cmd_materials}
+_HANDLERS = {"build": _cmd_build, "check": _cmd_check, "compare": _cmd_compare, "calib-add": _cmd_calib_add, "selftest": _cmd_selftest, "materials": _cmd_materials, "pull": _cmd_pull, "import-step": _cmd_import_step}
 
 
 def _safe_stdio() -> None:

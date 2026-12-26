@@ -10,7 +10,7 @@ from furdf.core import cli, config, pipeline
 from furdf.core.diag import Diagnostics
 from helpers.tools import REPO, tracked_files
 
-DOC_FILES = ("README.md", "README.en.md", "docs/usage.md", "docs/extending.md", "docs/format.md", "docs/prompt_trials.md", "skill/README.md", "skill/furdf/SKILL.md")
+DOC_FILES = ("README.md", "README.en.md", "docs/usage.md", "docs/extending.md", "docs/format.md", "docs/prompt_trials.md", "skill/README.md", "skill/furdf/SKILL.md", "skill/furdf-auto/SKILL.md")
 DOCS = [d for d in DOC_FILES if (REPO / d).is_file()]
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 CMD = re.compile(r"(?:rerun\.command|rerun\.bat|blender_main\.py[ \t]+--|furdf\.core\.cli)((?:[ \t]+[A-Za-z0-9_.,=/\-]+)*)")
@@ -132,7 +132,7 @@ def test_readme_has_the_agreed_sections_and_statements():
     for must in ("git clone", "脚本和附加模块", "Furdf/", "Windows 未实测", "fusion2urdf", "docs/usage.md", "docs/format.md", "skill/README.md"):
         assert must in text, must
     assert [m for m in ("structure.txt", "prompt.md", "SKILL.md") if m not in section(text, "## 三种填配置的办法")] == []
-    assert {sub for sub, _ in commands(text + read("docs/usage.md"))} == {"build", "check", "compare", "calib-add", "selftest", "materials"}
+    assert {sub for sub, _ in commands(text + read("docs/usage.md"))} == {"build", "check", "compare", "calib-add", "selftest", "materials", "pull", "import-step"}
 
 
 def test_readme_says_where_each_agent_looks_for_skills():

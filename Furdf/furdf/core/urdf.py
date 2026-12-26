@@ -6,7 +6,7 @@ import random
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 from xml.sax.saxutils import quoteattr
@@ -53,13 +53,21 @@ def file_uri(p: PurePath) -> str:
     return "file://" + s if s.startswith("/") else "file:///" + s
 
 
-def mesh_uri(model: RobotModel, link: str, output_dir: Path) -> str:
+def _asset_uri(model: RobotModel, rel_in_meshes: str, output_dir: Path) -> str:
     mode = model.plan.mesh_uri
     if mode == "relative":
-        return f"meshes/{link}.dae"
+        return f"meshes/{rel_in_meshes}"
     if mode == "file":
-        return file_uri(Path(output_dir).resolve() / "meshes" / f"{link}.dae")
-    return f"{mode.rstrip('/')}/{link}.dae"
+        return file_uri(Path(output_dir).resolve() / "meshes" / rel_in_meshes)
+    return f"{mode.rstrip('/')}/{rel_in_meshes}"
+
+
+def mesh_uri(model: RobotModel, link: str, output_dir: Path) -> str:
+    return _asset_uri(model, f"{link}.dae", output_dir)
+
+
+def piece_mesh_uri(model: RobotModel, link: str, index: int, output_dir: Path) -> str:
+    return _asset_uri(model, f"collision/{link}.c{index}.stl", output_dir)
 
 
 def _mesh_geometry(model: RobotModel, k: LinkModel, output_dir: Path) -> str:
@@ -382,8 +390,16 @@ def primitive_triangles_mm(prim: PrimitiveFit, n_seg: int = 24, n_hemi: int = 6)
     return verts, tris
 
 
-def _collision(model: RobotModel, k: LinkModel, output_dir: Path) -> str:
+def _collision(model: RobotModel, k: LinkModel, output_dir: Path, pieces: Mapping[str, int] | None = None) -> str:
     if k.collision_shape == "mesh":
+        n_pieces = pieces.get(k.name, 0) if pieces else 0
+        if getattr(model.plan, "urdf_collision", "visual") == "convex" and n_pieces > 0:
+            orig = _origin(Frame.identity().express_in(k.cad_frame))
+            return "".join(
+                f'    <collision name={quoteattr(f"{k.name}_collision_{i}")}>{orig}<geometry>'
+                f'<mesh filename={quoteattr(piece_mesh_uri(model, k.name, i, output_dir))} scale="1 1 1"/></geometry></collision>\n'
+                for i in range(n_pieces)
+            )
         return f'    <collision>{_mesh_geometry(model, k, output_dir)}</collision>\n'
     prim = fit_primitive(model, k, output_dir)
     if prim is None:
@@ -458,7 +474,8 @@ def _joint(j: JointModel, by_name: dict[str, JointModel]) -> str:
     return out + "  </joint>\n"
 
 
-def urdf_text(model: RobotModel, output_dir: Path) -> str:
+def urdf_text(model: RobotModel, output_dir: Path | None = None, *, pieces: Mapping[str, int] | None = None) -> str:
+    out_dir = Path(".") if output_dir is None else Path(output_dir)
     by_name = {j.name: j for j in model.joints}
     out = ('<?xml version="1.0" encoding="utf-8"?>\n'
            f'<!-- 由 Furdf {furdf.__version__} 生成。不要手改：改配置后重跑 -->\n'
@@ -467,9 +484,9 @@ def urdf_text(model: RobotModel, output_dir: Path) -> str:
         inertial = model.plan.inertials.get(k.name)
         has_mesh = bool(model.plan.meshes.get(k.name, []))
         if inertial is not None or has_mesh:
-            body = (_inertial(inertial) if inertial is not None else "") + (_visual(model, k, output_dir) if has_mesh else "")
+            body = (_inertial(inertial) if inertial is not None else "") + (_visual(model, k, out_dir) if has_mesh else "")
             if has_mesh and model.plan.collision and k.collision:
-                body += _collision(model, k, output_dir)
+                body += _collision(model, k, out_dir, pieces)
             out += f'  <link name={quoteattr(k.name)}>\n{body}  </link>\n'
         else:
             out += f'  <link name={quoteattr(k.name)}/>\n'
@@ -478,7 +495,7 @@ def urdf_text(model: RobotModel, output_dir: Path) -> str:
     if model.plan.collision:
         for k in model.links:
             if k.collision and model.plan.meshes.get(k.name, []):
-                if k.collision_shape == "mesh" or fit_primitive(model, k, output_dir) is not None:
+                if k.collision_shape == "mesh" or fit_primitive(model, k, out_dir) is not None:
                     out += _gazebo(k.name, model.plan.gazebo)
     if model.plan.extra_xml:
         lines = model.plan.extra_xml.splitlines()
@@ -490,11 +507,15 @@ def urdf_text(model: RobotModel, output_dir: Path) -> str:
     return out + "</robot>\n"
 
 
-def write_urdf(model: RobotModel, output_dir: Path) -> Path:
+def urdf_xml(model: RobotModel, output_dir: Path | None = None, *, pieces: Mapping[str, int] | None = None) -> str:
+    return urdf_text(model, output_dir, pieces=pieces)
+
+
+def write_urdf(model: RobotModel, output_dir: Path, *, pieces: Mapping[str, int] | None = None) -> Path:
     output_dir = Path(output_dir)
     (output_dir / "meshes").mkdir(parents=True, exist_ok=True)
     path = output_dir / f"{model.plan.robot}.urdf"
-    path.write_text(urdf_text(model, output_dir), encoding="utf-8")
+    path.write_text(urdf_text(model, output_dir, pieces=pieces), encoding="utf-8")
     return path
 
 
@@ -537,12 +558,30 @@ class UrdfInertial:
 
 
 @dataclass
+class UrdfCollision:
+    link: str
+    kind: str  # "mesh" | "box" | "cylinder" | "sphere"
+    name: str | None = None
+    filename: str = ""
+    xyz: Vec = (0.0, 0.0, 0.0)
+    rpy: Vec = (0.0, 0.0, 0.0)
+    scale: Vec = (1.0, 1.0, 1.0)
+
+
+@dataclass
 class UrdfDoc:
     name: str
     links: list[str]
     joints: list[UrdfJoint]
     visuals: list[UrdfVisual]
     inertials: dict[str, UrdfInertial] = field(default_factory=dict)
+    collisions: list[UrdfCollision] = field(default_factory=list)
+
+    def link_collisions(self, link: str) -> list[UrdfCollision]:
+        return [c for c in self.collisions if c.link == link]
+
+    def has_collision(self, link: str | None = None) -> bool:
+        return bool(self.collisions) if link is None else any(c.link == link for c in self.collisions)
 
 
 def _vec3(text: str | None, default: Vec) -> Vec:
@@ -613,7 +652,21 @@ def _doc(root: ET.Element) -> UrdfDoc:
         g = lambda k: float(tensor.get(k, "0"))  # noqa: E731
         inertials[name] = UrdfInertial(name, float(mass.get("value", "0")), xyz, rpy,
                                        (g("ixx"), g("iyy"), g("izz"), g("ixy"), g("iyz"), g("ixz")))
-    return UrdfDoc(root.get("name") or "", links, joints, visuals, inertials)
+    collisions: list[UrdfCollision] = []
+    for l in root.findall("link"):
+        lname = l.get("name") or ""
+        for c in l.findall("collision"):
+            geom = c.find("geometry")
+            if geom is None or len(geom) == 0:
+                continue
+            xyz, rpy = _xyz_rpy(c.find("origin"))
+            m = geom.find("mesh")
+            if m is not None:
+                collisions.append(UrdfCollision(lname, "mesh", c.get("name"), m.get("filename") or "",
+                                                xyz, rpy, _vec3(m.get("scale"), (1.0, 1.0, 1.0))))
+            else:
+                collisions.append(UrdfCollision(lname, geom[0].tag, c.get("name"), "", xyz, rpy))
+    return UrdfDoc(root.get("name") or "", links, joints, visuals, inertials, collisions)
 
 
 def _root_link(doc: UrdfDoc) -> str | None:
@@ -653,6 +706,11 @@ def _urdf_fk(doc: UrdfDoc, q: dict[str, float]) -> dict[str, Frame]:
         return fr
 
     return {n: pose(n) for n in doc.links}
+
+
+def urdf_fk(doc: UrdfDoc, q: dict[str, float] | None = None) -> dict[str, Frame]:
+    """每个 link（含 [[site]] 点位与传感器坐标系）在根 link 下的正运动学位姿（米）。"""
+    return _urdf_fk(doc, q or {})
 
 
 def _angle_between(a: Frame, b: Frame) -> float:

@@ -1,8 +1,10 @@
 """零件认领：按配置的规则把（实例，实体）分给各个 link，并提供单值 / 多值零件查找。纯标准库。"""
 from __future__ import annotations
 
+import json
 import math
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Sequence
 
@@ -17,6 +19,18 @@ from .vec import Vec
 NEAREST_LIMIT_MM = 50.0
 _TAIL = re.compile(r":(\d+|\*|\?)$")
 Leaf = tuple[int, int]
+
+
+def _clean_toml_str(s: str) -> str:
+    cleaned = "".join(ch for ch in s if unicodedata.category(ch) not in ("Cc", "Cf"))
+    return json.dumps(cleaned, ensure_ascii=False)
+
+
+def _toml_path_example(path_segs: Sequence[str], body_name: str | None = None) -> str:
+    segs = ", ".join(_clean_toml_str(seg) for seg in path_segs)
+    if body_name is not None:
+        return f"{{ path = [{segs}], body = {_clean_toml_str(body_name)} }}"
+    return f"{{ path = [{segs}] }}"
 
 
 @dataclass
@@ -101,7 +115,12 @@ class Finder:
             self.diags.error("E201", where, f"没有零件匹配「{pattern.raw}」", "检查名字拼写，路径写法要从顶层实例起逐段写全",
                              self._suggest([pattern]))
         else:
-            self.diags.error("E202", where, f"「{pattern.raw}」命中了 {len(hits)} 个零件，这里需要恰好 1 个", "写得更具体些，例如加上 :序号 或完整路径",
+            h0 = hits[0]
+            p0 = list(self.structure.instances[h0.instance].path)
+            b0 = None if h0.body is None else self.structure.component_of(h0.instance).bodies[h0.body].name
+            ex = _toml_path_example(p0, b0) if p0 else _toml_path_example(("父实例", "子实例"))
+            self.diags.error("E202", where, f"「{pattern.raw}」命中了 {len(hits)} 个零件，这里需要恰好 1 个",
+                             f"写得更具体些，例如加上 :序号 或完整路径 {ex}",
                              [self._describe(t) for t in hits])
         return None
 
@@ -224,8 +243,27 @@ def claim(structure: Structure, config: Config, sensor_targets: dict[str, Target
             ck = (last.target.instance, last.target.body, last.where)
             conflicts.setdefault(ck, (last, set()))[1].update(links)
     for last, links in conflicts.values():
-        diags.error("E203", last.where, f"{text_of(last.target)} 同时被 link {'、'.join(sorted(links))} 的规则认领，深度一样，分不出谁赢",
-                    "把其中一条写得更具体（深一层），或删掉一条", [f"{text_of(last.target)}（{'、'.join(sorted(links))}）"])
+        t = last.target
+        p = path_of(t)
+        comp = s.component_of(t.instance)
+        bname = comp.bodies[t.body].name if t.body is not None else None
+        if len(p) >= 2:
+            ex = _toml_path_example(p, bname)
+        elif len(p) == 1:
+            kids = [c for c in s.children(t.instance) if alive(Target(c, None))] or s.children(t.instance)
+            if t.body is None and kids:
+                ex = _toml_path_example(list(s.instances[kids[0]].path))
+            elif bname is not None or len(comp.bodies) > 1:
+                bodies = [b for b in comp.bodies if alive(Target(t.instance, b.index))] or list(comp.bodies)
+                chosen_body = bname if bname is not None else bodies[0].name
+                ex = f"{{ instance = {_clean_toml_str(p[0])}, body = {_clean_toml_str(chosen_body)} }}"
+            else:
+                ex = _toml_path_example(p)
+        else:
+            ex = _toml_path_example(("父实例", "子实例"))
+        diags.error("E203", last.where, f"{text_of(t)} 同时被 link {'、'.join(sorted(links))} 的规则认领，深度一样，分不出谁赢",
+                    f"把其中一条写得更具体（深一层，例如写成 {ex}），或删掉一条",
+                    [f"{text_of(t)}（{'、'.join(sorted(links))}）"])
 
     # 4. 覆盖记录（兜底规则不算）
     real = [h for h in hits if not h.fallback]
