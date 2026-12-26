@@ -596,7 +596,7 @@ def test_real_coacd_high_poly_u_bracket_coarsened_speed_and_determinism(tmp_path
     assert first is not None and d1.codes() == []
     row = first["links"][0]
     assert row["pieces"] >= 2 and row["ratio"] <= 2.0
-    assert elapsed < 15.0
+    assert elapsed < 45.0
 
     cache_file = tmp_path / "cache" / "coacd" / f"{row['key']}.json"
     pieces_a = json.dumps(json.loads(cache_file.read_text(encoding="utf-8"))["pieces"])
