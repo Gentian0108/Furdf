@@ -431,7 +431,7 @@ def test_mock_probe_validation_and_materials_generation(tmp_path, monkeypatch):
         "components": 2,
         "bodies": 1,
         "exported": 1,
-        "blender": "/fake/blender",
+        "blender": str(Path("/fake/blender")),
     }
     for fname in ("structure.txt", "prompt.md", "furdf_format.md", "config_template.toml", "rerun.command", "rerun.bat"):
         assert (work_ok / fname).is_file(), f"缺少生成文件 {fname}"

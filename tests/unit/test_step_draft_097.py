@@ -7,6 +7,8 @@ import subprocess
 import tomllib
 from pathlib import Path
 
+import pytest
+
 from fakes.scenes.builder import SceneBuilder, box, cyl
 from furdf.core import (
     cli,

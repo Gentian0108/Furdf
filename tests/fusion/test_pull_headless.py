@@ -74,7 +74,7 @@ def test_pull_headless_materials_mode_writes_materials_draft_and_rerun_without_u
         "components": 4,
         "bodies": 3,
         "has_draft": True,
-        "blender": "/fake/blender",
+        "blender": str(Path("/fake/blender")),
         "doc_modified_changed": False,
     }
     for rel in (
@@ -185,7 +185,7 @@ def test_pull_headless_explicit_config_applies_settings_and_aborts_on_invalid_co
     )
     ok_res = app.pull_headless(work, mode="export", config_path=good_cfg)
     assert ok_res["ok"] is True and ok_res["outcome"] == "exported"
-    assert ok_res["blender"] == "/opt/custom_blender"
+    assert ok_res["blender"] == str(Path("/opt/custom_blender"))
     assert json.loads((work / "cache" / "rerun.json").read_text(encoding="utf-8"))["config"] == "arm.toml"
     manifest_first = json.loads((work / "cache" / "meshes" / "manifest.jsonl").read_text(encoding="utf-8").splitlines()[0])
     assert manifest_first["surface_deviation_mm"] == pytest.approx(0.004)
@@ -197,7 +197,7 @@ def test_pull_headless_explicit_config_applies_settings_and_aborts_on_invalid_co
     dirty_design = build.design_from_dict(structure.dumps(s), dirty=True)
     fake_adsk(dirty_design, _TrapUI())
     auto_res = app.pull_headless(auto_work, mode="export")
-    assert auto_res["ok"] is True and auto_res["blender"] == "/opt/custom_blender"
+    assert auto_res["ok"] is True and auto_res["blender"] == str(Path("/opt/custom_blender"))
     assert auto_res["doc_modified_changed"] is False and dirty_design.parentDocument.isModified is True
     assert json.loads((auto_work / "cache" / "rerun.json").read_text(encoding="utf-8"))["config"] == "arm.toml"
 
