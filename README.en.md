@@ -23,7 +23,14 @@
 - **Built-in motor and sensor libraries:** 25 built-in motors (including `sts3215_12v`, `dm_j4340_24v`, `robstride_rs00_48v`, `robstride_rs02_48v`) and 9 sensors (such as `livox_mid360`, `realsense_d435i`, `zed_2i`), with `collision = false` on custom sensors to skip unnecessary convex decomposition (full reference in [docs/format.md](docs/format.md), local custom entries in [docs/usage.md](docs/usage.md)).
 
 ```toml
-loop = [{ name = "four_bar_pin", kind = "hinge", link1 = "coupler_link", link2 = "rocker_link", axis = "+Y", anchor = { feature = "largest_cylinder", part = "pin:1" } }]
+[[loop]]                                 # optional: four-bar / parallel loop closure (tree URDF + physical closure in MuJoCo & Isaac)
+name = "four_bar_pin"
+kind = "hinge"
+link1 = "coupler_link"
+link2 = "rocker_link"
+axis = "+Y"
+anchor = { feature = "largest_cylinder", part = "pin:1" }
+
 [isaac]                                  # optional: writes <robot>_isaac_lab.py, colored OBJ+MTL <robot>_isaac.urdf, and <robot>_sim2sim.json
 enabled = true
 ```

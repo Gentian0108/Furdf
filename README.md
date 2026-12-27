@@ -21,7 +21,14 @@
 - **内置电机与传感器库**：内置 25 款电机（含 `sts3215_12v`、`dm_j4340_24v`、`robstride_rs00_48v`、`robstride_rs02_48v` 等）与 9 款传感器（如 `livox_mid360`、`realsense_d435i`、`zed_2i`），传感器支持 `collision = false` 免多余凸分解。配置语法与内置清单见 [docs/format.md](docs/format.md)，命令与排错见 [docs/usage.md](docs/usage.md)，扩展开发见 [docs/extending.md](docs/extending.md)。
 
 ```toml
-loop = [{ name = "four_bar_pin", kind = "hinge", link1 = "coupler_link", link2 = "rocker_link", axis = "+Y", anchor = { feature = "largest_cylinder", part = "铰销:1" } }]
+[[loop]]                                 # 可选：四连杆 / 并联闭环（URDF 保持树结构，MuJoCo 与 Isaac 扣合）
+name = "four_bar_pin"
+kind = "hinge"
+link1 = "coupler_link"
+link2 = "rocker_link"
+axis = "+Y"
+anchor = { feature = "largest_cylinder", part = "铰销:1" }
+
 [isaac]                                  # 可选：同步产出 <robot>_isaac_lab.py、彩色 OBJ+MTL <robot>_isaac.urdf 与 Sim2Sim 映射
 enabled = true
 ```
