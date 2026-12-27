@@ -37,7 +37,7 @@ parts = ["*"]
   <robot>.urdf  meshes/<link>.dae  <robot>_preview.html  <robot>_preview.blend  report.md  report.json  renders/*.png
 ```
 
-`<机器人名>_preview.html` 为离线 3D 预览，浏览器可拖关节看碰撞与姿态。
+`<机器人名>_preview.html` 为离线 3D 工作台，浏览器可拖关节、点选 link、勾选实时自碰撞检测（`#chk-self-coll`）并复制姿态。
 
 找配置顺序：`--config` → `cache/rerun.json` 正式配置 → 唯一含 `[robot]` 的正式 `.toml`（忽略 `calib.toml`、`config_template.toml`、`step_draft.toml`；无正式配置才退回 `fusion_draft.toml`）。零或多份报 E702。
 
@@ -193,29 +193,27 @@ limit = { lower_mm = 0, upper_mm = 40, effort = 50, velocity_mm_s = 200 }
 
 原点 `origin` 默认：转动和 continuous 取轴上离子 link 零件包围盒中心最近点；滑动取该中心；fixed 取父 link 原点。子 link 无零件且非 fixed 未写 `origin`，或转动轴无线上点且未写 `origin`，均报 E305；转动 `origin` 离轴过远将投影到轴上并报 W302。
 
-候选关节轴行尾的「同轴：…」只说明可能一起转，不等于刚性相连。
+候选关节轴行尾「同轴：…」仅提示可能同转，不等于刚连。轴用锚点且未写 `direction` 或 `sense` 时，取与父 link +z 点积为正（近 0 依次看 +x、+y，记 I303）。
 
-正方向默认规则：轴用锚点且未写 `direction` 或 `sense` 时，取与父 link 的 +z 点积为正（接近 0 依次看 +x、+y），提示 I303；要确定正方向就写 `direction` 或 `sense`。
+`zero_offset_deg` / `zero_offset_mm`（默认 0）：CAD 姿态所处读数；手写超限仅警告 W101。
 
-`zero_offset_deg` / `zero_offset_mm`（默认 0）：CAD 里该关节所处的读数（度或 mm）。手写读数落在限位外只警告 W101，不阻断；默认 0 不查。
+`limit` 必填（revolute、prismatic；缺报 E107）。转动写 `lower_deg`、`upper_deg`、`effort`、`velocity_deg_s`，滑动写 `lower_mm`、`upper_mm`、`effort`、`velocity_mm_s`；力与速度缺省填占位值（100.0、180 °/s、1000 mm/s，记 W702）。
 
-`limit` 必填（revolute、prismatic；缺了报 E107）。转动写 `lower_deg`、`upper_deg`、`effort`、`velocity_deg_s`，滑动写 `lower_mm`、`upper_mm`、`effort`、`velocity_mm_s`。`effort` 和速度可省，缺省填占位值（力 100.0、转速 180 °/s、滑速 1000 mm/s）并报 W702。
+`damping`（粘性阻尼）与 `friction`（静摩擦，≥ 0，fixed 禁写否则 E111）：国际单位（转动 N·m·s/rad、N·m；滑动 N·s/m、N），写入 URDF `<dynamics>` 与 MJCF。
 
-`damping`（粘性阻尼）和 `friction`（静摩擦，均 ≥ 0，仅可动关节可写，`fixed` 写了报 E111）：按国际单位填（转动 N·m·s/rad 与 N·m，滑动 N·s/m 与 N），同时写入 URDF `<dynamics>` 与 MJCF 关节的 `damping` / `frictionloss`。
-
-**电机型号** `motor`：给出最大力矩、最高转速、转子惯量；只用于 revolute 和 continuous，mimic 写在主动关节上。填内置（`Furdf/motors/`）或工作文件夹 `motors/<型号>.toml` 的型号名（同名时本地优先）。写了它可省掉 `limit` 里的 `effort` 和速度（手写了则手写优先）；continuous 关节只能靠它给力矩和转速。电压不同就是不同型号，别猜；新建条目数字必须有出处：
+**电机型号** `motor`（仅 revolute / continuous，mimic 填主动关节）：取内置或工作目录 `motors/<型号>.toml`（同名本地优先），提供力矩、转速与转子惯量；可省 `limit` 的 `effort` 与速度（手写优先），continuous 仅靠它给力矩转速。不同电压算不同型号，禁猜，自建须写出处：
 
 ```toml
-name = "my_servo_12v"     # 示意；等于文件名
-status = "unverified"     # 对照厂家资料核实过才写 verified
-effort = 2.5              # N·m，输出轴，短时最大（不是额定）
-velocity_deg_s = 300      # 输出轴空载最高转速；1 rpm = 6 °/s
-source = "资料名、页码或网址"
+name = "my_servo_12v"     # 等于文件名
+status = "unverified"     # 核实后写 verified
+effort = 2.5              # N·m，输出轴峰值
+velocity_deg_s = 300      # 空载转速；1 rpm = 6 °/s
+source = "资料名与页码或网址"
 armature_kg_m2 = 0.02     # 可选：转子惯量 × 减速比²
-armature_source = "……"    # 写了上一行就必填
+armature_source = "出处"  # 写上行时必填
 ```
 
-`mimic`（让这个关节跟着另一个走）：`joint` 是主动关节名，`multiplier` 是倍数，转动写 `offset_deg`、滑动写 `offset_mm`。主动和从动都不能是 fixed。
+`mimic`（从动跟随）：`joint` 为主动关节名，`multiplier` 为倍数，偏移转动写 `offset_deg`、滑动写 `offset_mm`；主从均禁为 fixed。
 
 ```toml
 [[joint]]
@@ -228,7 +226,7 @@ limit = { lower_mm = -40, upper_mm = 0, effort = 20, velocity_mm_s = 50 }
 mimic = { joint = "finger_left_joint", multiplier = -1, offset_mm = 0 }
 ```
 
-关节坐标系的朝向：默认和父 link 一致。`child_axes = "z_along_axis"` 让关节坐标系的 z 沿关节轴；也可以用 `axes`（给 `x`、`y`、`z` 里两到三根方向）和 `offset`（`xyz_mm`、`rpy_deg`，缺的按 0）自己定：
+关节系朝向默认同父 link；`child_axes = "z_along_axis"` 令 z 沿关节轴，或用 `axes`（`x`/`y`/`z` 给 2–3 根）加 `offset`（`xyz_mm`、`rpy_deg`）自定：
 
 ```toml
 [[joint]]
@@ -255,7 +253,7 @@ offset = { xyz_mm = [0, 0, 5], rpy_deg = [0, 0, 90] }
 
 每个传感器生成一个 link 和一个 fixed 关节。键：`name`、`parent`（必填）、`part`、`type`、`origin`、`axes`、`offset`、`extra_frames`、`fovy_deg`、`imu`、`collision`（默认 `true` / `"mesh"`；相机或装饰可设 `false` 免凸分解与穿插，支持基础几何体，无 `part` 禁非 `false` 否则 E111）。`type` 和（`origin` + `axes`）至少给一样；写了 `type` 时 `part` 必填（缺了报 E110）。
 
-用库条目：只写型号和传感器零件，原点、朝向、附加坐标系都从条目里来，工具还会核对外壳尺寸（对不上报 E602）：
+用库条目：写 `type` 与 `part`，自动带入原点、轴向、附加系并核外壳尺寸（不符报 E602）：
 
 ```toml
 [[sensor]]
@@ -265,7 +263,7 @@ type = "livox_mid360"
 part = "LIDAR-X*"
 ```
 
-自己写 `origin` + `axes`（库里没有这个型号时）：
+自写 `origin` + `axes`（无库条目时）：
 
 ```toml
 [[sensor]]
@@ -277,11 +275,9 @@ axes = { z = "front", x = "right" }
 offset = { xyz_mm = [0, 0, 2.5] }
 ```
 
-库条目的 `origin` / `axes` 可被同名配置替换，`offset` 先条目后配置。带附加坐标系（`extra_frames`）时各生成 `<前缀>_<附加名>_link`（前缀为 `name` 去结尾 `_link`），写 `extra_frames = false` 关掉。`fovy_deg`（相机垂直视场角，0–180° 不含端点）和 `imu`（是否在 MJCF 生成三轴加速度计、陀螺仪和四元数传感器）内置条目自带，自写或覆盖时可手填。
+配置可覆写库条目的 `origin` / `axes`，`offset` 先库后配置。`extra_frames` 生成 `<前缀>_<附加名>_link`（`extra_frames = false` 关闭）。`fovy_deg`（相机垂直视场角，0–180° 开区间）与 `imu`（MJCF 三轴加计/陀螺/四元数）内置自带，也可手填。工作目录 `sensors/` 同名覆盖内置，新名新增；关节名将 `_link` 换 `_joint`（无则加 `_joint`）。内置清单见文末。
 
-本地覆盖：工作文件夹 `sensors/` 下同名条目覆盖内置条目，新名字则新增。关节名把 `name` 结尾 `_link` 换成 `_joint`（否则加 `_joint`）。内置传感器见文末「传感器库」。
-
-**感应点与功能点位** `[[site]]`：在父 link 上定一个纯坐标点位（生成无零件 link 与 `<前缀>_joint` fixed 关节；`parent` 须为真实 link，禁写 `base_footprint` 或别的 site，否则 E109 / E404）。键：`name`、`parent`、`origin`（均必填）、`axes`（默认同父 link）、`offset`、`kind`（`"point"` 默认、`"touch"` 触觉脚垫、`"force"` 六维力/力矩，其他报 E108）、`radius_mm`（或 `radius_m`，> 0，`"touch"` 默认 15 mm，其余 5 mm）。MJCF 在父 body 生成 group 4 球形 `<site>`，`"touch"` 在 `<sensor>` 生成 `<touch>`，`"force"` 生成 `<force>` 与 `<torque>`。
+**感应点与功能点位** `[[site]]`：在父 link 定纯坐标点位（生成无零件 link 与 `<前缀>_joint` fixed 关节；`parent` 须为真实 link，禁 `base_footprint` 或别的 site，否则 E109 / E404）。键：`name`、`parent`、`origin`（必填）、`axes`（默认同父 link）、`offset`、`kind`（`"point"` 默认、`"touch"` 触觉、`"force"` 六维力/力矩，其他报 E108）、`radius_mm`（或 `radius_m`，> 0，`"touch"` 默认 15 mm，其余 5 mm）。MJCF 在父 body 生 group 4 球形 `<site>` 并为 `"touch"` / `"force"` 配对应传感器。
 
 ```toml
 [[site]]
@@ -364,7 +360,7 @@ Fusion 镜像零件自身是左手系。方向词、`vector`、`point`、`bbox_c
 - E303：`part_origin` 和 `nearest_own_axis` 依赖零件自身三轴，不能用于镜像零件；改用 `bbox_center`、圆柱/平面锚点、`point` / `vector` 或 `toward` / `away_from`。
 - E603：传感器库条目落在镜像零件上。改成自己写 `origin` + `axes`，或把传感器的 `part` 指到未镜像的那一个。
 
-**对称肢体自动镜像** `[[mirror]]`：解析前按对称平面将单侧 `[[link]]`、`[[joint]]`（含 `limit`、`zero_offset_*`、`mimic`）、`[[sensor]]`、`[[site]]`、`[[pose]].joints` 及 `[mujoco]` 的 `actuator` / `exclude_contacts` / `connect` / `wheel` 自动展开到对侧；多块按顺序串联（如先左右再前后，1 条腿展开为 4 条腿）。键：`across`（必填，`"left_right"` 或 `"front_back"`）、`from` 与 `to`（单对词段替换，与 `pairs` 二选一）、`pairs`（多对替换列表，按 `_` 词段边界匹配；零命中报 E111，重名报 E104）、`part_replace`（零件模式子串替换 `[["FL_", "FR_"]]`）、`plane_origin_mm`（或 `plane_origin_m`，对称面过点，默认 `[0, 0, 0]`）、`joint_sign`（默认 `"auto"`：横跨对称面的轴保同号，其余自动翻号并将 `limit` 换为 `[-upper, -lower]`；`"mirror"` 按几何反射轴不翻号）。
+**对称肢体自动镜像** `[[mirror]]`：解析前按对称面将单侧 `[[link]]`、`[[joint]]`（含 `limit`、`zero_offset_*`、`mimic`）、`[[sensor]]`、`[[site]]`、`[[loop]]`、`[[pose]].joints` 及 `[mujoco]` 的 `actuator` / `exclude_contacts` / `connect` / `wheel` 展开到对侧；多块可串联（如 1 腿展 4 腿）。键：`across`（必填，`"left_right"` 或 `"front_back"`）、`from` 与 `to`（与 `pairs` 二选一）、`pairs`（按 `_` 词段替换；零命中报 E111，重名报 E104）、`part_replace`（模式子串替换 `[["FL_", "FR_"]]`）、`plane_origin_mm`（或 `plane_origin_m`，默认 `[0, 0, 0]`）、`joint_sign`（默认 `"auto"`：跨对称面轴保同号，其余翻号并换 `limit` 为 `[-upper, -lower]`；`"mirror"` 不翻号）。
 
 ```toml
 [[mirror]]
@@ -381,22 +377,20 @@ part_replace = [["FL_", "RL_"], ["FR_", "RR_"]]
 
 ## 10 标定文件
 
-标定文件 `calib.toml` 放在工作文件夹里（或用 `calib` 指到别处）。每条 `[[frame]]` 改一个坐标系相对父 link 的位置，网格跟着一起刚性移动：
+标定文件 `calib.toml` 放工作目录（或 `calib` 指定）。每条 `[[frame]]` 改坐标系相对父 link 的位姿，网格随动：
 
 ```toml
 [[frame]]
-frame = "lidar_link"                      # URDF 坐标系名
-aliases = ["lidar_frame"]                 # 别名（可选）
-relative_to = "base_link"                 # 默认是它在 URDF 里的父 link
-xyz_m = [0.123, -0.004, 0.456]            # 或 xyz_mm
-rpy_rad = [0.01, -0.78, 0.0]              # 或 rpy_deg
-joint_positions = { shoulder_joint = 0.0 }   # relative_to 跨过活动关节时必填
+frame = "lidar_link"
+aliases = ["lidar_frame"]
+relative_to = "base_link"
+xyz_m = [0.123, -0.004, 0.456]
+rpy_rad = [0.01, -0.78, 0.0]
+joint_positions = { shoulder_joint = 0.0 }
 source = "手工标定 2026-12-01"
 ```
 
-`joint_positions` 转动填度、滑动填 mm。`frame` 必填，`xyz_mm` / `xyz_m` 与 `rpy_deg` / `rpy_rad` 各必填其一；`aliases` 为别名列表，`relative_to` 默认 URDF 父 link，`source` 仅记入报告。
-
-不想手写时用 `calib-add`，它会核对名字再往文件末尾追加一条：
+`joint_positions` 转动填度、滑动填 mm（跨活动关节时必填）。`frame` 必填，`xyz_mm` / `xyz_m` 与 `rpy_deg` / `rpy_rad` 各必填其一；`aliases` 可选，`relative_to` 默认 URDF 父 link，`source` 记入报告。用 `calib-add` 核名追加：
 
 ```
 rerun.command calib-add --frame lidar_link --relative-to base_link --xyz-m 0.123 -0.004 0.456 --rpy-rad 0.01 -0.78 0 --joint shoulder_joint=0
@@ -419,28 +413,28 @@ rerun.command calib-add --frame lidar_link --relative-to base_link --xyz-m 0.123
 
 Furdf 做 link 划分、关节轴与原点、传感器坐标系、视觉与碰撞体、各 link 质量与惯量。它不推算摩擦阻尼（已知值可在 `[[joint]]` 填 `damping`、`friction`），也不生成仿真插件（按需手补或用 `extra_xml` 贴入，有别于生成 Gazebo 插件的 fusion2urdf）。
 
-闭环机构（并联、连杆回路）：URDF 是一棵树，要自己断开回路里的一个关节；MuJoCo 里可在断开处写 `[[mujoco.connect]]` 闭合（见第 15 节）。
+闭环机构（并联、四连杆）：URDF 为纯树，需断开回路一处关节，用顶层 `[[loop]]`（或旧 `[[mujoco.connect]]`）在仿真器闭合（见第 15、16 节）。
 
 ## 13 质量和惯量
 
-带零件的 link 在 URDF 写 `<inertial>`（质量、质心、惯量）。实体质量按以下三层取首个命中，报告第 9 节列各 link 来源：
+带零件的 link 在 URDF 写 `<inertial>`（质量、质心、惯量）。实体质量按三层取首个命中，报告第 9 节列各 link 来源：
 
-1. 配置里的 `[[mass]]` 规则；
-2. 传感器库条目里的质量（`mass_g`，出处写在 `mass_source`），用在这个传感器 `part` 认领的实体上；
-3. CAD 材料。STEP 导入件多用默认材料，报告按体积降序提示默认材料零件（W803）。
+1. 配置 `[[mass]]` 规则；
+2. 传感器库质量（`mass_g`，出处 `mass_source`），用于该传感器 `part` 实体；
+3. CAD 材料（STEP 导入多用默认材料，报告按体积降序提示 W803）。
 
-`[[mass]]` 的写法：
+`[[mass]]` 写法：
 
 | 键 | 含义 |
 |---|---|
-| `parts` | 命中哪些零件，写法同 `[[link]]`；不能写 `"*"` |
-| `mass_g` / `mass_kg` | 每个命中的零件的质量 |
-| `density_g_cm3` / `density_kg_m3` | 密度；质量 = Fusion 量的体积 × 密度 |
-| `source` | 数从哪来（称重、手册名、版本、页码），报告照抄；可选 |
+| `parts` | 命中零件，写法同 `[[link]]`；禁 `"*"` |
+| `mass_g` / `mass_kg` | 每个命中零件的质量 |
+| `density_g_cm3` / `density_kg_m3` | 密度；质量 = 体积 × 密度 |
+| `source` | 出处（称重、手册与页码），报告照抄；可选 |
 
-质量与密度必填其一（E110、E111）；同深度被两条规则命中报 E206；零命中条目报 W201。
+质量与密度必填其一（E110、E111）；同深度冲突报 E206；零命中报 W201。
 
-- **质量规则与整机称重**：`mass_g` 逐件计（嵌套时扣内部规则后按其余实体原质量或包围盒体积分，负或无实体报 E803）；密度仅管未覆盖实体；`total_mass_kg` 只缩放第 3 层（配不平报 E801，系数记 I802）。
+- **规则与称重**：`mass_g` 逐件计（嵌套扣内部规则后按原质量或包围盒体积分，负或无实体报 E803）；密度仅管未覆盖实体；`total_mass_kg` 只缩放第 3 层（配不平报 E801，系数记 I802）。
 - 零质量/面实体无规则不计（W802），有体积配规则按包围盒估惯量（I801）。纯坐标系、`base_footprint` 与 0 质量 link 不写 `<inertial>`（W801）；惯量异常报 W805，合成不符报 W804。
 
 ```toml
@@ -472,13 +466,11 @@ source = "PLA 实心"
 
 ## 14 碰撞体和附加内容
 
-`[robot]` 的 `collision`（默认 `true`）：整机碰撞总开关；写 `false` 则整机不写碰撞体与 `<gazebo>`（忽略 `[gazebo]`），也不做穿插检查。开启时，每个有网格的 `[[link]]` 按自身 `collision` 生成碰撞体：`true` / `"mesh"`（默认：`urdf_collision = "visual"` 时 URDF 用同份 DAE，设 `"convex"` 时 URDF 改写多块 `meshes/collision/<link>.c<i>.stl` 凸块，关 `[mujoco]` 或配了滚子轮也照跑 CoACD；MJCF 始终用凸块）、`false`（跳过该 link 的碰撞、穿插检查与凸分解），或基础几何体 `"cylinder"`（优先对齐轮轴或主圆柱轴并包裹截面）、`"box"`、`"capsule"`（MJCF 为原生胶囊体，URDF 拆为同位姿 1 圆柱 + 2 球帽；过短自动退化为球）、`"sphere"`（基础几何体不受 `urdf_collision` 影响）。
+`[robot]` 的 `collision`（默认 `true`）：整机碰撞总开关；`false` 不写碰撞体与 `<gazebo>`（忽略 `[gazebo]`），也不做穿插检查。开启时各网格 `[[link]]` 按自身 `collision` 生成：`true` / `"mesh"`（默认：`urdf_collision = "visual"` 用原 DAE，`"convex"` 写多块 `meshes/collision/<link>.c<i>.stl` 凸块，关 `[mujoco]` 或配滚子轮也跑 CoACD；MJCF 始终用凸块）、`false`（跳过碰撞、穿插与凸分解），或几何体 `"cylinder"`（对齐轮轴或主圆柱）、`"box"`、`"capsule"`（MJCF 原生胶囊，URDF 拆 1 柱 + 2 球，过短退化为球）、`"sphere"`（几何体不受 `urdf_collision` 影响）。
 
-穿插检查按 CAD 姿态（各关节取零位偏移）两两查碰撞体（网格或几何体）相交：关节直接相连（隔着无网格纯坐标系也算，兄弟不算）提示 I803；不相邻警告 W806，见报告第 10 节。
+穿插检查按 CAD 姿态查碰撞体相交：关节直连（含隔纯坐标系，兄弟不算）记 I803；不相邻警告 W806，见报告第 10 节。
 
-`[gazebo]` 只写所给键：`mu1`、`mu2`（摩擦系数 ≥ 0）、`self_collide`（布尔，输出 `selfCollide`），值错报 E111，写入各碰撞 link 的 `<gazebo reference="…">`；单 link 需不同值时改用 `extra_xml`。
-
-`extra_xml`：相对配置目录的 XML 文件路径，原样贴在 URDF `</robot>` 前（不含首尾空行，不进 MJCF，结构比对也不看它）。读不了报 E702；解析失败、含 `<?xml …?>` 声明或外层包了 `<robot>` 报 E802。
+`[gazebo]` 只写所给键：`mu1`、`mu2`（≥ 0）、`self_collide`（布尔，输出 `selfCollide`），值错报 E111，写入碰撞 link 的 `<gazebo reference="…">`。`extra_xml`（相对配置目录）原样贴入 URDF `</robot>` 前（不进 MJCF）；读不了报 E702，解析失败、含 `<?xml …?>` 或外包 `<robot>` 报 E802。
 
 ```toml
 [robot]
@@ -506,30 +498,28 @@ self_collide = false
 
 ## 15 MuJoCo 输出
 
-构建默认同时输出 MuJoCo 模型：`<name>.xml`（MJCF）、`scene.xml`（含地面与光源，每次重写，加物体请另建文件 include）和 `meshes/<link>.stl`（超 20 万面写 `.obj`）。MJCF 开头带 `<option integrator="implicitfast" cone="elliptic" impratio="10"/>`（防位置执行器初态振荡与夹持滑脱）；固定底座时自动用 `<contact><exclude>` 跳过底座焊接组与首层活动子焊接组的互碰；构建时自动与 URDF 核对结构（不符报 E901）。
+构建默认同时输出 MuJoCo 模型：`<name>.xml`、`scene.xml`（每次重写，加物体请另建文件 include）与 `meshes/<link>.stl`（超 20 万面写 `.obj`）。MJCF 带 `<option integrator="implicitfast" cone="elliptic" impratio="10"/>`，固定底座自动 `<exclude>` 底座与首层活动子焊接组互碰，并与 URDF 核对结构（不符报 E901）。
 
-`[mujoco]` 表可省略，需改底座、执行器、碰撞或关闭输出时才写：
+`[mujoco]` 可省，需改底座、执行器、碰撞或关闭时才写：
 
 | 键 | 含义 | 默认 | 例子 |
 |---|---|---|---|
-| `enabled` | 是否输出 MuJoCo 文件并做凸分解与检查；`false` 时清理上次生成的 MuJoCo 文件 | true | `enabled = false` |
-| `base` | 底座：`"auto"`（开了 `footprint` 用 `"free"`，否则 `"fixed"`）、`"fixed"`、`"free"`、`"planar"` | `"auto"` | `base = "planar"` |
+| `enabled` | 是否输出 MuJoCo 文件并做凸分解与检查；`false` 清理旧文件 | true | `enabled = false` |
+| `base` | `"auto"`（开 `footprint` 用 `"free"`，否则 `"fixed"`）、`"fixed"`、`"free"`、`"planar"` | `"auto"` | `base = "planar"` |
 | `actuators` | `"auto"` 给可动关节配执行器；`"none"` 不配 | `"auto"` | `actuators = "none"` |
-| `response_hz` | 目标响应频率 Hz（> 0）；刚度不低于撑住自重 | 5.0 | `response_hz = 8.0` |
-| `coacd_threshold` | 凸分解凹陷阈值，0.01 到 1（越小块越多；单个 `[[link]]` 可写同名键覆盖） | 0.05 | `coacd_threshold = 0.03` |
-| `exclude_contacts` | 额外跳过碰撞的 link 对列表（不能写 `base_footprint` 或自身） | `[]` | `exclude_contacts = [["a", "b"]]` |
+| `response_hz` | 目标响应频率 Hz（> 0）；刚度不低于撑自重 | 5.0 | `response_hz = 8.0` |
+| `coacd_threshold` | 凸分解阈值 0.01–1（越小块越多；`[[link]]` 可单写覆盖） | 0.05 | `coacd_threshold = 0.03` |
+| `exclude_contacts` | 额外跳过碰撞的 link 对（禁 `base_footprint` 或自身） | `[]` | `exclude_contacts = [["a", "b"]]` |
 
-根 body 即 URDF 根 link（有 footprint 时为空 body `base_footprint`），世界系与根 link 在 CAD 姿态下重合；`scene.xml` 地面按 `ground` 高度放（`"none"` 时取 CAD 姿态全体网格最低点）。`base = "planar"` 在根 body 生成 `planar_x`、`planar_y`（slide）与 `planar_yaw`（hinge）平面三自由度（关节重名报 E104）及速度执行器（可在 `[[mujoco.actuator]]` 覆写 `kv`），自动排除底盘焊接组与直连轮子对世界地面的碰撞（保留与动态物体碰撞），不改动 URDF。
+根 body 即 URDF 根 link，`scene.xml` 地面按 `ground` 高度放（`"none"` 取 CAD 姿态网格最低点）。`base = "planar"` 生成 `planar_x`、`planar_y`、`planar_yaw` 三自由度速度底盘（重名报 E104，可在 `[[mujoco.actuator]]` 覆写 `kv`），免除底盘及直连轮对地碰撞，不改 URDF。
 
-**执行器**：revolute / prismatic 配位置执行器，continuous 配速度执行器，fixed 与 mimic 从动关节不配。按该关节所带负载上界（含 mimic 从动部分）计算：转动惯量 I（含 `motor` 转子惯量；滑动用质量 m），自重力矩 G（滑动用重力），ω = 2π × `response_hz`。位置刚度取 `kp = I·ω²` 与撑住自重（压偏 ≤ 1° 或 1 mm；足式扛机身需手写 `kp`）较大者，阻尼 `kv = 2·sqrt(kp·I)`；速度执行器 `kv = I·ω`。带 mimic 从动或转子惯量的关节写 `armature`；I < 1e-6 kg·m² 或 m < 0.001 kg 时取下限并报 W904。`ctrlrange` 取关节限位（continuous 带 `motor` 时取 ±最高转速）；写了 `effort` 或 `motor` 写 `forcerange = ±最大力矩`（占位 effort 不算）。
+**执行器**：revolute / prismatic 配位置执行器，continuous 配速度执行器，fixed 与 mimic 从动不配。按负载上界（含 mimic 从动）算惯量 I（含 `motor` 转子惯量；滑动用质量 m）、自重力矩 G，ω = 2π·`response_hz`；位置 `kp` 取 `I·ω²` 与撑自重（压偏 ≤ 1° 或 1 mm）较大者，`kv = 2·sqrt(kp·I)`，速度 `kv = I·ω`。带 mimic 或转子惯量写 `armature`；过小取下限报 W904。`ctrlrange` 取限位（continuous 带 `motor` 取 ±最高转速）；写了真实 `effort` 或 `motor` 写 `forcerange`。逐关节覆写用 `[[mujoco.actuator]]`（必填 `joint`，`kp` > 0 与 `kv` ≥ 0 二选一，否则 E111 / E903）。
 
-逐关节覆盖写 `[[mujoco.actuator]]`（必填 `joint`，且 `kp` > 0 与 `kv` ≥ 0 二选一，否则 E111；类型不匹配、指到 fixed / mimic 从动或未知关节报 E903）。
+**闭环连接** `[[mujoco.connect]]`：必填 `body1`、`body2`（禁 `base_footprint`，未知报 E404）与球铰 `anchor`；要求回路零位 `qpos0` 不偏离 CAD（错开 > 0.01 mm 报 E111）。有 `zero_offset_*`、单轴铰链或需同步导出 Isaac 闭环元数据时改用第 16 节顶层 `[[loop]]`。
 
-**闭环连接** `[[mujoco.connect]]`：用于并联或四杆等闭环机构（在 URDF 树断开处闭合）。必填 `body1`、`body2`（两个不同 link 名，不能写 `base_footprint`，不存在报 E404）和 `anchor`（锚点表，写法见第 8 节，定球铰点）。MJCF 在 `<equality>` 写 `<connect>`，并自动把两端加入 `<contact><exclude>`。MuJoCo 在零位（全零读数 `qpos0`）锁定该约束，闭环回路上的关节不能用零位偏移或标定偏离 CAD 姿态（错开 > 0.01 mm 报 E111）。
+**被动滚子轮** `[[mujoco.wheel]]`：为转动轮在 MJCF 生成被动胶囊滚子环（跳过该轮 CoACD，支持 `[[mirror]]`，URDF 仍为单关节整轮）。键：`link` 或 `links`、`kind`（必填：`"omni"` `0°` 或 `"mecanum"` 按四角自动 `±45°`）、`rollers`（6–32，默认 12）、`radius_mm`、`roller_radius_mm`、`roller_angle_deg`（`-85° < deg < 85°`）。
 
-**被动滚子轮** `[[mujoco.wheel]]`：为转动驱动轮（`revolute` / `continuous` 子 link）在 MJCF 生成一圈自由旋转的被动胶囊滚子（跳过该轮 CoACD，网页预览同步显示胶囊滚子，URDF 仍保持单关节整轮不变）；支持 `[[mirror]]`（显式偏角自动翻号）。键：`link` 或 `links`（二选一）、`kind`（必填：`"omni"` 切向 `0°`，或 `"mecanum"` 麦轮默认按四角象限自动配 X 形 `±45°`，前左/后右 `+45°`、前右/后左 `-45°`）、`rollers`（6–32，默认 12）、`radius_mm`（或 `radius_m`，缺省从轮网格拟合）、`roller_radius_mm`（或 `roller_radius_m`，`< radius_*`，缺省按轮径与轮宽自动取）、`roller_angle_deg`（或 `roller_angle_rad`，显式偏角，`-85° < deg < 85°`）。
-
-**预设姿态** `[[pose]]`：顶层表数组，写入 MJCF `<keyframe>`。键：`name`（必填）、`default`（默认 `false`；最多一个设 `true`，排在 keyframe 0）、`joints`（`{ 关节名 = 目标值 }` 非空表，转动填度、滑动填 mm，未列出的按 0；禁写未知、fixed、mimic 从动或超限关节，否则 E111；mimic 从动值自动推算，自由底座自动调整根 Z 使最低点贴地，位置执行器同步写入 `ctrl`）。
+**预设姿态** `[[pose]]`：写入 `<keyframe>`。键：`name`（必填）、`default`（最多一个 `true` 排 keyframe 0）、`joints`（`{ 关节名 = 度或mm }`，禁未知/fixed/mimic 从动/超限否则 E111；自动推算从动值与自由底座贴地 Z）。
 
 ```toml
 [mujoco]
@@ -561,9 +551,34 @@ joints = { shoulder_pan = 0, elbow = -45 }
 
 其余对应关系：
 
-- link 嵌套为 `<body>`；revolute / continuous 写 hinge，prismatic 写 slide，fixed 直接焊在父 body 上；`mimic` 写成 `<equality>` 关节约束；关节的 `damping` / `friction` 写成 `damping` / `frictionloss`。
-- `<inertial>` 与 URDF 一致；可动分支上质量为 0 的焊接组自动补 0.001 kg 并报 W902。
-- 整机或该 link `collision = false` 时，geom 只显示不碰撞（`contype="0" conaffinity="0"`），不做凸分解；开启碰撞的 link 由 `group="2"` 显示网格加 `group="3"` 碰撞体（网格碰撞为 CoACD 凸块，几何体碰撞为原生 `cylinder` / `box` / `capsule` / `sphere`）组成。
-- 传感器、纯坐标系、相机及 IMU link 均生成 `<site name="<link>_site">`。带 `fovy_deg`（或名字、类型含 `camera` 且非 IMU）的 link 生成 `<camera name="<link>_cam">`（按光学系 +Z 前、+X 右、+Y 下，带 `fovy_deg` 时写 `fovy`）；`imu = true` 的 link（含内置雷达与带 IMU 相机的 `imu` 附加坐标系）在 `<sensor>` 下生成 `<accelerometer>`、`<gyro>`、`<framequat>`（`<前缀>_accel` / `_gyro` / `_quat`）。
+- link 嵌套为 `<body>`；revolute / continuous 写 hinge，prismatic 写 slide，fixed 焊入父 body；`mimic` 写 `<equality>`；`damping` / `friction` 写 `damping` / `frictionloss`；`<inertial>` 同 URDF（可动 0 质量组补 0.001 kg 报 W902）。
+- `collision = false` 时 geom 仅显示；开启碰撞时由 `group="2"` 显示网格加 `group="3"` 碰撞体组成。
+- 传感器、纯坐标系、相机与 IMU 生成 `<site>`；带 `fovy_deg`（或名字/类型含 `camera` 且非 IMU）生成 `<camera>`；`imu = true` 生成 `<accelerometer>`、`<gyro>`、`<framequat>`。
 
-**凸分解和检查**：网格碰撞用 CoACD（PyPI `coacd`）；全用几何体或关碰撞则免装。未装报 E904（URDF 照常输出；Intel Mac 无预编译包）。胖度 = 凸块总和 ÷ 网格体积，> 2.0 报 W901；失败报 E905。装 `mujoco` 时编译 `scene.xml` 并从 CAD、加载及 keyframe 0 各试跑 2 秒（E901/E902/W903；未装 I901）。MuJoCo 开启禁 link 叫 `world`、机器人叫 `scene`（E105）。
+**凸分解和检查**：网格碰撞用 CoACD（PyPI `coacd`）；全用几何体或关碰撞免装。未装报 E904（URDF 照出；Intel Mac 无预编译包）。胖度 = 凸块总和 ÷ 网格体积，> 2.0 报 W901；失败报 E905。装 `mujoco` 时编译 `scene.xml` 并从 CAD、加载及 keyframe 0 各试跑 2 秒（E901/E902/W903；未装 I901）。MuJoCo 开启禁 link 叫 `world`、机器人叫 `scene`（E105）。
+
+## 16 闭环机构与 Isaac 输出
+
+**闭环约束** `[[loop]]`：在 URDF 纯树断开处声明跨仿真器闭环（支持 `[[mirror]]`，回路带 `zero_offset_*` 亦可精确闭合，MJCF 与 3D 预览自动豁免两端互碰）。键：`name`（重名报 E109）、`kind`（`"connect"` 球铰默认、`"hinge"` 单轴铰链、`"weld"` 固连，其他报 E108）、`link1`、`link2`（必填不同实体 link，禁 `base_footprint` 或 `[[site]]`，未知报 E301）、`anchor`（必填：第 8 节 `origin` / 锚点 / `on_axis_at` 或 `{ point_mm = [x, y, z] }`）、`anchor2`（开环装配时 `link2` 侧闭合点，缺省同 `anchor`）、`axis`（仅 `"hinge"` 必填，其他禁写，否则 E110 / E108）、`solref`（可选 `[timeconst, dampratio]`，均 > 0）。MJCF 用 group 4 辅助 `<site>` 闭合（`"hinge"` 用轴向 `±0.020 m` 双 `<connect>`）；Isaac 导出到 `CLOSED_LOOPS`。
+
+**Isaac Lab 与 Sim2Sim** `[isaac]`：默认 `enabled = false`（关闭时自动清理旧 Isaac 文件）。键：`enabled`、`visual_mesh`（`"obj"` 默认：将 `.dae` 转为同目录裸名 `.mtl` 的多材质 `meshes/<link>.obj` 并写出 `<name>_isaac.urdf`；或 `"dae"` 复用 `<name>.urdf`）、`fix_base`（缺省跟底座固定/自由自动定）、`merge_fixed_joints`（默认 `true`）、`self_collisions`（默认 `false`）。开启后额外写出：
+- `<name>_isaac_lab.py`：纯 Python 可导入，装有 `isaaclab` 或 `omni.isaac.lab` 时构建 `ArticulationCfg`（`urdf_collision = "convex"` 用 `"convex_hull"`，否则 `"convex_decomposition"`；`mimic` 从动关节隔离到 0 刚度 0 阻尼 `mimic_passive`；保留被合并 fixed 传感器与 `[[site]]` 偏移 `SENSOR_AND_SITE_FRAMES`）。
+- `<name>_sim2sim.json`：PhysX 广度优先（BFS）与 MuJoCo 深度优先（DFS）双向关节序置换（`isaac_to_mujoco` / `mujoco_to_isaac`）及 SI 参数表。
+
+```toml
+[isaac]
+enabled = true
+visual_mesh = "obj"
+fix_base = true
+merge_fixed_joints = true
+self_collisions = false
+
+[[loop]]
+name = "four_bar_pin"
+kind = "hinge"
+link1 = "coupler_link"
+link2 = "rocker_link"
+anchor = { feature = "largest_cylinder", part = "铰销:1" }
+axis = "+Y"
+solref = [0.004, 1.0]
+```

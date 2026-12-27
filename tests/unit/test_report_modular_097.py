@@ -70,15 +70,22 @@ def test_modular_line_counts_stdlib_order_and_hygiene():
     bad_words, scanned = word_hits(REPO / "Furdf")
     assert scanned > 0 and bad_words == []
 
-    # web_preview_js 为零包内导入的纯标准库叶子模块；web_preview_tpl 仅依赖标准库与 web_preview_js
+    # web_preview_col_js 为零包内导入的纯标准库叶子模块；web_preview_js / web_preview_tpl 仅依赖标准库与前置预览 JS 叶子
+    col_js_path = REPO / "Furdf/furdf/core/web_preview_col_js.py"
+    col_js_imports = all_imports(col_js_path)
+    assert not any(m.startswith("furdf") for m in col_js_imports) and all(m.split(".")[0] in STDLIB for m in col_js_imports), col_js_imports
+
     js_path = REPO / "Furdf/furdf/core/web_preview_js.py"
     js_imports = all_imports(js_path)
-    assert not any(m.startswith("furdf") for m in js_imports) and all(m.split(".")[0] in STDLIB for m in js_imports), js_imports
+    assert all(
+        m.split(".")[0] in STDLIB or m in ("furdf.core", "furdf.core.web_preview_col_js", "furdf.core.web_preview_col_js.VIEWER_JS_COLLIDE")
+        for m in js_imports
+    ), js_imports
 
     tpl_imports = all_imports(tpl_path)
     assert "furdf.core.web_preview_js" in tpl_imports, tpl_imports
     assert all(
-        m.split(".")[0] in STDLIB or m in ("furdf.core", "furdf.core.web_preview_js")
+        m.split(".")[0] in STDLIB or m in ("furdf.core", "furdf.core.web_preview_col_js", "furdf.core.web_preview_js")
         for m in tpl_imports
     ), tpl_imports
 

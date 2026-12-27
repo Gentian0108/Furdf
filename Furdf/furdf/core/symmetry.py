@@ -175,6 +175,23 @@ def _reflect_origin(spec: object, n: Vec, semantic: dict[str, Vec], design: dict
     return _reflect_anchor(spec, n, semantic, design, rules, p0)
 
 
+def _reflect_loop_anchor(spec: object, n: Vec, semantic: dict[str, Vec], design: dict[str, Vec],
+                         rules: Sequence[tuple[str, str]], p0: Vec) -> object:
+    if isinstance(spec, dict) and not any(k in spec for k in ("feature", "on_axis_at", "from")):
+        out = copy.deepcopy(spec)
+        hit = False
+        for key, scale in (("point_mm", 1.0), ("point_m", 1000.0)):
+            raw = out.get(key)
+            if isinstance(raw, list) and len(raw) == 3 and all(schema.is_number(x) for x in raw):
+                pt_mm = (float(raw[0]) * scale, float(raw[1]) * scale, float(raw[2]) * scale)
+                refl_mm = _reflect_point_mm(pt_mm, p0, n)
+                out[key] = [_clean_zero(refl_mm[0] / scale), _clean_zero(refl_mm[1] / scale), _clean_zero(refl_mm[2] / scale)]
+                hit = True
+        if hit:
+            return out
+    return _reflect_origin(spec, n, semantic, design, rules, p0)
+
+
 def _reflect_direction(spec: object, n: Vec, semantic: dict[str, Vec], design: dict[str, Vec],
                        rules: Sequence[tuple[str, str]], p0: Vec, flip: bool = False) -> object:
     if isinstance(spec, str):
@@ -740,6 +757,61 @@ def _expand_one_block(out: dict, block: dict, where: str, front: Vec, up: Vec,
                                 cloned[ak] = _neg_num(cloned[ak])
                         new_wheels.append(cloned)
             mj["wheel"].extend(new_wheels)
+
+    # 5b. [[loop]]
+    if isinstance(out.get("loop"), list):
+        src_loops = [lp for lp in out["loop"] if isinstance(lp, dict)]
+        loop_names_seen = {lp["name"].lower() for lp in src_loops if isinstance(lp.get("name"), str) and lp["name"]}
+        loop_sigs_seen = {(lp.get("kind", "connect"), lp.get("link1"), lp.get("link2"), repr(lp.get("anchor"))) for lp in src_loops}
+        new_loops: list[dict] = []
+        for lp in src_loops:
+            b1, b2 = lp.get("link1"), lp.get("link2")
+            if not (isinstance(b1, str) and isinstance(b2, str) and b1 and b2):
+                continue
+            nb1, nb2 = b1, b2
+            hit_dst: str | None = None
+            for idx, (pat, _, dst) in enumerate(compiled):
+                g1 = _match_and_replace(b1, pat, dst)
+                if g1 is not None and nb1 == b1:
+                    nb1 = g1
+                    match_counts[idx] += 1
+                    if hit_dst is None:
+                        hit_dst = dst
+                g2 = _match_and_replace(b2, pat, dst)
+                if g2 is not None and nb2 == b2:
+                    nb2 = g2
+                    match_counts[idx] += 1
+                    if hit_dst is None:
+                        hit_dst = dst
+            if (nb1, nb2) == (b1, b2) or nb1 == nb2:
+                continue
+            cloned = copy.deepcopy(lp)
+            cloned["link1"], cloned["link2"] = nb1, nb2
+            if isinstance(cloned.get("name"), str) and cloned["name"]:
+                src_nm = cloned["name"]
+                dst_nm = _map_any(src_nm, compiled)
+                if dst_nm == src_nm and hit_dst:
+                    dst_nm = f"{src_nm}_{hit_dst.strip('_') or 'mirrored'}"
+                if dst_nm.lower() in loop_names_seen:
+                    continue
+                cloned["name"] = dst_nm
+                loop_names_seen.add(dst_nm.lower())
+            if isinstance(cloned.get("anchor"), dict):
+                cloned["anchor"] = _reflect_loop_anchor(cloned["anchor"], n, semantic, design, rules, p0)
+            if isinstance(cloned.get("anchor2"), dict):
+                cloned["anchor2"] = _reflect_loop_anchor(cloned["anchor2"], n, semantic, design, rules, p0)
+            if "axis" in cloned:
+                ax = cloned["axis"]
+                if isinstance(ax, str) or (isinstance(ax, dict) and ("vector" in ax or "feature" in ax)):
+                    cloned["axis"], _ = _mirror_rot_axis(ax, n, semantic, design, joint_sign, rules, p0)
+                else:
+                    cloned["axis"] = _reflect_direction(ax, n, semantic, design, rules, p0, flip=False)
+            sig = (cloned.get("kind", "connect"), nb1, nb2, repr(cloned.get("anchor")))
+            if "name" not in cloned and sig in loop_sigs_seen:
+                continue
+            loop_sigs_seen.add(sig)
+            new_loops.append(cloned)
+        out["loop"].extend(new_loops)
 
     # 6. 零命中报错
     for idx, (src, dst, pw) in enumerate(pairs):

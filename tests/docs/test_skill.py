@@ -257,6 +257,23 @@ def test_skills_cover_098_zero_install_cli_uv_env_urdf_convex_and_smart_step_dra
             assert must in body, must
 
 
+def test_skills_cover_099_isaac_loop_and_web_self_collision():
+    _m1, base_body = load()
+    _m2, auto_body = load_auto()
+    for body in (base_body, auto_body):
+        for must in (
+            "[isaac]",
+            "_isaac_lab.py",
+            "_isaac.urdf",
+            "_sim2sim.json",
+            "BFS",
+            "DFS",
+            "[[loop]]",
+            "#chk-self-coll",
+        ):
+            assert must in body, must
+
+
 def test_skill_readme_explains_both_skills_concisely():
     note = (REPO / "skill" / "README.md").read_text(encoding="utf-8")
     lines = note.strip().splitlines()

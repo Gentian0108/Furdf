@@ -13,7 +13,7 @@ from xml.sax.saxutils import quoteattr
 
 import furdf
 
-from .meshfmt import REC, dae_triangles, read_dae_positions, read_stl
+from .meshfmt import REC, dae_triangles, read_dae_positions, read_obj_materials, read_stl
 from .mass import principal_moments
 from .model import BuildPlan, Inertial, JointModel, LinkModel, RobotModel, Sym6
 from .tree import mimic_gain
@@ -62,26 +62,27 @@ def _asset_uri(model: RobotModel, rel_in_meshes: str, output_dir: Path) -> str:
     return f"{mode.rstrip('/')}/{rel_in_meshes}"
 
 
-def mesh_uri(model: RobotModel, link: str, output_dir: Path) -> str:
-    return _asset_uri(model, f"{link}.dae", output_dir)
+def mesh_uri(model: RobotModel, link: str, output_dir: Path, *, ext: str = "dae") -> str:
+    suffix = ext.lstrip(".") or "dae"
+    return _asset_uri(model, f"{link}.{suffix}", output_dir)
 
 
 def piece_mesh_uri(model: RobotModel, link: str, index: int, output_dir: Path) -> str:
     return _asset_uri(model, f"collision/{link}.c{index}.stl", output_dir)
 
 
-def _mesh_geometry(model: RobotModel, k: LinkModel, output_dir: Path) -> str:
+def _mesh_geometry(model: RobotModel, k: LinkModel, output_dir: Path, *, ext: str = "dae") -> str:
     """<visual> 和 <collision> 共用：origin 加 geometry，两处逐字相同。"""
     design = Frame.identity().express_in(k.cad_frame)
-    return (f'{_origin(design)}<geometry><mesh filename={quoteattr(mesh_uri(model, k.name, output_dir))} '
+    return (f'{_origin(design)}<geometry><mesh filename={quoteattr(mesh_uri(model, k.name, output_dir, ext=ext))} '
             'scale="1 1 1"/></geometry>')
 
 
-def _visual(model: RobotModel, k: LinkModel, output_dir: Path) -> str:
+def _visual(model: RobotModel, k: LinkModel, output_dir: Path, *, ext: str = "dae") -> str:
     mat = ""
-    if k.color is not None:
+    if k.color is not None and not (ext == "obj" and getattr(model.plan, "visual_colors", "cad") == "cad"):
         mat = f'<material name={quoteattr("furdf_" + k.name)}><color rgba="{" ".join("%g" % c for c in k.color)}"/></material>'
-    return f'    <visual>{_mesh_geometry(model, k, output_dir)}{mat}</visual>\n'
+    return f'    <visual>{_mesh_geometry(model, k, output_dir, ext=ext)}{mat}</visual>\n'
 
 
 PRIM_MIN_M = 1e-4
@@ -255,8 +256,13 @@ def _source_points_m(plan: BuildPlan, k: LinkModel, output_dir: Path | None) -> 
         return []
     if output_dir is not None:
         dae = Path(output_dir) / "meshes" / f"{k.name}.dae"
+        obj = Path(output_dir) / "meshes" / f"{k.name}.obj"
+        verts: list[Vec] = []
         if dae.is_file():
             verts, _ = dae_triangles(dae)
+        elif obj.is_file():
+            verts, _, _ = read_obj_materials(obj)
+        if dae.is_file() or obj.is_file():
             if not verts:
                 return []
             ox, oy, oz = k.cad_frame.origin[0] * MM, k.cad_frame.origin[1] * MM, k.cad_frame.origin[2] * MM
@@ -390,7 +396,8 @@ def primitive_triangles_mm(prim: PrimitiveFit, n_seg: int = 24, n_hemi: int = 6)
     return verts, tris
 
 
-def _collision(model: RobotModel, k: LinkModel, output_dir: Path, pieces: Mapping[str, int] | None = None) -> str:
+def _collision(model: RobotModel, k: LinkModel, output_dir: Path, pieces: Mapping[str, int] | None = None,
+               *, ext: str = "dae") -> str:
     if k.collision_shape == "mesh":
         n_pieces = pieces.get(k.name, 0) if pieces else 0
         if getattr(model.plan, "urdf_collision", "visual") == "convex" and n_pieces > 0:
@@ -400,7 +407,7 @@ def _collision(model: RobotModel, k: LinkModel, output_dir: Path, pieces: Mappin
                 f'<mesh filename={quoteattr(piece_mesh_uri(model, k.name, i, output_dir))} scale="1 1 1"/></geometry></collision>\n'
                 for i in range(n_pieces)
             )
-        return f'    <collision>{_mesh_geometry(model, k, output_dir)}</collision>\n'
+        return f'    <collision>{_mesh_geometry(model, k, output_dir, ext=ext)}</collision>\n'
     prim = fit_primitive(model, k, output_dir)
     if prim is None:
         return ""
@@ -474,7 +481,11 @@ def _joint(j: JointModel, by_name: dict[str, JointModel]) -> str:
     return out + "  </joint>\n"
 
 
-def urdf_text(model: RobotModel, output_dir: Path | None = None, *, pieces: Mapping[str, int] | None = None) -> str:
+def urdf_text(model: RobotModel, output_dir: Path | None = None, *, pieces: Mapping[str, int] | None = None,
+              visual_ext: str = "dae") -> str:
+    ext = visual_ext.lstrip(".") or "dae"
+    if ext not in ("dae", "obj"):
+        raise ValueError(f"不支持的 visual_ext：{visual_ext!r}")
     out_dir = Path(".") if output_dir is None else Path(output_dir)
     by_name = {j.name: j for j in model.joints}
     out = ('<?xml version="1.0" encoding="utf-8"?>\n'
@@ -484,9 +495,9 @@ def urdf_text(model: RobotModel, output_dir: Path | None = None, *, pieces: Mapp
         inertial = model.plan.inertials.get(k.name)
         has_mesh = bool(model.plan.meshes.get(k.name, []))
         if inertial is not None or has_mesh:
-            body = (_inertial(inertial) if inertial is not None else "") + (_visual(model, k, out_dir) if has_mesh else "")
+            body = (_inertial(inertial) if inertial is not None else "") + (_visual(model, k, out_dir, ext=ext) if has_mesh else "")
             if has_mesh and model.plan.collision and k.collision:
-                body += _collision(model, k, out_dir, pieces)
+                body += _collision(model, k, out_dir, pieces, ext=ext)
             out += f'  <link name={quoteattr(k.name)}>\n{body}  </link>\n'
         else:
             out += f'  <link name={quoteattr(k.name)}/>\n'
@@ -507,15 +518,17 @@ def urdf_text(model: RobotModel, output_dir: Path | None = None, *, pieces: Mapp
     return out + "</robot>\n"
 
 
-def urdf_xml(model: RobotModel, output_dir: Path | None = None, *, pieces: Mapping[str, int] | None = None) -> str:
-    return urdf_text(model, output_dir, pieces=pieces)
+def urdf_xml(model: RobotModel, output_dir: Path | None = None, *, pieces: Mapping[str, int] | None = None,
+             visual_ext: str = "dae") -> str:
+    return urdf_text(model, output_dir, pieces=pieces, visual_ext=visual_ext)
 
 
-def write_urdf(model: RobotModel, output_dir: Path, *, pieces: Mapping[str, int] | None = None) -> Path:
+def write_urdf(model: RobotModel, output_dir: Path, *, pieces: Mapping[str, int] | None = None,
+               visual_ext: str = "dae", filename: str | None = None) -> Path:
     output_dir = Path(output_dir)
     (output_dir / "meshes").mkdir(parents=True, exist_ok=True)
-    path = output_dir / f"{model.plan.robot}.urdf"
-    path.write_text(urdf_text(model, output_dir, pieces=pieces), encoding="utf-8")
+    path = output_dir / (f"{model.plan.robot}.urdf" if filename is None else filename)
+    path.write_text(urdf_text(model, output_dir, pieces=pieces, visual_ext=visual_ext), encoding="utf-8")
     return path
 
 
@@ -812,6 +825,9 @@ def _mesh_points_mm(v: UrdfVisual, urdf_path: Path) -> list[Vec]:
             pts += [tuple(c * 1000.0 for c in u[i:i + 3]) for i in (3, 6, 9)]
     elif suffix == ".dae":
         pts = read_dae_positions(f)
+    elif suffix == ".obj":
+        verts, _, _ = read_obj_materials(f)
+        pts = [(c[0] * 1000.0, c[1] * 1000.0, c[2] * 1000.0) for c in verts]
     else:
         raise ValueError(f"不支持的网格格式：{f.suffix}")
     origin = Frame.from_xyz_rpy(tuple(c * 1000.0 for c in v.xyz), v.rpy)

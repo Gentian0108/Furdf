@@ -8,11 +8,11 @@ from pathlib import Path
 from . import mjcf, mjcheck
 
 __all__ = [
-    "ACT_SOURCE", "BASE_LABELS", "LEVELS", "MASS_LIST_MAX", "MOTOR_FROM", "NOT_BLENDER", "NOT_REACHED", "RELATIVE_NOTE",
-    "SITE_KIND_CN", "WHEEL_KIND_CN", "ZERO_REASONS", "_claim_lines", "_collision_lines", "_dev_pair", "_diag_lines",
-    "_dicts", "_fk_lines", "_ground_lines", "_int", "_joint_lines", "_markdown", "_mass_lines", "_mesh_lines",
-    "_mirror_lines", "_mujoco_lines", "_num", "_remind_lines", "_sensor_lines", "_shell_text", "_tilde",
-    "render_report_md", "summary_text",
+    "ACT_SOURCE", "BASE_LABELS", "LEVELS", "LOOP_KIND_CN", "MASS_LIST_MAX", "MOTOR_FROM", "NOT_BLENDER", "NOT_REACHED",
+    "RELATIVE_NOTE", "SITE_KIND_CN", "WHEEL_KIND_CN", "ZERO_REASONS", "_claim_lines", "_collision_lines", "_dev_pair",
+    "_diag_lines", "_dicts", "_fk_lines", "_ground_lines", "_int", "_isaac_lines", "_joint_lines", "_markdown",
+    "_mass_lines", "_mesh_lines", "_mirror_lines", "_mujoco_lines", "_num", "_remind_lines", "_sensor_lines",
+    "_shell_text", "_tilde", "render_report_md", "summary_text",
 ]
 
 NOT_BLENDER = "这次没有在 Blender 里运行"
@@ -23,6 +23,7 @@ ZERO_REASONS = {"surface": "面实体", "zero_density": "材料密度为 0", "no
 LEVELS = {"error": "错误", "warning": "警告", "info": "提示"}
 MOTOR_FROM = {"motor": "型号", "limit": "手写"}   # 力矩、转速是从哪来的
 SITE_KIND_CN = {"point": "点位", "touch": "触觉", "force": "六维力/力矩"}
+LOOP_KIND_CN = {"connect": "球铰", "hinge": "单轴铰链", "weld": "刚性固连"}
 WHEEL_KIND_CN = {"omni": "正交滚子轮", "mecanum": "麦克纳姆轮"}
 BASE_LABELS = {
     "free": "自由底座（带 freejoint）",
@@ -288,6 +289,13 @@ def _mirror_lines(rep: dict) -> list[str]:
     elif not rep["mirror"]:
         out.append("没有镜像零件。")
     out += [f"- {k}：{n} 个镜像零件" for k, n in (rep["mirror"] or {}).items()]
+    loops = _dicts(rep.get("loops"))
+    if loops:
+        out += ["", "闭环机构（[[loop]]）："]
+        for lp in loops:
+            kind = str(lp.get("kind") or "connect")
+            klabel = f"{kind}（{LOOP_KIND_CN[kind]}）" if kind in LOOP_KIND_CN else kind
+            out.append(f"- {lp.get('name') or '未命名'}（{klabel}）：{lp.get('link1') or '未知'} ↔ {lp.get('link2') or '未知'}")
     out += ["", *[f"- {h}" for h in rep["hints"]]]
     return out
 
@@ -395,12 +403,42 @@ def _collision_lines(rep: dict) -> list[str]:
     return out
 
 
+def _isaac_lines(rep: dict) -> list[str]:
+    isc = rep.get("isaac")
+    if not isinstance(isc, dict) or not isc.get("enabled"):
+        return []
+    py_name = str(isc.get("isaac_lab_py") or "")
+    urdf_name = str(isc.get("urdf_filename") or "")
+    s2s_name = str(isc.get("sim2sim_json") or "")
+    vis = str(isc.get("visual_mesh") or "obj")
+    col = str(isc.get("collider_type") or "convex_decomposition")
+    diff = bool(isc.get("bfs_differs_from_dfs"))
+    order_txt = (
+        f"PhysX BFS 与 MuJoCo DFS 顺序不同（BFS != DFS），跨仿真器迁移须用 `{s2s_name}` / `ISAAC_TO_MUJOCO` 重排"
+        if diff
+        else "PhysX BFS 与 MuJoCo DFS 顺序一致（BFS == DFS）"
+    )
+    out = [
+        "### Isaac Lab 与 Sim2Sim",
+        "",
+        "输出文件：",
+        *([f"- `{py_name}`（Isaac Lab `ArticulationCfg` 与双向关节重排函数）"] if py_name else []),
+        *([f"- `{urdf_name}`（视觉网格格式：`{vis}`）"] if urdf_name else []),
+        *([f"- `{s2s_name}`（Sim2Sim 关节序映射、mimic 与保留坐标系偏移）"] if s2s_name else []),
+        f"- 碰撞导入策略（`collider_type`）：`{col}`；`merge_fixed_joints = {'true' if isc.get('merge_fixed_joints', True) else 'false'}`。",
+        f"- 关节序对比：{order_txt}。",
+    ]
+    return out
+
+
 def _mujoco_lines(rep: dict) -> list[str]:
+    isaac_tail = _isaac_lines(rep)
+    tail = ["", *isaac_tail] if isaac_tail else []
     mj = rep.get("mujoco")
     if mj is None:
-        return [_missing(rep)]
+        return [*([_missing(rep)]), *tail]
     if not mj.get("enabled"):
-        return ["已关闭（[mujoco] enabled = false）"]
+        return ["已关闭（[mujoco] enabled = false）", *tail]
     if rep.get("failed_step") == "decompose":
         errs = [x for x in rep["diagnostics"] if x["code"] in ("E904", "E905")] or [x for x in rep["diagnostics"] if x["level"] == "error"]
         return ["凸分解失败，这次没有输出 MuJoCo 文件（上一次的也删掉了）：",
@@ -498,7 +536,7 @@ def _mujoco_lines(rep: dict) -> list[str]:
     out += ["", "加载检查："]
     c = mj.get("check")
     if c is None:
-        return out + [_missing(rep)]
+        return [*out, _missing(rep), *tail]
     where = (f"MuJoCo {c['mujoco_version']}，" if c.get("mujoco_version") else "") + (f"用的 Python：{_tilde(' '.join(c['python']))}" if c.get("python") else "")
     where = f"（{where}）" if where else ""
     st, msgs = c.get("status"), c.get("messages") or []
@@ -523,7 +561,7 @@ def _mujoco_lines(rep: dict) -> list[str]:
         out += [f"检查没有跑完{where}：", *(f"- {x}" for x in msgs[:5])]
     else:
         out += [f"状态未知（{st}）。"]
-    return out
+    return [*out, *tail]
 
 
 def _remind_lines(rep: dict) -> list[str]:

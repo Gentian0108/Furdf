@@ -14,11 +14,11 @@ from .config import FOOTPRINT_LINK, sensor_prefix
 from .diag import Diagnostics
 from .meshfmt import dae_triangles
 from .mjcf_read import (
-    FRAME_TOL_DEG, FRAME_TOL_MM, G, MIN_INERTIA, MIN_MASS, PLANAR_JOINTS, REL_TOL, SAG_ANGLE, SAG_SLIDE,
-    _cad_frames, _coupled, _kids, _mimic_coef, _own_load, _planar_yaw_inertia, _subtree, _wheels_by_link,
-    actuator_table, base_kind, floor_height_m, joint_armature, joint_load, link_boxes, min_mass_links,
-    motor_armature, ordered_poses, pose_joint_values, read_mjcf, roller_wheel_links, structure_diffs,
-    wheel_roller_ring, wheel_table,
+    FRAME_TOL_DEG, FRAME_TOL_MM, G, HINGE_HALF_SPAN_M, LOOP_SITE_PREFIX, MIN_INERTIA, MIN_MASS, PLANAR_JOINTS, REL_TOL,
+    SAG_ANGLE, SAG_SLIDE, _cad_frames, _coupled, _kids, _mimic_coef, _own_load, _planar_yaw_inertia, _subtree,
+    _wheels_by_link, actuator_table, base_kind, floor_height_m, frame_quat_wxyz, joint_armature, joint_load, link_boxes,
+    min_mass_links, motor_armature, ordered_poses, plan_loop_mjcf, pose_joint_values, read_mjcf, roller_wheel_links,
+    structure_diffs, wheel_roller_ring, wheel_table,
 )
 from .model import JointModel, LinkModel, RobotModel
 from .tree import fk
@@ -26,12 +26,13 @@ from .urdf import MM, PrimitiveFit, _ang, _fmt, _is_rot, _len, _xyz, axis_rpy, f
 from .vec import Frame, Vec, add, dot, mul, norm, sub
 
 __all__ = [
-    "COMPILER", "DEFAULT_SITE_RADIUS_MM", "FRAME_TOL_DEG", "FRAME_TOL_MM", "G", "GRAY", "MIN_DIAG", "MIN_INERTIA",
-    "MIN_MASS", "OPTION", "PIECE_DIR", "PLANAR_JOINTS", "REL_TOL", "SAG_ANGLE", "SAG_SLIDE", "SCENE_NOTE", "SITE_RGBA",
-    "STL_MAX_FACES", "_cad_frames", "_coupled", "_kids", "_mimic_coef", "_own_load", "_planar_yaw_inertia", "_subtree",
-    "_wheels_by_link", "actuator_table", "base_kind", "contact_excludes", "fit_primitive", "floor_height_m",
-    "joint_armature", "joint_load", "link_boxes", "min_mass_links", "mjcf_text", "motor_armature", "ordered_poses",
-    "piece_file", "piece_name", "pose_joint_values", "read_mjcf", "roller_wheel_links", "scene_text", "structure_diffs",
+    "COMPILER", "DEFAULT_SITE_RADIUS_MM", "FRAME_TOL_DEG", "FRAME_TOL_MM", "G", "GRAY", "HINGE_HALF_SPAN_M",
+    "LOOP_SITE_PREFIX", "MIN_DIAG", "MIN_INERTIA", "MIN_MASS", "OPTION", "PIECE_DIR", "PLANAR_JOINTS", "REL_TOL",
+    "SAG_ANGLE", "SAG_SLIDE", "SCENE_NOTE", "SITE_RGBA", "STL_MAX_FACES", "_cad_frames", "_coupled", "_kids",
+    "_mimic_coef", "_own_load", "_planar_yaw_inertia", "_subtree", "_wheels_by_link", "actuator_table", "base_kind",
+    "contact_excludes", "fit_primitive", "floor_height_m", "frame_quat_wxyz", "joint_armature", "joint_load",
+    "link_boxes", "min_mass_links", "mjcf_text", "motor_armature", "ordered_poses", "piece_file", "piece_name",
+    "plan_loop_mjcf", "pose_joint_values", "read_mjcf", "roller_wheel_links", "scene_text", "structure_diffs",
     "wheel_roller_ring", "wheel_table",
 ]
 
@@ -172,7 +173,7 @@ def _prim_geom_xml(prim: PrimitiveFit, rgba: str, massless: str) -> str:
 def _body(model: RobotModel, k: LinkModel, joint: JointModel | None, kids: dict, links: dict, mins: set[str], free: bool,
           diags: Diagnostics, depth: int, pieces: Mapping[str, int] | None = None, arms: Mapping[str, float] | None = None,
           output_dir: Path | None = None, aux_sites: Mapping[str, str] | None = None, planar: bool = False,
-          wheels_map: Mapping[str, Mapping] | None = None) -> str:
+          wheels_map: Mapping[str, Mapping] | None = None, loop_sites: Mapping[str, list[dict]] | None = None) -> str:
     ind = "  " * depth
     pos, eul = ("0 0 0", None) if joint is None else (_pos(joint.origin), _euler(joint.origin))
     out = f'{ind}<body name={_q(k.name)} pos="{pos}"' + (f' euler="{eul}"' if eul is not None else "") + ">\n"
@@ -230,6 +231,10 @@ def _body(model: RobotModel, k: LinkModel, joint: JointModel | None, kids: dict,
             rgba = SITE_RGBA.get(ck.site_kind, SITE_RGBA["point"])
             out += (f'{ind}  <site name={_q(ck.name)} pos="{_pos(j.origin)}" euler="{_euler(j.origin)}" '
                     f'type="sphere" size="{_site_radius_m(ck)}" rgba="{rgba}" group="4"/>\n')
+    for st in (loop_sites or {}).get(k.name, ()):
+        s_pos = " ".join(_fmt("%.8f", c) for c in st["pos_m"])
+        s_quat = f' quat="{" ".join(_fmt("%.8f", c) for c in st["quat_wxyz"])}"' if st["quat_wxyz"] is not None else ""
+        out += f'{ind}  <site name={_q(st["name"])} pos="{s_pos}"{s_quat} group="4" size="0.002"/>\n'
     if is_wheel and joint is not None and wheels_map is not None:
         ring = wheel_roller_ring(model, k, joint, wheels_map[k.name], output_dir)
         sz_s = _fmt("%.6f", ring["roller_radius_m"])
@@ -246,7 +251,7 @@ def _body(model: RobotModel, k: LinkModel, joint: JointModel | None, kids: dict,
                     f'{ind}  </body>\n')
     for j in kids.get(k.name, ()):
         out += _body(model, links[j.child], j, kids, links, mins, free, diags, depth + 1, pieces, arms, output_dir,
-                     aux_sites, planar, wheels_map)
+                     aux_sites, planar, wheels_map, loop_sites)
     return out + f"{ind}</body>\n"
 
 
@@ -329,6 +334,11 @@ def contact_excludes(model: RobotModel) -> list[tuple[str, str]]:
     for conn in cfg.get("connects", ()):
         if isinstance(conn, dict) and isinstance(conn.get("body1"), str) and isinstance(conn.get("body2"), str):
             add_pair(conn["body1"], conn["body2"])
+    for lp in getattr(model.plan, "loops", ()) or ():
+        lk1 = lp.get("link1") if isinstance(lp, Mapping) else getattr(lp, "link1", None)
+        lk2 = lp.get("link2") if isinstance(lp, Mapping) else getattr(lp, "link2", None)
+        if isinstance(lk1, str) and isinstance(lk2, str):
+            add_pair(lk1, lk2)
     return out
 
 
@@ -559,9 +569,11 @@ def mjcf_text(model: RobotModel, diags: Diagnostics, obj_links: Collection[str] 
     for name, v in motor_armature(model).items():
         arms[name] = arms.get(name, 0.0) + v
     aux_sites = _plan_aux_site_names(model)
+    taken_sites = {k.name for k in model.links if k.site_kind is not None} | set(aux_sites.values())
+    loop_sites, loop_eqs = plan_loop_mjcf(model, taken_sites)
     out += ("  <worldbody>\n"
             + _body(model, links[model.root], None, kids, links, mins, free, diags, 2, pieces, arms, output_dir,
-                    aux_sites, planar, wheels_map)
+                    aux_sites, planar, wheels_map, loop_sites)
             + "  </worldbody>\n")
     ex = contact_excludes(model)
     if ex:
@@ -579,6 +591,9 @@ def mjcf_text(model: RobotModel, diags: Diagnostics, obj_links: Collection[str] 
         if isinstance(conn, dict) and "body1" in conn and "body2" in conn and "anchor_mm" in conn:
             anc = _xyz(tuple(conn["anchor_mm"]), _len)
             eq += f'    <connect body1={_q(conn["body1"])} body2={_q(conn["body2"])} anchor="{anc}"/>\n'
+    for row in loop_eqs:
+        sr_attr = f' solref="{_g(row["solref"][0])} {_g(row["solref"][1])}"' if row["solref"] is not None else ""
+        eq += f'    <{row["tag"]} name={_q(row["name"])} site1={_q(row["site1"])} site2={_q(row["site2"])}{sr_attr}/>\n'
     if eq:
         out += f"  <equality>\n{eq}  </equality>\n"
     rows = actuator_table(model, diags)

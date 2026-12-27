@@ -70,5 +70,6 @@ def test_prompt_rules_and_clues():
 def test_guide_documents_every_mujoco_key():
     g = read("guide.md")
     all_keys = (config.MUJOCO_KEYS + config.MUJOCO_ACTUATOR_KEYS + config.MUJOCO_CONNECT_KEYS
-                + schema.MUJOCO_WHEEL_KEYS + config.POSE_KEYS + config.SITE_KEYS + config.MIRROR_KEYS)
+                + schema.MUJOCO_WHEEL_KEYS + config.POSE_KEYS + config.SITE_KEYS + config.MIRROR_KEYS
+                + schema.ISAAC_KEYS + schema.LOOP_KEYS)
     assert [k.name for k in all_keys if not any(f"`{s}`" in g for s in schema.spellings(k))] == []

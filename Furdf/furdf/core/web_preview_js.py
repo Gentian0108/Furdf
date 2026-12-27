@@ -1,11 +1,14 @@
 """网页 3D 检查工作台的内嵌纯 JS 模块与 WebGL1/WebGL2 交互脚本。只用标准库（零外部依赖）。
 
-包含五个逻辑段：FK（3D 正运动学与 mimic 从动链）、Inflate（RFC 1950/1951 纯 JS zlib 解压回退）、
+包含六个逻辑段：FK（3D 正运动学与 mimic 从动链）、Inflate（RFC 1950/1951 纯 JS zlib 解压回退）、
 MeshDec（Uint16/Int8/Uint32 量化网格解包）、Workbench（朝向罗盘、相机反投影射线、刚体逆变换 + AABB +
-Möller–Trumbore 射线拾取、[[pose]] TOML 片段生成）与 WebGL1/WebGL2 查看器主循环。
+Möller–Trumbore 射线拾取、[[pose]] TOML 片段生成）、SelfCollide（3D GJK 实时自碰撞检测）与查看器主循环。
 """
+import importlib
 
-__all__ = ["VIEWER_JS_FK", "VIEWER_JS_INFLATE", "VIEWER_JS_MESHDEC", "VIEWER_JS_WORKBENCH", "VIEWER_JS", "_JS", "build_viewer_js"]
+__all__ = ["VIEWER_JS_FK", "VIEWER_JS_INFLATE", "VIEWER_JS_MESHDEC", "VIEWER_JS_WORKBENCH", "VIEWER_JS_COLLIDE", "VIEWER_JS", "_JS", "build_viewer_js"]
+
+VIEWER_JS_COLLIDE = importlib.import_module(".web_preview_col_js", __package__ or "furdf.core").VIEWER_JS_COLLIDE
 
 VIEWER_JS_FK = r"""// ==== FK-BEGIN ====
 var FK = (function () {
@@ -183,9 +186,7 @@ var MeshDec = (function () {
     }
     return new Float32Array(bin.buffer, bin.byteOffset + ref[0], ref[1]);
   }
-  function decodeIdx(bin, ref, idxType) {
-    return idxType === "u16" ? new Uint16Array(bin.buffer, bin.byteOffset + ref[0], ref[1]) : new Uint32Array(bin.buffer, bin.byteOffset + ref[0], ref[1]);
-  }
+  function decodeIdx(bin, ref, idxType) { return idxType === "u16" ? new Uint16Array(bin.buffer, bin.byteOffset + ref[0], ref[1]) : new Uint32Array(bin.buffer, bin.byteOffset + ref[0], ref[1]); }
   return { decodePos: decodePos, decodeNrm: decodeNrm, decodeIdx: decodeIdx };
 })();
 // ==== MESHDEC-END ===="""
@@ -337,10 +338,7 @@ function scale3(a, s) { return [a[0] * s, a[1] * s, a[2] * s]; }
 function dot3(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 function cross3(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
 function basis(u) { u = FK.unit(u); var ref = Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], e2 = FK.unit(cross3(u, ref)); return [cross3(e2, u), e2, u]; }
-function placeZ(p, d, sx, sy, sz) {
-  var b = basis(d);
-  return [b[0][0] * sx, b[0][1] * sx, b[0][2] * sx, 0, b[1][0] * sy, b[1][1] * sy, b[1][2] * sy, 0, b[2][0] * sz, b[2][1] * sz, b[2][2] * sz, 0, p[0], p[1], p[2], 1];
-}
+function placeZ(p, d, sx, sy, sz) { var b = basis(d); return [b[0][0] * sx, b[0][1] * sx, b[0][2] * sx, 0, b[1][0] * sy, b[1][1] * sy, b[1][2] * sy, 0, b[2][0] * sz, b[2][1] * sz, b[2][2] * sz, 0, p[0], p[1], p[2], 1]; }
 function normalMat3(m) {
   var a00 = m[0], a01 = m[4], a02 = m[8], a10 = m[1], a11 = m[5], a12 = m[9], a20 = m[2], a21 = m[6], a22 = m[10];
   var b01 = a22 * a11 - a12 * a21, b11 = -a22 * a10 + a12 * a20, b21 = a21 * a10 - a11 * a20, det = a00 * b01 + a01 * b11 + a02 * b21;
@@ -358,8 +356,16 @@ joints.forEach(function (j) { jointBy[j.name] = j; });
 links.forEach(function (L) { linkBy[L.name] = L; });
 var drivers = joints.filter(function (j) { return j.type !== "fixed" && !(j.mimic && jointBy[j.mimic.joint]); });
 var followers = joints.filter(function (j) { return j.type !== "fixed" && j.mimic && jointBy[j.mimic.joint]; });
-var q = {}, view = { color: robot.visual_colors === "links" ? "link" : "real", visual: true, coll: false, axes: true, marks: false, compass: true };
-var dirty = true, R = 0.3, groundZ = 0, activePose = null, selectedLink = null, flashedRow = null;
+var q = {}, view = { color: robot.visual_colors === "links" ? "link" : "real", visual: true, coll: false, axes: true, marks: false, compass: true, selfColl: false };
+var dirty = true, R = 0.3, groundZ = 0, activePose = null, selectedLink = null, flashedRow = null, meshesReady = false;
+var excludeSet = SelfCollide.buildExcludeSet(P.collision_excludes, joints), restCollSet = {}, collState = null;
+function refreshSelfColl(frames) {
+  var pill = $("self-coll-status");
+  if (!view.selfColl) { collState = null; if (pill) { pill.style.display = "none"; } return; }
+  if (!meshesReady) { return; }
+  collState = SelfCollide.detect(links, frames || FK.forward(P, q).frames, excludeSet, restCollSet);
+  if (pill) { var hit = collState.pairs.length > 0; pill.style.display = "block"; pill.className = "coll-pill " + (hit ? "hit" : "ok"); pill.classList.toggle("hit", hit); pill.classList.toggle("ok", !hit); pill.textContent = SelfCollide.formatStatus(collState); }
+}
 $("title").textContent = robot.name || "robot"; document.title = (robot.name || "robot") + " · 3D 预览";
 $("subtitle").textContent = (robot.generator || "Furdf") + " 生成 · 根 link：" + P.root + " · 单位：米 / 度";
 var triCount = 0;
@@ -374,10 +380,7 @@ $("corner").textContent = (triCount ? (triCount >= 10000 ? (triCount / 10000).to
 if ((P.warnings || []).length) { $("warns").textContent = "提示：\n" + P.warnings.join("\n"); }
 function jointUnit(j) { return FK.isRot(j.type) ? { k: DEG, u: "°", step: 0.1, nd: 1 } : { k: 1000, u: "mm", step: 0.1, nd: 1 }; }
 function jointRange(j) { return j.limit ? [j.limit.lower, j.limit.upper] : (FK.isRot(j.type) ? [-Math.PI, Math.PI] : [-0.1, 0.1]); }
-function refreshPoseTomlIfOpen() {
-  var box = $("pose-toml-box");
-  if (box && box.style.display === "block") { var txt = Workbench.formatPoseToml(joints, q, P.poses), ta = $("pose-toml-text"); ta.value = txt; ta.textContent = txt; }
-}
+function refreshPoseTomlIfOpen() { var box = $("pose-toml-box"); if (box && box.style.display === "block") { var txt = Workbench.formatPoseToml(joints, q, P.poses), ta = $("pose-toml-text"); ta.value = txt; ta.textContent = txt; } }
 var sliders = {};
 drivers.forEach(function (j) {
   var u = jointUnit(j), rg = jointRange(j), row = el("div", "jrow"), head = el("div", "jhead"), ctl = el("div", "jctl");
@@ -389,7 +392,7 @@ drivers.forEach(function (j) {
     if (!isFinite(v)) { return; }
     v = Math.min(rg[1], Math.max(rg[0], v)); q[j.name] = v;
     if (from !== r) { r.value = String(v * u.k); } if (from !== n) { n.value = fmt(v * u.k, u.nd); }
-    activePose = null; markPose(); updateFollowers(); refreshPoseTomlIfOpen(); dirty = true;
+    activePose = null; markPose(); updateFollowers(); refreshPoseTomlIfOpen(); refreshSelfColl(); dirty = true;
   }
   r.addEventListener("input", function () { set(parseFloat(r.value) / u.k, r); });
   n.addEventListener("change", function () { set(parseFloat(n.value) / u.k, n); n.value = fmt(q[j.name] * u.k, u.nd); });
@@ -411,7 +414,7 @@ function applyPose(p) {
     var s = sliders[j.name], rg = jointRange(j), v = Math.min(rg[1], Math.max(rg[0], q[j.name]));
     q[j.name] = v; s.range.value = String(v * s.u.k); s.num.value = fmt(v * s.u.k, s.u.nd);
   });
-  activePose = p ? p.name : "__zero__"; markPose(); updateFollowers(); refreshPoseTomlIfOpen(); dirty = true;
+  activePose = p ? p.name : "__zero__"; markPose(); updateFollowers(); refreshPoseTomlIfOpen(); refreshSelfColl(); dirty = true;
 }
 function markPose() { poseButtons.forEach(function (b) { b.btn.classList.toggle("on", b.key === activePose); }); }
 (function () {
@@ -472,6 +475,8 @@ setColor(view.color);
 [["show-visual", "visual"], ["show-coll", "coll"], ["show-axes", "axes"], ["show-marks", "marks"], ["chk-compass", "compass"]].forEach(function (p) {
   var c = $(p[0]); view[p[1]] = !!c.checked; c.addEventListener("change", function () { view[p[1]] = !!c.checked; dirty = true; });
 });
+var cSelf = $("chk-self-coll"); if (cSelf.tagName === "div") { cSelf.checked = false; } view.selfColl = !!cSelf.checked;
+cSelf.addEventListener("change", function () { view.selfColl = !!cSelf.checked; refreshSelfColl(); dirty = true; });
 if (!links.some(function (L) { return !!L.visual_mesh; })) { $("lab-visual").classList.add("off"); $("lab-visual").appendChild(el("span", "sub", "（没有网格）")); }
 if (!links.some(function (L) { return (L.collisions || []).length > 0; })) { $("show-coll").disabled = true; $("lab-coll").classList.add("off"); $("lab-coll").appendChild(el("span", "sub", "（没有碰撞体）")); }
 
@@ -483,7 +488,7 @@ if (!gl) { say("这个浏览器不支持 WebGL，看不了 3D 画面（关节和
 var UINT = GL2 || !!gl.getExtension("OES_element_index_uint");
 var PREC = "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n";
 var VS_LIT = "attribute vec3 aPos;\nattribute vec3 aNrm;\nuniform mat4 uVP;\nuniform mat4 uM;\nuniform mat3 uN;\nvarying vec3 vW;\nvarying vec3 vN;\nvoid main() { vec4 w = uM * vec4(aPos, 1.0); vW = w.xyz; vN = normalize(uN * aNrm); gl_Position = uVP * w; }\n";
-var FS_LIT = "uniform vec4 uColor;\nuniform vec3 uEye;\nuniform vec4 uHighlight;\nvarying vec3 vW;\nvarying vec3 vN;\nvoid main() {\n  vec3 n = normalize(vN), v = normalize(uEye - vW);\n  if (dot(n, v) < 0.0) { n = -n; }\n  vec3 l1 = normalize(vec3(0.45, 0.35, 0.82)), l2 = normalize(vec3(-0.6, -0.3, 0.4));\n  float d = 0.28 + 0.52 * max(dot(n, l1), 0.0) + 0.18 * max(dot(n, l2), 0.0) + 0.20 * max(dot(n, v), 0.0);\n  float s = pow(max(dot(n, normalize(l1 + v)), 0.0), 48.0) * 0.22;\n  vec3 col = uColor.rgb * d + vec3(s);\n  if (uHighlight.a > 0.0) {\n    float rim = pow(1.0 - max(dot(n, v), 0.0), 2.2);\n    col = mix(col, uHighlight.rgb, 0.26 * uHighlight.a) + uHighlight.rgb * (0.42 * rim * uHighlight.a);\n  }\n  gl_FragColor = vec4(col, uColor.a);\n}\n";
+var FS_LIT = "uniform vec4 uColor;\nuniform vec3 uEye;\nuniform vec4 uHighlight;\nvarying vec3 vW;\nvarying vec3 vN;\nvoid main() {\n  vec3 n = normalize(vN), v = normalize(uEye - vW);\n  if (dot(n, v) < 0.0) { n = -n; }\n  vec3 l1 = normalize(vec3(0.45, 0.35, 0.82)), l2 = normalize(vec3(-0.6, -0.3, 0.4));\n  float d = 0.28 + 0.52 * max(dot(n, l1), 0.0) + 0.18 * max(dot(n, l2), 0.0) + 0.20 * max(dot(n, v), 0.0);\n  float s = pow(max(dot(n, normalize(l1 + v)), 0.0), 48.0) * 0.22;\n  vec3 col = uColor.rgb * d + vec3(s);\n  if (uHighlight.a > 0.0) {\n    float rim = pow(1.0 - max(dot(n, v), 0.0), 2.2);\n    col = mix(col, uHighlight.rgb, 0.34 * uHighlight.a) + uHighlight.rgb * (0.44 * rim * uHighlight.a);\n  }\n  gl_FragColor = vec4(col, uColor.a);\n}\n";
 var VS_FLAT = "attribute vec3 aPos;\nuniform mat4 uVP;\nuniform mat4 uM;\nvoid main() { gl_Position = uVP * (uM * vec4(aPos, 1.0)); }\n";
 var FS_FLAT = "uniform vec4 uColor;\nvoid main() { gl_FragColor = uColor; }\n";
 function source(src, frag) {
@@ -507,14 +512,11 @@ function program(vs, fs) {
            uM: gl.getUniformLocation(p, "uM"), uN: gl.getUniformLocation(p, "uN"), uColor: gl.getUniformLocation(p, "uColor"),
            uEye: gl.getUniformLocation(p, "uEye"), uHighlight: gl.getUniformLocation(p, "uHighlight") };
 }
-var LIT, FLAT, HI_ON = new Float32Array([1.0, 0.72, 0.22, 1.0]), HI_OFF = new Float32Array([0, 0, 0, 0]);
+var LIT, FLAT, HI_ON = new Float32Array([1.0, 0.72, 0.22, 1.0]), HI_COL = new Float32Array([1.0, 0.2, 0.2, 0.78]), HI_COL_SEL = new Float32Array([1.0, 0.18, 0.18, 0.96]), HI_OFF = new Float32Array([0, 0, 0, 0]);
+function linkHi(name) { var col = view.selfColl && collState && collState.collidingLinks.has(name), sel = name === selectedLink; return col ? (sel ? HI_COL_SEL : HI_COL) : (sel ? HI_ON : null); }
 try { LIT = program(VS_LIT, FS_LIT); FLAT = program(VS_FLAT, FS_FLAT); } catch (e) { say(String(e.message || e)); return; }
 function buffer(data) { var b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); return b; }
-function expand(arr, idx) {
-  var out = new Float32Array(idx.length * 3);
-  for (var i = 0; i < idx.length; i++) { var k = idx[i] * 3; out[i * 3] = arr[k]; out[i * 3 + 1] = arr[k + 1]; out[i * 3 + 2] = arr[k + 2]; }
-  return out;
-}
+function expand(arr, idx) { var out = new Float32Array(idx.length * 3); for (var i = 0; i < idx.length; i++) { var k = idx[i] * 3; out[i * 3] = arr[k]; out[i * 3 + 1] = arr[k + 1]; out[i * 3 + 2] = arr[k + 2]; } return out; }
 function mesh(pos, nrm, idx, sharedPos, sharedNrm) {
   if (idx && !(idx instanceof Uint16Array) && !UINT && pos.length / 3 > 65535) { pos = expand(pos, idx); nrm = nrm ? expand(nrm, idx) : null; idx = null; sharedPos = null; sharedNrm = null; }
   var m = { vbo: sharedPos || buffer(pos), nbo: nrm ? (sharedNrm || buffer(nrm)) : null, ibo: null, n: 0, type: 0 };
@@ -534,7 +536,7 @@ function use(pr, VP, eye) {
 function draw(m, M, color, mode, hi) {
   var pr = curProg; gl.uniformMatrix4fv(pr.uM, false, new Float32Array(M));
   if (pr.uN) { gl.uniformMatrix3fv(pr.uN, false, new Float32Array(normalMat3(M))); }
-  if (pr.uHighlight) { gl.uniform4fv(pr.uHighlight, hi ? HI_ON : HI_OFF); }
+  if (pr.uHighlight) { gl.uniform4fv(pr.uHighlight, hi ? (hi === true ? HI_ON : hi) : HI_OFF); }
   gl.uniform4fv(pr.uColor, new Float32Array(color));
   gl.bindBuffer(gl.ARRAY_BUFFER, m.vbo); gl.enableVertexAttribArray(pr.aPos); gl.vertexAttribPointer(pr.aPos, 3, gl.FLOAT, false, 0, 0);
   if (pr.aNrm >= 0 && m.nbo) { gl.bindBuffer(gl.ARRAY_BUFFER, m.nbo); gl.enableVertexAttribArray(pr.aNrm); gl.vertexAttribPointer(pr.aNrm, 3, gl.FLOAT, false, 0, 0); }
@@ -637,15 +639,13 @@ function setupMeshes() {
       } else { var pr = primitive(c); L.cgpu.push({ m: pr.solid, w: pr.wire, design: false, idx: ci }); L.pickColl.push({ pos: pr.pos, aabb: Workbench.computeAabb(pr.pos), design: false }); }
     });
   });
+  SelfCollide.prepareLinks(links, bin); restCollSet = SelfCollide.computeRestSet(links, FK.forward(P, {}).frames, excludeSet); meshesReady = true; refreshSelfColl();
 }
 
 // ---------------------------------------------------------------- 相机、罗盘、辅助轴与绘制
 var cam = { az: 0.6, el: 0.42, dist: 1, target: [0, 0, 0], fov: 40 * Math.PI / 180 };
 function eyePos() { var ce = Math.cos(cam.el); return [cam.target[0] + cam.dist * ce * Math.cos(cam.az), cam.target[1] + cam.dist * ce * Math.sin(cam.az), cam.target[2] + cam.dist * Math.sin(cam.el)]; }
-function lookAt(e, t) {
-  var f = FK.unit(sub3(t, e)), s = FK.unit(cross3(f, [0, 0, 1])), u = cross3(s, f);
-  return [s[0], u[0], -f[0], 0, s[1], u[1], -f[1], 0, s[2], u[2], -f[2], 0, -dot3(s, e), -dot3(u, e), dot3(f, e), 1];
-}
+function lookAt(e, t) { var f = FK.unit(sub3(t, e)), s = FK.unit(cross3(f, [0, 0, 1])), u = cross3(s, f); return [s[0], u[0], -f[0], 0, s[1], u[1], -f[1], 0, s[2], u[2], -f[2], 0, -dot3(s, e), -dot3(u, e), dot3(f, e), 1]; }
 function perspective(fovy, aspect, n, f) { var t = 1 / Math.tan(fovy / 2); return [t / aspect, 0, 0, 0, 0, t, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0]; }
 function bounds(frames) {
   var lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
@@ -666,10 +666,7 @@ function resetView() {
 }
 $("reset").addEventListener("click", resetView);
 var gizmos = [], grid = null, gridStep = 0.1, triad = null, rootTriad = null, markSize = 0.02, compass = null;
-function plusLines(center, e1, e2, arm) {
-  var a0 = sub3(center, scale3(e1, arm)), a1 = add3(center, scale3(e1, arm)), b0 = sub3(center, scale3(e2, arm)), b1 = add3(center, scale3(e2, arm));
-  return [a0[0], a0[1], a0[2], a1[0], a1[1], a1[2], b0[0], b0[1], b0[2], b1[0], b1[1], b1[2]];
-}
+function plusLines(center, e1, e2, arm) { var a0 = sub3(center, scale3(e1, arm)), a1 = add3(center, scale3(e1, arm)), b0 = sub3(center, scale3(e2, arm)), b1 = add3(center, scale3(e2, arm)); return [a0[0], a0[1], a0[2], a1[0], a1[1], a1[2], b0[0], b0[1], b0[2], b1[0], b1[1], b1[2]]; }
 function setupScene() {
   var f0 = FK.forward(P, q).frames, b = bounds(f0);
   R = Math.max(0.03, 0.5 * Math.sqrt(dot3(sub3(b[1], b[0]), sub3(b[1], b[0]))));
@@ -744,7 +741,7 @@ function render() {
   if (view.visual) {
     links.forEach(function (L) {
       if (!F[L.name] || !L.gpu.length) { return; }
-      var M = FK.mul(F[L.name], L.vo), hi = L.name === selectedLink;
+      var M = FK.mul(F[L.name], L.vo), hi = linkHi(L.name);
       L.gpu.forEach(function (g) { var c = view.color === "link" && L.palette_color ? L.palette_color : g.rgba; if (c[3] < 0.999) { later.push([g.m, M, c, hi]); } else { draw(g.m, M, c, gl.TRIANGLES, hi); } });
     });
   }
@@ -753,7 +750,7 @@ function render() {
   if (view.coll) {
     var alpha = view.visual ? 0.30 : 0.56;
     links.forEach(function (L) {
-      if (!F[L.name]) { return; } var hi = L.name === selectedLink;
+      if (!F[L.name]) { return; } var hi = linkHi(L.name);
       L.cgpu.forEach(function (c) { var rgb = COLL_PAL[c.idx % COLL_PAL.length]; draw(c.m, c.design ? FK.mul(F[L.name], L.vo) : F[L.name], [rgb[0], rgb[1], rgb[2], alpha], gl.TRIANGLES, hi); });
     });
     use(FLAT, VP, e);
@@ -882,8 +879,8 @@ else {
 
 
 def build_viewer_js() -> str:
-    """拼装完整的内联查看器 JS（含 FK / INFLATE / MESHDEC / WORKBENCH 标记段与 WebGL1/WebGL2 渲染器）。"""
-    return "\n".join((_VIEWER_JS_HEAD, VIEWER_JS_FK, "", VIEWER_JS_INFLATE, "", VIEWER_JS_MESHDEC, "", VIEWER_JS_WORKBENCH, "", _VIEWER_JS_RUNTIME))
+    """拼装完整的内联查看器 JS（含 FK / INFLATE / MESHDEC / WORKBENCH / COLLIDE 标记段与 WebGL1/WebGL2 渲染器）。"""
+    return "\n".join((_VIEWER_JS_HEAD, VIEWER_JS_FK, "", VIEWER_JS_INFLATE, "", VIEWER_JS_MESHDEC, "", VIEWER_JS_WORKBENCH, "", VIEWER_JS_COLLIDE, "", _VIEWER_JS_RUNTIME))
 
 
 VIEWER_JS = build_viewer_js()

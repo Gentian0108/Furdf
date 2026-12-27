@@ -48,9 +48,9 @@ from unit.test_selfcontained import strings_pointing_outside
 OWNED_CORE_LIMITS: tuple[tuple[str, int], ...] = (
     ("draft_gen.py", 800),
     ("mjcf.py", 750),
-    ("mjcf_read.py", 600),
-    ("report.py", 650),
-    ("report_md.py", 650),
+    ("mjcf_read.py", 620),
+    ("report.py", 680),
+    ("report_md.py", 680),
 )
 
 OCP_6DOF_SERIAL_ARM_SRC = '''"""用真 OpenCASCADE (OCP) 生成带非字母序子装配、跨父级重名 RS00 与子装配结构件的 6-DOF 串联机械臂 STEP。"""

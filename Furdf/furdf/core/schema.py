@@ -73,6 +73,25 @@ SENSOR_KEYS = (
     Key("imu", "bool"),
     Key("collision", "any", default=True),
 )
+ISAAC_VISUAL_MESHES = ("obj", "dae")
+ISAAC_KEYS = (
+    Key("enabled", "bool", default=False),
+    Key("visual_mesh", "str", default="obj"),
+    Key("fix_base", "bool"),
+    Key("merge_fixed_joints", "bool", default=True),
+    Key("self_collisions", "bool", default=False),
+)
+LOOP_KINDS = ("connect", "hinge", "weld")
+LOOP_KEYS = (
+    Key("name", "str"),
+    Key("kind", "str", default="connect"),
+    Key("link1", "str", required=True),
+    Key("link2", "str", required=True),
+    Key("anchor", "table", required=True),
+    Key("anchor2", "table"),
+    Key("axis", "any"),
+    Key("solref", "any"),
+)
 
 
 class Kind:

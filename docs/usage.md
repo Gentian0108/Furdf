@@ -18,6 +18,7 @@
   cache/                 结构清单、网格缓存、构建中间文件，不用手动改
   <机器人名>.urdf  meshes/  <机器人名>_preview.html  <机器人名>_preview.blend  report.md  report.json  renders/    成品
   <机器人名>.xml  scene.xml                                         成品：MuJoCo 模型（要装 CoACD，见「在 MuJoCo 里打开」）
+  <机器人名>_isaac_lab.py  <机器人名>_isaac.urdf  <机器人名>_sim2sim.json    可选成品：Isaac Lab 配置与 Sim2Sim 关节序映射（[isaac] enabled = true）
 ```
 
 成品放哪里由配置里的 `output` 决定，相对配置文件所在的文件夹，默认 `"."`，也就是配置文件所在的文件夹。配置放在工作文件夹里时，成品就和工作文件夹放在一起。
@@ -117,7 +118,7 @@ parts = ["*"]
 - 第 11 节「MuJoCo」：底座、执行器表、补了最小质量的 link、每个 link 的碰撞块数和胖度、加载检查的结果。
 - 第 12 节「提醒」：需要你知道但不算错的事。
 
-再打开 `renders/` 里的图：`overview.png` 等检查图始终按每个 link 一种颜色渲染，每种颜色应该正好是一起动的那些零件；若设计里带有零件外观色（默认 `visual_colors = "cad"`），还会多出一张保留真实 CAD 配色的 `appearance.png`，`.dae`、`<机器人名>_preview.html` 和 `<机器人名>_preview.blend` 也保留逐零件外观色（想一律按 link 上调色板色可在 `[robot]` 写 `visual_colors = "links"`）。最后直接在浏览器里双击打开 `<机器人名>_preview.html`（零安装离线单文件 3D 检查工作台，含地面朝向罗盘 `前方 +X` / `左 +Y` / `上 +Z`、单击 3D 模型点选任意 link 查看父关节 / 质量 / 外观面数 / 认领零件清单、一键复制当前滑块姿态为 `[[pose]]` TOML，并可切换真实外观 / 分块检查、碰撞体、质心与传感器 / `[[site]]` 标记及拖动关节滑块；也可在 Blender 打开 `<机器人名>_preview.blend`），对照每个活动关节上的 3D `+` 正向指示箭头（转动关节为橙金色右手定则圆弧箭头，滑动关节为青蓝色直箭头）确认正方向与限位无误。
+再打开 `renders/` 里的图：`overview.png` 等检查图始终按每个 link 一种颜色渲染，每种颜色应该正好是一起动的那些零件；若设计里带有零件外观色（默认 `visual_colors = "cad"`），还会多出一张保留真实 CAD 配色的 `appearance.png`，`.dae`、`<机器人名>_preview.html` 和 `<机器人名>_preview.blend` 也保留逐零件外观色（想一律按 link 上调色板色可在 `[robot]` 写 `visual_colors = "links"`）。最后直接在浏览器里双击打开 `<机器人名>_preview.html`（零安装离线单文件 3D 检查工作台，含地面朝向罗盘 `前方 +X` / `左 +Y` / `上 +Z`、单击 3D 模型点选任意 link 查看父关节 / 质量 / 外观面数 / 认领零件清单、勾选「自碰撞检测」（`#chk-self-coll`）在拖动滑块时基于 3D GJK 实时绯红高亮穿模碰撞对、一键复制当前滑块姿态为 `[[pose]]` TOML，并可切换真实外观 / 分块检查、碰撞体、质心与传感器 / `[[site]]` 标记及拖动关节滑块；也可在 Blender 打开 `<机器人名>_preview.blend`），对照每个活动关节上的 3D `+` 正向指示箭头（转动关节为橙金色右手定则圆弧箭头，滑动关节为青蓝色直箭头）确认正方向与限位无误。
 
 ## 标定
 
@@ -221,7 +222,7 @@ python -m mujoco.viewer --mjcf scene.xml
 - `mujoco` 是可选的，和 `coacd` 分开：它只用来加载检查和打开查看器，没装只在报告里给一条提示 I901，不影响其他输出；`coacd` 没装则 MuJoCo 文件出不来（见上）。
 - 测过的 MuJoCo 版本：4.2.0（Python 3.11 和 3.14）。最低要 3.1.0：Furdf 给位置执行器写的 `kv` 属性是 3.1.0 才有的。
 - 能动的关节默认带执行器，底座、执行器、`response_hz`、`coacd_threshold`、关节阻尼 `damping` 与静摩擦 `friction`、闭环铰接 `[[mujoco.connect]]` 怎么写见 [docs/format.md](format.md) 第 6、15 节；不想要这项输出就写 `[mujoco]` 的 `enabled = false`。
-- 并联或四杆等闭环机构：URDF 只能表达树，先断开回路里的一处关节，再在 `[mujoco]` 下写 `[[mujoco.connect]]`（指定 `body1`、`body2` 和球铰 `anchor`）在 MuJoCo 里闭合；闭环回路上的关节在零位读数（`qpos0`）下必须保持 CAD 装配姿态。
+- 并联或四杆等闭环机构：URDF 只能表达树，先断开回路里的一处关节，再在顶层写 `[[loop]]`（支持 `kind = "connect"` 球铰、`"hinge"` 单轴铰链、`"weld"` 刚性固连，回路带 `zero_offset_deg` / `zero_offset_mm` 或开环装配 `anchor2` 均可在 MuJoCo 里精确闭合，并同步导出到 Isaac 的 `CLOSED_LOOPS` 与 3D 预览碰撞豁免；旧式 `[mujoco]` 下的 `[[mujoco.connect]]` 仍兼容但要求回路在 `qpos0` 下保持 CAD 姿态），详见 [docs/format.md](format.md) 第 15、16 节。
 - 相机、IMU 与感应点（`[[site]]`）：库条目或 `[[sensor]]` 带 `fovy_deg` 时，MJCF 的 `<camera>` 自动写入垂直视场角 `fovy`；带 `imu = true`（如内置 `livox_*`、`realsense_d435i` 和 `orbbec_gemini_335*` 的 `imu` 附加坐标系，或手写 `imu = true`）时，自动在 `<sensor>` 下生成三轴加速度计、陀螺仪和四元数传感器；顶层 `[[site]]` 在父 body 上生成第 4 组球形 `<site>`，`kind = "touch"` 自动绑定 `<touch>` 触觉传感器，`kind = "force"` 自动绑定 `<force>` 与 `<torque>` 六维力/力矩传感器。
 - 预设姿态：需要站立、下蹲或收拢等关键帧时，在顶层写 `[[pose]]`（给 `name`、`joints = { 关节名 = 度或mm }`，可选 `default = true` 排到 keyframe 0；mimic 从动值与自由底座贴地高度自动推算）。
 - 默认的位置执行器能撑住关节带动的那些零件的自重（机械臂、云台）；腿式机器人站着时腿还要扛机身，默认值不够，要写 `kp`。`continuous` 关节用速度执行器，不算重力，偏心的会被自重带着慢慢转，要更有劲就写 `kv`。默认值也不知道真实电机多大力：写了 `effort` 或 `motor` 才会限制最大力，都不写的话目标离得越远推得越狠，可能压进别的东西里；要像真电机，在关节上写 `motor`（见下面「本地电机库」）；只想让关节更硬或更软，用 `[[mujoco.actuator]]` 写 `kp`。
@@ -269,6 +270,24 @@ CAD 里本来就叠在一起的两个零件，在 MuJoCo 里一加载就会互�
 ```
 
 这样会关掉这两个 link 之间的全部碰撞，不只是叠着的那一小块：夹爪两指之间、手臂和底座之间不要用，否则两指会互相穿过，手臂会穿过底座。
+
+## 在 Isaac Lab 里打开与 Sim2Sim
+
+需要在 NVIDIA Isaac Lab（`isaaclab` 2.x 或 `omni.isaac.lab` 1.x）中导入机器人或与 MuJoCo 做策略迁移（Sim2Sim）时，在配置里加一段 `[isaac]`（详见 [docs/format.md](format.md) 第 16 节）：
+
+```toml
+[isaac]
+enabled = true
+visual_mesh = "obj"
+merge_fixed_joints = true
+self_collisions = false
+```
+
+开启后构建会额外产出三类文件（改回 `enabled = false` 后重跑会自动清理）：
+
+- `<机器人名>_isaac.urdf` 与 `meshes/<link>.obj` + `meshes/<link>.mtl`（默认 `visual_mesh = "obj"` 时生成）：把多零件多颜色的 `.dae` 转为同目录裸名 `mtllib` 的 Wavefront `.obj` + `.mtl`，解决 USD URDF Importer 读 COLLADA 时常见的单色丢失问题；若同时设了 `[robot] urdf_collision = "convex"`，碰撞网格直接复用 CoACD 凸块 STL 并将 `collider_type` 设为 `"convex_hull"`。
+- `<机器人名>_isaac_lab.py`：零外部依赖纯 Python 模块（未装 Isaac Lab 也能直接 `import` 读取常量和转换函数，装有 Isaac Lab 时自动实例化 `ROBOT_CFG` / `make_articulation_cfg()`），自动按电机与负载分组生成 `ImplicitActuatorCfg`、把 `mimic` 从动关节隔离到 0 刚度 0 阻尼的 `mimic_passive` 组、在 `SENSOR_AND_SITE_FRAMES` 保留被 `merge_fixed_joints = true` 合并的传感器与 `[[site]]` 刚体偏移，并在 `CLOSED_LOOPS` 导出 `[[loop]]` 局部锚点与铰轴元数据。
+- `<机器人名>_sim2sim.json`：记录 PhysX 广度优先（BFS）与 MuJoCo 深度优先（DFS）在多分支机身（如四足、双臂、带夹爪机械臂）上的双向关节序置换索引（也可直接调用 `<机器人名>_isaac_lab.py` 里的 `isaac_to_mujoco(q)` / `mujoco_to_isaac(q)` 对一维列表或二维批量张量重排）。
 
 ## 碰撞体
 

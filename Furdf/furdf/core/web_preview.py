@@ -736,7 +736,8 @@ def _link_entry(
     xyz, rpy = design.xyz_rpy()
     radius_mm = getattr(k, "site_radius_mm", None) or DEFAULT_SITE_RADIUS_MM
     entry = {
-        "name": k.name, "frame_only": bool(k.frame_only), "sensor_type": k.sensor_type, "is_imu": bool(getattr(k, "is_imu", False)),
+        "name": k.name, "frame_only": bool(k.frame_only), "collidable": bool(model.plan.collision and getattr(k, "collision", True) and not k.frame_only),
+        "sensor_type": k.sensor_type, "is_imu": bool(getattr(k, "is_imu", False)),
         "site_kind": getattr(k, "site_kind", None), "site_radius_m": _r(radius_mm * MM),
         "palette_color": None, "color": _vec(k.color, nd=6) if k.color is not None else None,
         "mass": _r(raw_mass, 4), "tris": 0, "parent_joint": parent_joint,
@@ -823,6 +824,27 @@ def _ground_z_m(model: RobotModel) -> float | None:
     return None  # 没有地面高度：页面按网格最低点放网格地面
 
 
+def _collision_excludes(model: RobotModel) -> list[list[str]]:
+    valid = {k.name for k in model.links}
+    pairs: set[tuple[str, str]] = set()
+
+    def add(a: object, b: object) -> None:
+        if isinstance(a, str) and isinstance(b, str) and a != b and a in valid and b in valid:
+            pairs.add((a, b) if a < b else (b, a))
+
+    for a, b in mjcf.contact_excludes(model):
+        add(a, b)
+    for j in model.joints:
+        add(j.parent, j.child)
+    for lp in getattr(model.plan, "loops", ()) or ():
+        if isinstance(lp, dict):
+            add(lp.get("link1") or lp.get("body1"), lp.get("link2") or lp.get("body2"))
+        else:
+            add(getattr(lp, "link1", None) or getattr(lp, "body1", None),
+                getattr(lp, "link2", None) or getattr(lp, "body2", None))
+    return [[a, b] for a, b in sorted(pairs)]
+
+
 def build_payload(model: RobotModel, output_dir: Path) -> dict:
     """页面要的全部数据（可 JSON 化）。网格放在 payload["blob"]：zlib 压缩后 base64 的一块二进制，各处用 [字节偏移, 元素个数] 引用。"""
     output_dir = Path(output_dir)
@@ -862,6 +884,7 @@ def build_payload(model: RobotModel, output_dir: Path) -> dict:
         "root": model.root,
         "links": links,
         "joints": [_joint_entry(j, by_name) for j in model.joints],
+        "collision_excludes": _collision_excludes(model),
         "poses": _poses(model, by_name),
         "warnings": warnings,
         "blob": {"encoding": "zlib+base64", "raw_bytes": len(raw), "data": base64.b64encode(compressed).decode("ascii")},

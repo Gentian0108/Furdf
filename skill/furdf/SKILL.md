@@ -16,7 +16,7 @@ description: 为 Fusion 或 STEP 里的机器人总装起草并调通 Furdf 配�
 - `config_template.toml`：空配置模板。
 - `fusion_draft.toml` / `step_draft.toml`（可选）：Fusion 含关节或 `import-step` 导入时生成的起步草稿（`step_draft.toml` 在轴线与零件唯一最大圆柱对齐时自动写出 `largest_cylinder` + `on_axis_at` 几何锚点并推断串联父子链骨架，仍含 `# TODO`，不被自动配置发现选中，须复制并细化为 `<机器人名>.toml`）。
 - `prompt.md`：给不能用 skill 的大模型的提示词包。
-- 构建后产出：`report.md`（报告）、`renders/`（渲染图）和 `<机器人名>_preview.html`（离线单文件 3D 检查工作台：含地面朝向罗盘、点选 link 查零件/质量/面数与一键复制 `[[pose]]`）。
+- 构建后产出：`report.md`（报告）、`renders/`（渲染图）和 `<机器人名>_preview.html`（离线单文件 3D 检查工作台：含地面朝向罗盘、点选 link 查零件/质量/面数、`#chk-self-coll` 实时自碰撞检测与一键复制 `[[pose]]`）。
 
 ## 命令
 
@@ -41,7 +41,7 @@ description: 为 Fusion 或 STEP 里的机器人总装起草并调通 Furdf 配�
 
 无既有参考时，先和用户确认：哪边是前、哪边是上、哪些部分一起动。推断朝向供用户确认时要看底盘自身线索（装甲板/护板对称面、轮组布局、底板法向），不要把云台/炮塔、相机或发射口指向直接当底盘前方；**轮式移动底盘**默认从轮组/轮圈中心求 `[base]` 的 `origin`，并设 `footprint = true`、`ground = "lowest_point"`，固定底座机械臂则保留设计原点。零件名一律照清单抄，不要改写。
 
-全面排查 `structure.txt` 里的 `## 识别到的疑似传动机构台账` 与候选关节轴，区分三类机构：有明确独立电机、轴承与同轴输出的主运动链串联机构及底盘驱动主轮应建模为活动关节（轴承取轴，原点用 `on_axis_at`；缺厂家限位或零位且用户暂不清楚时，允许先填保守暂定限位并写 `# TODO`，不要为了过 `check` 把可动机构静默并成刚体）；四连杆、并联或闭合回路在 URDF 中保持树结构（沿主输出轴承建简化串联代理关节；若闭环末端输出是沿滑轨的直线开合，如曲柄滑块对称平行夹爪，优先沿滑轨方向建 `prismatic` 直线代理关节 + 对侧手指 `mimic`，曲柄/连杆并入父 link；无法拆树时暂保刚性，默认不写 `[[mujoco.connect]]`，并标明「闭环串联代理，待确认」）；有传动证据但无明确独立电机的机构（含无标号电机筒），或拨盘、摩擦轮、从动轮、麦轮从动小滚子等非定位旋转件，必须向用户列为「可选/待确认自由度」，不得静默忽略。驱动轮在 URDF 中始终建模为单旋转关节整轮（绝不给周边从动小滚子建 URDF 关节）；若为 `omni` 轮或麦克纳姆轮（`mecanum`）全向底盘且需在 MuJoCo 全向行驶，可在 `[mujoco]` 按需选配 `[[mujoco.wheel]]`（`kind = "omni" | "mecanum"`，仅在 MJCF 生成被动胶囊滚子并跳过该轮 CoACD，支持 `[[mirror]]`）或 `base = "planar"`（平面三自由度速度底盘），两者均不改动 URDF。
+全面排查 `structure.txt` 里的 `## 识别到的疑似传动机构台账` 与候选关节轴，区分三类机构：有明确独立电机、轴承与同轴输出的主运动链串联机构及底盘驱动主轮应建模为活动关节（轴承取轴，原点用 `on_axis_at`；缺厂家限位或零位且用户暂不清楚时，允许先填保守暂定限位并写 `# TODO`，不要为了过 `check` 把可动机构静默并成刚体）；四连杆、并联或闭合回路在 URDF 中保持树结构（沿主输出轴承建简化串联代理关节；若用户明确要在仿真里闭合四连杆/并联回路，可在断开处配顶层 `[[loop]]`——支持 `kind = "connect" | "hinge" | "weld"`、`zero_offset_deg` 与 `[[mirror]]`，URDF 仍保纯树；若闭环末端输出是沿滑轨的直线开合，如曲柄滑块对称平行夹爪，优先沿滑轨方向建 `prismatic` 直线代理关节 + 对侧手指 `mimic`，曲柄/连杆并入父 link；无法拆树时暂保刚性，未确认前默认不写 `[[loop]]` 或 `[[mujoco.connect]]`，并标明「闭环串联代理，待确认」）；有传动证据但无明确独立电机的机构（含无标号电机筒），或拨盘、摩擦轮、从动轮、麦轮从动小滚子等非定位旋转件，必须向用户列为「可选/待确认自由度」，不得静默忽略。驱动轮在 URDF 中始终建模为单旋转关节整轮（绝不给周边从动小滚子建 URDF 关节）；若为 `omni` 轮或麦克纳姆轮（`mecanum`）全向底盘且需在 MuJoCo 全向行驶，可在 `[mujoco]` 按需选配 `[[mujoco.wheel]]`（`kind = "omni" | "mecanum"`，仅在 MJCF 生成被动胶囊滚子并跳过该轮 CoACD，支持 `[[mirror]]`）或 `base = "planar"`（平面三自由度速度底盘），两者均不改动 URDF。
 
 结合 `structure.txt` 的 `## 电机型号匹配与近似变体提示`，问每个关节用什么电机、什么电压。只有型号字符串（含后缀、版本与电压）与 `furdf_format.md`「电机库」完全一致时（如 24 V 的 `dm_j4310p_24v` 或 `dm_j4310_24v`；没有这一节就先运行 `materials`），才在这个关节上写 `motor`；若仅系列相同但后缀、版本或电压不同（如 CAD 标 `DM-J4310P-2EC 48V` 或未标电压的多电压系列，对比内置 24 V 的 `dm_j4310p_24v` / `dm_j4310_24v`），严禁按近似型号填写，应留 `# TODO` 或向用户要对应规格书，在工作文件夹的 `motors/` 里新建条目并写出处；用户不知道就不写。关节的 `damping`、`friction` 只有用户或规格书明确给出才填；自写相机或 IMU 按手册可填 `fovy_deg`、`imu = true`。左右或前后对称的双臂、多足机构优先只写一侧再用 `[[mirror]]` 镜像展开；脚底触觉、腕部六维力或夹爪中心点位按需写 `[[site]]`（`kind = "touch"` / `"force"` / `"point"`）。不许凭记忆填数字。
 
@@ -84,7 +84,7 @@ description: 为 Fusion 或 STEP 里的机器人总装起草并调通 Furdf 配�
 
 ### 9. 交给用户确认
 
-向用户列出：已建模关节（含暂定限位）与已识别但未建模的可选/待确认自由度、改了什么、还剩哪些 `# TODO`、从报告提炼出的核心警告（含 `W704` 缺失网格影响、`W801`–`W803` 质量材料问题、CoACD 总块数/单 link 最大块数与 `"胖度 量不出"` 说明，及 MuJoCo 是否完成加载检查，未跑检查必须注明「MJCF 已生成但未做加载验证」）。若 `<机器人名>_preview.html` 或 `_preview.blend` 体积较大（如超过 20 MB），一并提示体积、首次打开等待时间以及 `report.json`、`_preview.blend`、`cache/` 等可选留存与清理策略。请用户直接双击 `<机器人名>_preview.html` 在浏览器（或打开 Blender 预览）拖动关节、对照关节上的 `+` 正向箭头确认方向对。
+向用户列出：已建模关节（含暂定限位）与已识别但未建模的可选/待确认自由度、改了什么、还剩哪些 `# TODO`、从报告提炼出的核心警告（含 `W704` 缺失网格影响、`W801`–`W803` 质量材料问题、CoACD 总块数/单 link 最大块数与 `"胖度 量不出"` 说明，及 MuJoCo 是否完成加载检查，未跑检查必须注明「MJCF 已生成但未做加载验证」）。若 `<机器人名>_preview.html` 或 `_preview.blend` 体积较大（如超过 20 MB），一并提示体积、首次打开等待时间以及 `report.json`、`_preview.blend`、`cache/` 等可选留存与清理策略。请用户直接双击 `<机器人名>_preview.html` 在浏览器（或打开 Blender 预览）拖动关节、勾选 `#chk-self-coll`（自碰撞检测）排查行程内穿模，并对照关节上的 `+` 正向箭头确认方向对。
 
 ## 常见情况
 
@@ -99,4 +99,4 @@ description: 为 Fusion 或 STEP 里的机器人总装起草并调通 Furdf 配�
 - 不改 CAD，不写 `cache/` 下的任何文件。
 - link 和关节的名字只用英文字母、数字、下划线。
 - 长度单位毫米，角度单位度。
-- `[mujoco]` 默认不写；只有全向底盘需在 MuJoCo 全向驱动（写 `[[mujoco.wheel]]` 或 `base = "planar"`），或用户明确要改底座、执行器、碰撞块的粗细（`coacd_threshold`，默认不写，用户嫌碰撞块太粗或太多时才在 `[mujoco]` 或单个 `[[link]]` 上写；轮子、连杆等可按需在 `[[link]]` 写 `collision = "cylinder" | "box" | "capsule" | "sphere"`，不需碰撞的写 `collision = false`）、排除碰撞对（`exclude_contacts`）、闭环铰接（`[[mujoco.connect]]`，回路关节零位须保持 CAD 姿态）或关掉 MuJoCo 输出（`enabled = false`）时才写。外观默认保留 CAD 配色，只有用户明确要求按 link 分色时才在 `[robot]` 写 `visual_colors = "links"`；URDF 网格碰撞默认复用视觉 DAE（`urdf_collision = "visual"`），仅在用户明确需要轻量凸块 URDF 碰撞体时才在 `[robot]` 写 `urdf_collision = "convex"`（输出 `meshes/collision/<link>.c<i>.stl`）；预设关键帧姿态按用户需求写顶层 `[[pose]]`。
+- `[mujoco]` 默认不写；只有全向底盘需在 MuJoCo 全向驱动（写 `[[mujoco.wheel]]` 或 `base = "planar"`），或用户明确要改底座、执行器、碰撞块的粗细（`coacd_threshold`，默认不写，用户嫌碰撞块太粗或太多时才在 `[mujoco]` 或单个 `[[link]]` 上写；轮子、连杆等可按需在 `[[link]]` 写 `collision = "cylinder" | "box" | "capsule" | "sphere"`，不需碰撞的写 `collision = false`）、排除碰撞对（`exclude_contacts`）、闭环铰接（优先用顶层 `[[loop]]` 支持 `"connect"` / `"hinge"` / `"weld"` 与非零 `zero_offset_deg`；旧 `[[mujoco.connect]]` 要求回路零位保持 CAD 姿态）或关掉 MuJoCo 输出（`enabled = false`）时才写。`[isaac]` 默认不写；仅在用户明确需要 Isaac Lab 或 Sim2Sim 迁移时写 `[isaac] enabled = true`（自动输出 `<机器人名>_isaac_lab.py`、多材质 `.obj` + `.mtl` `<机器人名>_isaac.urdf` 与 PhysX BFS ↔ MuJoCo DFS 关节序映射 `<机器人名>_sim2sim.json`）。外观默认保留 CAD 配色，只有用户明确要求按 link 分色时才在 `[robot]` 写 `visual_colors = "links"`；URDF 网格碰撞默认复用视觉 DAE（`urdf_collision = "visual"`），仅在用户明确需要轻量凸块 URDF 碰撞体时才在 `[robot]` 写 `urdf_collision = "convex"`（输出 `meshes/collision/<link>.c<i>.stl`）；预设关键帧姿态按用户需求写顶层 `[[pose]]`。

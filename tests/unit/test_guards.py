@@ -33,8 +33,8 @@ def test_imported_modules_resolves_relative(tmp_path):
 
 def test_core_order_is_the_agreed_one():
     assert CORE_ORDER == ("vec", "diag", "names", "structure", "schema", "kinds", "symmetry", "config", "model", "frames", "claim",
-                          "sensor_lib", "motor_lib", "tree", "calib", "mass", "resolve", "meshfmt", "urdf", "mjcf_read", "mjcf", "mjcheck", "decomp", "meshplan", "web_preview_js", "web_preview_tpl", "web_preview", "motor_match", "mech_ledger", "draft_gen", "fill", "report_md", "report",
-                          "launcher", "pipeline", "selftest", "fusion_mcp", "step_probe_src", "step_import", "cli")
+                          "sensor_lib", "motor_lib", "tree", "calib", "mass", "loops", "resolve", "meshfmt", "urdf", "mjcf_read", "mjcf", "isaac", "mjcheck", "decomp", "meshplan", "web_preview_col_js", "web_preview_js", "web_preview_tpl", "web_preview", "motor_match", "mech_ledger", "draft_gen", "fill", "report_md", "report",
+                          "launcher", "pipeline_isaac", "pipeline", "selftest", "fusion_mcp", "step_probe_src", "step_import", "cli")
 
 
 # ── 三层边界（逻辑都是「接收包根目录」的小函数，下面的自检用 tmp_path 里的好坏文件证明它们会失败）──

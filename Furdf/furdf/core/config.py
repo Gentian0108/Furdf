@@ -12,7 +12,10 @@ from .kinds.anchors import DESIGN_AXES
 from .kinds.grounds import GroundSpec, parse_ground
 from .kinds.joint_types import Limit, Mimic
 from .names import PartPattern, parse_pattern
-from .schema import MUJOCO_WHEEL_KEYS, ROBOT_KEYS, SENSOR_KEYS, URDF_COLLISIONS, WHEEL_KINDS, Key
+from .schema import (
+    ISAAC_KEYS, ISAAC_VISUAL_MESHES, LOOP_KEYS, LOOP_KINDS, MUJOCO_WHEEL_KEYS, ROBOT_KEYS, SENSOR_KEYS, URDF_COLLISIONS,
+    WHEEL_KINDS, Key,
+)
 from .vec import Vec
 
 FOOTPRINT_LINK = "base_footprint"
@@ -145,6 +148,28 @@ class SiteCfg:
 
 
 @dataclass
+class IsaacCfg:
+    enabled: bool = False
+    visual_mesh: str = "obj"
+    fix_base: bool | None = None
+    merge_fixed_joints: bool = True
+    self_collisions: bool = False
+
+
+@dataclass
+class LoopCfg:
+    name: str
+    kind: str
+    link1: str
+    link2: str
+    anchor: dict
+    anchor2: dict | None = None
+    axis: str | dict | None = None
+    solref: tuple[float, float] | None = None
+    where: str = ""
+
+
+@dataclass
 class Config:
     robot: RobotCfg
     base: BaseCfg
@@ -159,6 +184,8 @@ class Config:
     mujoco: MujocoCfg = field(default_factory=MujocoCfg)  # 计划 9
     poses: list[PoseCfg] = field(default_factory=list)
     sites: list[SiteCfg] = field(default_factory=list)
+    isaac: IsaacCfg = field(default_factory=IsaacCfg)
+    loops: list[LoopCfg] = field(default_factory=list)
 
 
 @dataclass
@@ -498,19 +525,79 @@ def _read_mujoco(m: object, present: bool, d: Diagnostics) -> MujocoCfg:
     return cfg
 
 
+def _read_isaac(raw: object, present: bool, d: Diagnostics) -> IsaacCfg:
+    cfg = IsaacCfg()
+    if not present:
+        return cfg
+    if not isinstance(raw, dict):
+        d.error("E111", "isaac", "isaac 要写成单个表 [isaac]，不是 [[isaac]] 数组")
+        return cfg
+    schema.check_keys(raw, ISAAC_KEYS, "isaac", d)
+    for k in ("enabled", "fix_base", "merge_fixed_joints", "self_collisions"):
+        if isinstance(raw.get(k), bool):
+            setattr(cfg, k, raw[k])
+    vm = raw.get("visual_mesh")
+    if isinstance(vm, str):
+        if vm in ISAAC_VISUAL_MESHES:
+            cfg.visual_mesh = vm
+        else:
+            d.error("E108", "isaac.visual_mesh", f"未知的 Isaac 显示网格格式 {vm!r}", '写 "obj" 或 "dae"', list(ISAAC_VISUAL_MESHES))
+    return cfg
+
+
+def _read_loops(items: list[dict], names: _Names, d: Diagnostics) -> list[LoopCfg]:
+    out, seen = [], {}
+    for n, t in enumerate(items):
+        w, err0 = _label("loop", n, t), len(d.items)
+        schema.check_keys(t, LOOP_KEYS, w, d)
+        name = f"loop_{n + 1}" if "name" not in t else (t["name"] if isinstance(t["name"], str) and names.check(t["name"], f"{w}.name") else "")
+        if name:
+            if name.lower() in seen:
+                d.error("E109", f"{w}.name" if "name" in t else w, f"闭合约束名字 {name} 和 {seen[name.lower()]} 重复（不区分大小写）", "给每条 [[loop]] 起不同的名字")
+            else:
+                seen[name.lower()] = w
+        raw_kind = t.get("kind", "connect")
+        kind = raw_kind if isinstance(raw_kind, str) and raw_kind in LOOP_KINDS else ""
+        if isinstance(raw_kind, str) and raw_kind not in LOOP_KINDS:
+            d.error("E108", f"{w}.kind", f"未知的闭合约束类型 {raw_kind!r}", candidates=list(LOOP_KINDS))
+        lk1, lk2 = t.get("link1"), t.get("link2")
+        for key, val in (("link1", lk1), ("link2", lk2)):
+            if isinstance(val, str) and not val:
+                d.error("E111", f"{w}.{key}", f"{key} 不能为空字符串")
+        if isinstance(lk1, str) and lk1 and lk1 == lk2:
+            d.error("E108", w, f"闭合约束的两端不能是同一个 link：{lk1!r}")
+        axis = t.get("axis")
+        if kind == "hinge" and "axis" not in t:
+            d.error("E110", f"{w}.axis", 'kind = "hinge" 的闭合约束必须写 axis（铰链轴向）')
+        elif kind and kind != "hinge" and "axis" in t:
+            d.error("E108", f"{w}.axis", f"kind = {kind!r} 的闭合约束不能写 axis", '只有 kind = "hinge" 才能写 axis')
+        elif "axis" in t and not isinstance(axis, (str, dict)):
+            d.error("E111", f"{w}.axis", "axis 要写成方向词或内联表")
+        solref: tuple[float, float] | None = None
+        if "solref" in t:
+            sr = t["solref"]
+            if not (isinstance(sr, list) and len(sr) == 2 and all(schema.is_number(x) for x in sr)) or sr[0] <= 0 or sr[1] <= 0:
+                d.error("E111", f"{w}.solref", f"solref 要写成两个正数的列表 [timeconst, dampratio]，现在是 {sr!r}")
+            else:
+                solref = (float(sr[0]), float(sr[1]))
+        if len(d.items) == err0 and name and kind and isinstance(lk1, str) and isinstance(lk2, str) and isinstance(t.get("anchor"), dict):
+            out.append(LoopCfg(name, kind, lk1, lk2, t["anchor"], _tab(t, "anchor2"), axis, solref, w))
+    return out
+
+
 def _load(path: Path, d: Diagnostics) -> Config | None:
     data = _read_toml(path, d)
     if data is None:
         return None
     data = symmetry.expand_mirrors(data, d)
-    top_tables = ("robot", "base", "link", "joint", "sensor", "site", "mirror", "mass", "gazebo", "mujoco", "pose")
+    top_tables = ("robot", "base", "link", "joint", "sensor", "site", "mirror", "mass", "gazebo", "mujoco", "isaac", "loop", "pose")
     for k in data:
         if k not in top_tables:
             d.error("E103", k, f"未知的表 {k}", candidates=schema.similar(k, list(top_tables)))
     for k in ("robot", "base"):
         if not isinstance(data.get(k), dict):
             d.error("E110", k, f"缺少 [{k}] 表")
-    for k in ("link", "joint", "sensor", "site", "mass", "pose"):
+    for k in ("link", "joint", "sensor", "site", "mass", "pose", "loop"):
         if not (isinstance(data.get(k, []), list) and all(isinstance(t, dict) for t in data.get(k, []))):
             d.error("E111", k, f"{k} 要写成 [[{k}]] 表数组")
             data[k] = []
@@ -531,6 +618,7 @@ def _load(path: Path, d: Diagnostics) -> Config | None:
             if isinstance(g.get("self_collide"), bool):
                 gazebo["self_collide"] = g["self_collide"]
     mujoco = _read_mujoco(data.get("mujoco"), "mujoco" in data, d)
+    isaac = _read_isaac(data.get("isaac"), "isaac" in data, d)
     names = _Names(d, mujoco.enabled)
     if mujoco.enabled and mujoco.base == "planar":
         for jn in PLANAR_JOINTS:
@@ -787,13 +875,14 @@ def _load(path: Path, d: Diagnostics) -> Config | None:
                              _offset(_tab(t, "offset"), f"{w}.offset", d),
                              kind, default_radius if rad is None else rad, w))
 
+    loops = _read_loops(data.get("loop", []), names, d)
     if d.has_errors or robot is None or base is None:
         if not d.has_errors:
             d.error("E111", "config", "配置读取失败：[robot] 或 [base] 没有读出来")  # 兜底：返回 None 必须带错误
         return None
     out = Path(robot.output).expanduser()
     return Config(robot, base, links, joints, sensors, path, path.parent, out if out.is_absolute() else path.parent / out,
-                  masses, gazebo, mujoco, poses, sites)
+                  masses, gazebo, mujoco, poses, sites, isaac, loops)
 
 
 def load_calib(path: Path, diags: Diagnostics) -> list[CalibEntry]:

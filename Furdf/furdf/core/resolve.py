@@ -7,7 +7,7 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
-from . import frames, mass, vec
+from . import frames, loops, mass, vec
 from .calib import apply_calib, entry_from_json, entry_to_json
 from .claim import Finder, claim, claimed_bbox
 from .config import (FOOTPRINT_JOINT, FOOTPRINT_LINK, PLANAR_JOINTS, PRIMITIVE_SHAPES, CalibEntry, Config, JointCfg, SensorCfg, SiteCfg,
@@ -857,6 +857,7 @@ def resolve_plan(config: Config, structure: Structure, library: dict[str, Sensor
         known_joints.setdefault(FOOTPRINT_JOINT, "fixed")
     resolved_poses = _resolve_poses(config, joint_models, known_joints, diags)
     resolved_connects, connect_wheres = _resolve_mujoco_contacts_and_connects(config, names, link_models, ctx, diags)
+    resolved_loops = loops.resolve_loops(config, names, site_name_set, link_models, ctx, diags)
     all_wheel_link_names = list(names) + [st.name for st in config.sites if isinstance(st.name, str) and st.name and st.name not in real_set]
     resolved_wheels = _resolve_mujoco_wheels(config, all_wheel_link_names, edges, link_models, joint_models, diags)
     inertials, mass_report = {}, {}
@@ -870,7 +871,8 @@ def resolve_plan(config: Config, structure: Structure, library: dict[str, Sensor
     plan = BuildPlan(config.robot.name, front, up, config.robot.mesh_max_dev_mm, config.robot.mesh_uri, base.link, base.footprint, spec,
                      links, joints, {n.name: [] for n in links}, cres.report, [], diags, [], sens.checks,
                      inertials=inertials, mass_report=mass_report, collision=config.robot.collision, gazebo=dict(config.gazebo), mujoco=mj_dict,
-                     visual_colors=config.robot.visual_colors, poses=resolved_poses, urdf_collision=config.robot.urdf_collision)
+                     visual_colors=config.robot.visual_colors, poses=resolved_poses, urdf_collision=config.robot.urdf_collision,
+                     isaac=dataclasses.asdict(config.isaac), loops=resolved_loops)
     _calibrate(joints, base.link, [n.name for n in links], base.footprint, calib, diags, plan)
     _check_connect_qpos0(resolved_connects, link_models, joints, base.link, diags, connect_wheres)
     if diags.has_errors:

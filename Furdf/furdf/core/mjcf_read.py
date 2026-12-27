@@ -17,14 +17,17 @@ from .urdf import (MM, UrdfDoc, UrdfInertial, UrdfJoint, UrdfVisual, _ang, _fit_
 from .vec import Frame, Vec, add, cross, dot, length, mul, norm
 
 __all__ = [
-    "FRAME_TOL_DEG", "FRAME_TOL_MM", "G", "MIN_INERTIA", "MIN_MASS", "PLANAR_JOINTS", "REL_TOL", "SAG_ANGLE", "SAG_SLIDE",
-    "_cad_frames", "_coupled", "_kids", "_mimic_coef", "_own_load", "_planar_yaw_inertia", "_subtree", "_wheels_by_link",
-    "actuator_table", "base_kind", "floor_height_m", "joint_armature", "joint_load", "link_boxes", "min_mass_links",
-    "motor_armature", "ordered_poses", "pose_joint_values", "read_mjcf", "roller_wheel_links", "structure_diffs",
+    "FRAME_TOL_DEG", "FRAME_TOL_MM", "G", "HINGE_HALF_SPAN_M", "LOOP_SITE_PREFIX", "MIN_INERTIA", "MIN_MASS",
+    "PLANAR_JOINTS", "REL_TOL", "SAG_ANGLE", "SAG_SLIDE", "_cad_frames", "_coupled", "_kids", "_mimic_coef",
+    "_own_load", "_planar_yaw_inertia", "_subtree", "_wheels_by_link", "actuator_table", "base_kind", "floor_height_m",
+    "frame_quat_wxyz", "joint_armature", "joint_load", "link_boxes", "min_mass_links", "motor_armature",
+    "ordered_poses", "plan_loop_mjcf", "pose_joint_values", "read_mjcf", "roller_wheel_links", "structure_diffs",
     "wheel_roller_ring", "wheel_table",
 ]
 
 PLANAR_JOINTS = ("planar_x", "planar_y", "planar_yaw")
+HINGE_HALF_SPAN_M = 0.020
+LOOP_SITE_PREFIX = "_loop_"
 MIN_MASS = 0.001  # kg
 MIN_INERTIA = 1e-6  # kg·m²
 G = 9.81                        # m/s²；默认执行器的刚度要在任何姿态、任何安装朝向下撑住自重
@@ -414,6 +417,69 @@ def pose_joint_values(model: RobotModel, pose: PoseModel) -> dict[str, float]:
         return mimic_gain(j, m) * val(m, seen + (j.name,)) + j.mimic.offset
 
     return {j.name: val(j) for j in model.joints if j.type != "fixed"}
+
+
+def frame_quat_wxyz(fr: Frame) -> tuple[float, float, float, float]:
+    """正交右手坐标系的三轴列向量 -> 单位四元数 (w, x, y, z)（w >= 0）。"""
+    (r00, r10, r20), (r01, r11, r21), (r02, r12, r22) = fr.x, fr.y, fr.z
+    tr = r00 + r11 + r22
+    if tr > 0.0:
+        s = math.sqrt(tr + 1.0) * 2.0
+        q = (0.25 * s, (r21 - r12) / s, (r02 - r20) / s, (r10 - r01) / s)
+    elif r00 > r11 and r00 > r22:
+        s = math.sqrt(1.0 + r00 - r11 - r22) * 2.0
+        q = ((r21 - r12) / s, 0.25 * s, (r01 + r10) / s, (r02 + r20) / s)
+    elif r11 > r22:
+        s = math.sqrt(1.0 + r11 - r00 - r22) * 2.0
+        q = ((r02 - r20) / s, (r01 + r10) / s, 0.25 * s, (r12 + r21) / s)
+    else:
+        s = math.sqrt(1.0 + r22 - r00 - r11) * 2.0
+        q = ((r10 - r01) / s, (r02 + r20) / s, (r12 + r21) / s, 0.25 * s)
+    sgn = -1.0 if q[0] < 0.0 else 1.0
+    n = math.sqrt(sum(c * c for c in q)) / sgn
+    return (q[0] / n, q[1] / n, q[2] / n, q[3] / n)
+
+
+def plan_loop_mjcf(model: RobotModel, taken_sites: Collection[str] = ()) -> tuple[dict[str, list[dict]], list[dict]]:
+    """为 [[loop]] 规划附着在 link1/link2 上的隐藏辅助 <site> 与 <equality> 条目（无视 qpos0 / zero_offset 精确闭合）。"""
+    loops = getattr(model.plan, "loops", ()) or ()
+    if not loops:
+        return {}, []
+    links, used_sites, used_eq = {k.name: k for k in model.links}, set(taken_sites), set()
+    sites_by_link: dict[str, list[dict]] = {}
+    eq_rows: list[dict] = []
+
+    def alloc(base: str, pool: set[str]) -> str:
+        cand, idx = base, 2
+        while cand in pool:
+            cand, idx = f"{base}_{idx}", idx + 1
+        pool.add(cand)
+        return cand
+
+    for lp in loops:
+        gf = lp.get if isinstance(lp, Mapping) else lambda k, _lp=lp: getattr(_lp, k, None)
+        name, kind, lk1, lk2 = str(gf("name") or "loop"), str(gf("kind") or "connect"), gf("link1"), gf("link2")
+        if lk1 not in links or lk2 not in links:
+            continue
+        a1, a2 = tuple(float(c) for c in gf("local_anchor1_m")), tuple(float(c) for c in gf("local_anchor2_m"))
+        sr = gf("solref")
+        solref = None if sr is None else (float(sr[0]), float(sr[1]))
+        if kind == "hinge":
+            u1 = norm(tuple(float(c) for c in (gf("local_axis1") or (0.0, 0.0, 1.0))))
+            u2 = norm(tuple(float(c) for c in (gf("local_axis2") or (0.0, 0.0, 1.0))))
+            for suf, sgn in (("a", HINGE_HALF_SPAN_M), ("b", -HINGE_HALF_SPAN_M)):
+                s1, s2 = alloc(f"{LOOP_SITE_PREFIX}{name}_1{suf}", used_sites), alloc(f"{LOOP_SITE_PREFIX}{name}_2{suf}", used_sites)
+                sites_by_link.setdefault(lk1, []).append({"name": s1, "pos_m": add(a1, mul(u1, sgn)), "quat_wxyz": None})
+                sites_by_link.setdefault(lk2, []).append({"name": s2, "pos_m": add(a2, mul(u2, sgn)), "quat_wxyz": None})
+                eq_rows.append({"tag": "connect", "name": alloc(f"{name}_{suf}", used_eq), "site1": s1, "site2": s2, "solref": solref})
+        else:
+            q1 = frame_quat_wxyz(Frame.identity().express_in(links[lk1].cad_frame)) if kind == "weld" else None
+            q2 = frame_quat_wxyz(Frame.identity().express_in(links[lk2].cad_frame)) if kind == "weld" else None
+            s1, s2 = alloc(f"{LOOP_SITE_PREFIX}{name}_1", used_sites), alloc(f"{LOOP_SITE_PREFIX}{name}_2", used_sites)
+            sites_by_link.setdefault(lk1, []).append({"name": s1, "pos_m": a1, "quat_wxyz": q1})
+            sites_by_link.setdefault(lk2, []).append({"name": s2, "pos_m": a2, "quat_wxyz": q2})
+            eq_rows.append({"tag": "weld" if kind == "weld" else "connect", "name": alloc(name, used_eq), "site1": s1, "site2": s2, "solref": solref})
+    return sites_by_link, eq_rows
 
 
 # ---------------------------------------------------------------- 读回和比较

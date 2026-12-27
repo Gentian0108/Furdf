@@ -12,10 +12,10 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path
 
 import furdf
-from . import config, decomp, launcher, meshfmt, meshplan, mjcf, mjcheck, model, motor_lib, names, report, resolve, sensor_lib, structure, tree, urdf, web_preview
+from . import config, decomp, launcher, meshfmt, meshplan, mjcf, mjcheck, model, motor_lib, names, pipeline_isaac, report, resolve, sensor_lib, structure, tree, urdf, web_preview
 from .diag import Diagnostics, FurdfError, Level, fail
 
 STEP_ORDER = ("plan", "mesh", "model", "urdf", "preview", "fk_check", "render", "overlap", "decompose", "mjcf", "web_preview", "mujoco_check", "report")
@@ -529,8 +529,14 @@ def _mjcf_daes(ctx: BuildContext) -> list[Path]:
 
 
 def _mjcf_inputs(ctx: BuildContext) -> list[Path | str]:
-    return [ctx.build_dir / "model.json", ctx.build_dir / decomp.FILE_NAME, *_mjcf_daes(ctx), str(ctx.output_dir), f"stl_max_faces={mjcf.STL_MAX_FACES}",
-            f"actuator_rule={mjcf.G},{mjcf.SAG_ANGLE},{mjcf.SAG_SLIDE}", mjcf.COMPILER, mjcf.OPTION]
+    items: list[Path | str] = [
+        ctx.build_dir / "model.json", ctx.build_dir / decomp.FILE_NAME, *_mjcf_daes(ctx), str(ctx.output_dir),
+        f"stl_max_faces={mjcf.STL_MAX_FACES}", f"actuator_rule={mjcf.G},{mjcf.SAG_ANGLE},{mjcf.SAG_SLIDE}",
+        mjcf.COMPILER, mjcf.OPTION, "isaac_fmt=1",
+    ]
+    if pipeline_isaac.isaac_on_in_model_json(ctx.build_dir) is None and (ctx.build_dir / pipeline_isaac.FILE_NAME).is_file():
+        items.append("stale_isaac")
+    return items
 
 
 def _wheel_links(m: model.RobotModel) -> set[str]:
@@ -603,7 +609,8 @@ def _remove_mujoco_outputs(ctx: BuildContext, m: model.RobotModel, *, keep_piece
     """删上次的 MuJoCo 输出；关着时只删上次 mjcf.json 列出的 Furdf 文件，没有 mjcf.json 就不碰输出文件夹。"""
     robot, out = m.plan.robot, ctx.output_dir
     meshes, col_dir = out / "meshes", out / "meshes" / mjcf.PIECE_DIR
-    stale = [*[p for p in _old_mjcf_files(ctx) if not (keep_pieces and p.parent == col_dir)],
+    old_mj = pipeline_isaac.recorded_files(ctx.build_dir / "mjcf.json", out)
+    stale = [*[p for p in old_mj if not (keep_pieces and p.parent == col_dir)],
              ctx.build_dir / "mjcf.json", ctx.build_dir / mjcheck.FILE_NAME]
     if m.plan.mujoco.get("enabled", True):
         stale += [out / f"{robot}.xml", out / "scene.xml",
@@ -627,6 +634,7 @@ def _remove_stale_mujoco(ctx: BuildContext) -> None:
         return      # model.json 读不了：不知道删什么，什么都不动
     try:
         _remove_mujoco_outputs(ctx, m)
+        pipeline_isaac.remove_isaac_outputs(ctx.build_dir, ctx.output_dir)
         if (ctx.build_dir / decomp.FILE_NAME).is_file() and not m.plan.mujoco.get("enabled", True):
             _remove_piece_stls(ctx, [k.name for k in m.links])
     except OSError as e:
@@ -642,7 +650,9 @@ def _apply_convex_urdf(ctx: BuildContext, m: model.RobotModel, *, skip_existing:
     if not _urdf_convex_on(m) or not _piece_links(ctx, m, include_wheels=True):
         return True
     d = Diagnostics()
-    _files, counts = _write_pieces(ctx, m, d, include_wheels=True, skip_existing=skip_existing)
+    _files, counts = pipeline_isaac.write_pieces(
+        ctx.cache_dir, ctx.build_dir, ctx.output_dir, _piece_links(ctx, m, include_wheels=True), d, skip_existing=skip_existing,
+    )
     if d.has_errors:
         _remove_piece_stls(ctx, [k.name for k in m.links])
         urdf.write_urdf(m, ctx.output_dir)
@@ -707,32 +717,22 @@ def _decompose_run(ctx: BuildContext) -> None:
 
 
 def _mjcf_outputs(ctx: BuildContext) -> list[Path]:
+    outs: list[Path] = []
     got = _model_mujoco(ctx)
-    if got is None or not got[1]:
-        return []
-    robot = got[0]
-    default = [ctx.output_dir / f"{robot}.xml", ctx.output_dir / "scene.xml", *(p.with_suffix(".stl") for p in _mjcf_daes(ctx)), ctx.build_dir / "mjcf.json"]
-    try:        # 网格是 .stl 还是 .obj 由上次的结果决定：读 mjcf.json 里实际写出的文件；读不了就用默认清单（含 mjcf.json，于是步骤重跑）
-        files = json.loads((ctx.build_dir / "mjcf.json").read_text(encoding="utf-8"))["files"]
-        if isinstance(files, list) and files and all(isinstance(f, str) for f in files):
-            return [*(ctx.output_dir / f for f in files), ctx.build_dir / "mjcf.json"]
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    return default
-
-
-def _old_mjcf_files(ctx: BuildContext) -> list[Path]:
-    """上次 mjcf 步骤写出的文件（读 mjcf.json 的 files）。只认输出文件夹里的相对路径：绝对路径和带 .. 的条目一律忽略。"""
-    try:
-        files = json.loads((ctx.build_dir / "mjcf.json").read_text(encoding="utf-8"))["files"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return []
-    out: list[Path] = []
-    for f in files if isinstance(files, list) else []:
-        if not isinstance(f, str) or not f or PurePosixPath(f).is_absolute() or PureWindowsPath(f).is_absolute() or ".." in PurePosixPath(f.replace("\\", "/")).parts:
-            continue
-        out.append(ctx.output_dir / f)
-    return out
+    if got is not None and got[1]:
+        robot = got[0]
+        mj_outs = [ctx.output_dir / f"{robot}.xml", ctx.output_dir / "scene.xml", *(p.with_suffix(".stl") for p in _mjcf_daes(ctx)), ctx.build_dir / "mjcf.json"]
+        try:        # 网格是 .stl 还是 .obj 由上次的结果决定：读 mjcf.json 里实际写出的文件；读不了就用默认清单（含 mjcf.json，于是步骤重跑）
+            files = json.loads((ctx.build_dir / "mjcf.json").read_text(encoding="utf-8"))["files"]
+            if isinstance(files, list) and files and all(isinstance(f, str) for f in files):
+                mj_outs = [*(ctx.output_dir / f for f in files), ctx.build_dir / "mjcf.json"]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        outs.extend(mj_outs)
+    for p in pipeline_isaac.isaac_expected_outputs(ctx.build_dir, ctx.output_dir):
+        if p not in outs:
+            outs.append(p)
+    return outs
 
 
 def _mjcf_run(ctx: BuildContext) -> None:
@@ -740,7 +740,9 @@ def _mjcf_run(ctx: BuildContext) -> None:
     robot, out = m.plan.robot, ctx.output_dir
     keep_urdf_pieces = _urdf_convex_on(m)
     _remove_mujoco_outputs(ctx, m, keep_pieces=keep_urdf_pieces)      # 先删旧输出（关掉 MuJoCo 输出后，旧文件不留；URDF 凸碰撞在用时留着碰撞块）
+    pipeline_isaac.remove_isaac_outputs(ctx.build_dir, out)
     if not m.plan.mujoco.get("enabled", True):
+        pipeline_isaac.sync_isaac(ctx, m)
         return
     ctx.progress("mjcf", 0, 1, "写 MuJoCo 模型")
     d = Diagnostics()
@@ -756,7 +758,11 @@ def _mjcf_run(ctx: BuildContext) -> None:
             meshfmt.write_stl(p.with_suffix(".stl"), ((verts[a], verts[b], verts[c]) for a, b, c in tris))
         del verts, tris
     obj_links = sorted(obj_set)
-    piece_files, counts = _write_pieces(ctx, m, d, skip_existing=keep_urdf_pieces) if m.plan.collision else ([], None)
+    piece_files, counts = (
+        pipeline_isaac.write_pieces(ctx.cache_dir, ctx.build_dir, out, _piece_links(ctx, m), d, skip_existing=keep_urdf_pieces)
+        if m.plan.collision
+        else ([], None)
+    )
     if counts is not None and not keep_urdf_pieces:
         ctx.convex_pieces = dict(counts)
     if d.has_errors:      # 缺块（缓存条目读不了、link 没有块）：不写缺了碰撞体的模型
@@ -782,50 +788,7 @@ def _mjcf_run(ctx: BuildContext) -> None:
     ctx.build_dir.mkdir(parents=True, exist_ok=True)
     (ctx.build_dir / "mjcf.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     ctx.diags.extend(d)
-
-
-def _write_pieces(ctx: BuildContext, m: model.RobotModel, d: Diagnostics, *,
-                  include_wheels: bool = False, skip_existing: bool = False) -> tuple[list[str], dict[str, int]]:
-    """按 decompose.json 把每个 link 的碰撞块写成 meshes/collision/<link>.c<i>.stl；返回 (文件清单（相对输出文件夹）, link -> 块数)。"""
-    try:
-        rows = {r["link"]: r["key"] for r in json.loads((ctx.build_dir / decomp.FILE_NAME).read_text(encoding="utf-8"))["links"]}
-    except (OSError, ValueError, KeyError, TypeError):
-        rows = {}
-    files: list[str] = []
-    counts: dict[str, int] = {}
-    col_dir = ctx.output_dir / "meshes" / mjcf.PIECE_DIR
-    for name in _piece_links(ctx, m, include_wheels=include_wheels):
-        pieces = []
-        if name in rows:
-            try:
-                pieces = decomp.load_pieces(ctx.cache_dir, rows[name])
-            except ValueError as e:      # 缓存条目坏了：报出来，并删掉它，下次构建 decompose 会重算
-                d.error("E701", "", str(e), "重新构建一次")
-                (ctx.cache_dir / decomp.CACHE_SUBDIR / f"{rows[name]}.json").unlink(missing_ok=True)
-                continue
-        counts[name] = len(pieces)
-        if not pieces:
-            d.error("E901", "", f"MuJoCo 模型和同次构建的 URDF 对不上：{name} 没有碰撞块", "这是 Furdf 自己的问题：把 cache/build/decompose.json 连同这条消息一起反馈")
-            continue
-        want_rels = [mjcf.piece_file(name, i) for i in range(len(pieces))]
-        if skip_existing and all((ctx.output_dir / "meshes" / rel).is_file() for rel in want_rels):
-            if col_dir.is_dir():
-                keep_names = {f"{name}.c{i}.stl" for i in range(len(pieces))}
-                for p in col_dir.glob(f"{name}.c*.stl"):
-                    if p.name not in keep_names:
-                        p.unlink(missing_ok=True)
-            files.extend(f"meshes/{rel}" for rel in want_rels)
-            continue
-        if col_dir.is_dir():
-            for p in col_dir.glob(f"{name}.c*.stl"):
-                p.unlink(missing_ok=True)
-        for i, (verts, tris) in enumerate(pieces):
-            rel = want_rels[i]
-            path = ctx.output_dir / "meshes" / rel
-            path.parent.mkdir(parents=True, exist_ok=True)
-            meshfmt.write_stl(path, ((verts[a], verts[b], verts[c]) for a, b, c in tris))
-            files.append(f"meshes/{rel}")
-    return files, counts
+    pipeline_isaac.sync_isaac(ctx, m, keep_rel_files=files)
 
 
 def _web_preview_inputs(ctx: BuildContext) -> list[Path | str]:
@@ -892,7 +855,8 @@ def _report_inputs(ctx: BuildContext) -> list[Path | str]:
     names = sorted(p.name for p in renders.glob("*.png")) if renders.is_dir() else []
     htmls = [p.name for p in _web_preview_outputs(ctx) if p.is_file()]
     return [ctx.build_dir / "model.json", ctx.build_dir / "mesh_stats.json", ctx.build_dir / "fk_check.json", ctx.build_dir / "overlap.json",
-            ctx.build_dir / "mjcf.json", ctx.build_dir / decomp.FILE_NAME, ctx.build_dir / mjcheck.FILE_NAME, "\n".join([*names, *htmls])]
+            ctx.build_dir / "mjcf.json", ctx.build_dir / pipeline_isaac.FILE_NAME, ctx.build_dir / decomp.FILE_NAME,
+            ctx.build_dir / mjcheck.FILE_NAME, "\n".join([*names, *htmls])]
 
 
 def _report_run(ctx: BuildContext) -> None:

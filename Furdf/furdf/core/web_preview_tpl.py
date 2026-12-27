@@ -15,6 +15,7 @@ __all__ = [
     "VIEWER_JS_INFLATE",
     "VIEWER_JS_MESHDEC",
     "VIEWER_JS_WORKBENCH",
+    "VIEWER_JS_COLLIDE",
     "VIEWER_JS",
     "_CSS",
     "_BODY",
@@ -92,6 +93,9 @@ label.chk input { accent-color: var(--acc); width: 15px; height: 15px; margin: 0
 #msg { position: absolute; left: 50%; top: 18px; transform: translateX(-50%); background: rgba(20, 26, 34, .95); border: 1px solid #3a4a5e; border-radius: 8px; padding: 8px 14px; display: none; z-index: 6; max-width: 80%; }
 #corner { position: absolute; right: 12px; bottom: 10px; color: var(--dim); font-size: 11px; pointer-events: none; text-align: right; }
 .warn { color: var(--warn); font-size: 12px; margin-top: 6px; white-space: pre-wrap; }
+.coll-pill { margin-top: 6px; padding: 6px 9px; border-radius: 6px; font-size: 12px; font-weight: 500; line-height: 1.4; word-break: break-all; }
+.coll-pill.ok { background: rgba(46, 204, 113, .13); border: 1px solid rgba(62, 207, 142, .45); color: #5ce0a0; }
+.coll-pill.hit { background: rgba(255, 59, 59, .16); border: 1px solid rgba(255, 82, 82, .62); color: #ff8080; }
 """
 
 VIEWER_BODY = """<div id="app">
@@ -115,6 +119,8 @@ VIEWER_BODY = """<div id="app">
     <div class="hint"><span class="legend" style="background:#ff9a3c"></span>转动：弧形箭头指向 + 方向（右手定则）<br><span class="legend" style="background:#38d6e8"></span>滑动：直箭头指向 + 方向</div>
     <label class="chk"><input type="checkbox" id="show-marks">质心与感应点</label>
     <div class="hint"><span class="legend" style="background:#f5c542"></span>质心　<span class="legend" style="background:#4ade80"></span>接触　<span class="legend" style="background:#f472b6"></span>力　<span class="legend" style="background:#60a5fa"></span>点　<span class="legend" style="background:#a78bfa"></span>传感器</div>
+    <label class="chk" id="lab-self-coll"><input type="checkbox" id="chk-self-coll">自碰撞检测</label>
+    <div id="self-coll-status" class="coll-pill" style="display:none"></div>
   </section>
   <section>
     <div class="shead"><h2>预设姿势</h2><button id="btn-copy-pose" class="btn-sm" type="button">复制 [[pose]]</button></div>
@@ -161,6 +167,7 @@ VIEWER_JS_FK = web_preview_js.VIEWER_JS_FK
 VIEWER_JS_INFLATE = web_preview_js.VIEWER_JS_INFLATE
 VIEWER_JS_MESHDEC = web_preview_js.VIEWER_JS_MESHDEC
 VIEWER_JS_WORKBENCH = web_preview_js.VIEWER_JS_WORKBENCH
+VIEWER_JS_COLLIDE = web_preview_js.VIEWER_JS_COLLIDE
 build_viewer_js = web_preview_js.build_viewer_js
 VIEWER_JS = web_preview_js.VIEWER_JS
 _CSS = VIEWER_CSS

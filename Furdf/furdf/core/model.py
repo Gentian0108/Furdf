@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, TypeVar
 
-from .config import FOOTPRINT_JOINT, FOOTPRINT_LINK, MujocoCfg  # noqa: F401  (FOOTPRINT_* 再导出)
+from .config import FOOTPRINT_JOINT, FOOTPRINT_LINK, IsaacCfg, MujocoCfg  # noqa: F401  (FOOTPRINT_* 再导出)
 from .diag import Diagnostics, fail
 from .kinds.grounds import GroundSpec
 from .kinds.joint_types import Limit, Mimic
@@ -103,6 +103,22 @@ class PoseModel:
 
 
 @dataclass
+class LoopModel:
+    name: str
+    kind: str
+    link1: str
+    link2: str
+    anchor1_mm: Vec
+    anchor2_mm: Vec
+    local_anchor1_m: Vec
+    local_anchor2_m: Vec
+    axis_cad: Vec | None = None
+    local_axis1: Vec | None = None
+    local_axis2: Vec | None = None
+    solref: tuple[float, float] | None = None
+
+
+@dataclass
 class ClaimReport:
     per_link: dict[str, int]
     overridden: list[dict]
@@ -114,6 +130,10 @@ class ClaimReport:
 
 def _mujoco_default() -> dict:
     return asdict(MujocoCfg())
+
+
+def _isaac_default() -> dict:
+    return asdict(IsaacCfg())
 
 
 @dataclass
@@ -143,6 +163,8 @@ class BuildPlan:
     visual_colors: str = "cad"
     poses: list[PoseModel] = field(default_factory=list)
     urdf_collision: str = "visual"
+    isaac: dict = field(default_factory=_isaac_default)
+    loops: list[LoopModel] = field(default_factory=list)
 
     def to_json(self) -> dict:
         return _plan(self)
@@ -220,6 +242,29 @@ def _unjoint(d: dict) -> JointModel:
                       _opt(d.get("motor"), lambda m: MotorUse(**m)), d.get("damping"), d.get("friction"))
 
 
+def _loop(lp: LoopModel) -> dict:
+    return {
+        "name": lp.name, "kind": lp.kind, "link1": lp.link1, "link2": lp.link2,
+        "anchor1_mm": list(lp.anchor1_mm), "anchor2_mm": list(lp.anchor2_mm),
+        "local_anchor1_m": list(lp.local_anchor1_m), "local_anchor2_m": list(lp.local_anchor2_m),
+        "axis_cad": _opt(lp.axis_cad, list),
+        "local_axis1": _opt(lp.local_axis1, list), "local_axis2": _opt(lp.local_axis2, list),
+        "solref": _opt(lp.solref, list),
+    }
+
+
+def _unloop(d: dict) -> LoopModel:
+    sr = d.get("solref")
+    return LoopModel(
+        d["name"], d.get("kind", "connect"), d["link1"], d["link2"],
+        tuple(d["anchor1_mm"]), tuple(d["anchor2_mm"]),
+        tuple(d["local_anchor1_m"]), tuple(d["local_anchor2_m"]),
+        _opt(d.get("axis_cad"), tuple),
+        _opt(d.get("local_axis1"), tuple), _opt(d.get("local_axis2"), tuple),
+        None if sr is None else (float(sr[0]), float(sr[1])),
+    )
+
+
 def _plan(p: BuildPlan) -> dict:
     g, c = p.ground, p.claims
     return {"robot": p.robot, "front": list(p.front), "up": list(p.up), "mesh_max_dev_mm": p.mesh_max_dev_mm, "mesh_uri": p.mesh_uri,
@@ -240,7 +285,9 @@ def _plan(p: BuildPlan) -> dict:
             "mass_report": p.mass_report, "collision": p.collision, "gazebo": p.gazebo, "extra_xml": p.extra_xml,
             "mujoco": p.mujoco, "visual_colors": p.visual_colors,
             "poses": [{"name": x.name, "default": x.default, "joints": dict(x.joints)} for x in p.poses],
-            **({"urdf_collision": p.urdf_collision} if p.urdf_collision != "visual" else {})}
+            **({"urdf_collision": p.urdf_collision} if p.urdf_collision != "visual" else {}),
+            **({"isaac": p.isaac} if p.isaac != _isaac_default() else {}),
+            **({"loops": [_loop(lp) for lp in p.loops]} if p.loops else {})}
 
 
 def _unplan(d: dict) -> BuildPlan:
@@ -260,7 +307,9 @@ def _unplan(d: dict) -> BuildPlan:
                      d.get("visual_colors", "cad"),
                      [PoseModel(x["name"], bool(x.get("default", False)), {k: float(v) for k, v in x.get("joints", {}).items()})
                       for x in d.get("poses", ())],
-                     d.get("urdf_collision", "visual"))
+                     d.get("urdf_collision", "visual"),
+                     {**_isaac_default(), **d["isaac"]} if "isaac" in d else _isaac_default(),
+                     [_unloop(x) for x in d.get("loops", ())])
 
 
 def _write(path: Path, fmt: str, body: dict) -> None:

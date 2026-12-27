@@ -16,24 +16,25 @@ import furdf
 from . import decomp, mjcf, mjcheck, model, urdf
 from .diag import Diagnostics, FurdfError
 from .report_md import (
-    ACT_SOURCE, BASE_LABELS, LEVELS, MASS_LIST_MAX, MOTOR_FROM, NOT_BLENDER, NOT_REACHED, RELATIVE_NOTE,
+    ACT_SOURCE, BASE_LABELS, LEVELS, LOOP_KIND_CN, MASS_LIST_MAX, MOTOR_FROM, NOT_BLENDER, NOT_REACHED, RELATIVE_NOTE,
     SITE_KIND_CN, WHEEL_KIND_CN, ZERO_REASONS, _claim_lines, _collision_lines, _dev_pair, _diag_lines, _dicts,
-    _fk_lines, _ground_lines, _int, _joint_lines, _markdown, _mass_lines, _mesh_lines, _mirror_lines, _mujoco_lines,
-    _num, _remind_lines, _sensor_lines, _shell_text, _tilde, render_report_md, summary_text,
+    _fk_lines, _ground_lines, _int, _isaac_lines, _joint_lines, _markdown, _mass_lines, _mesh_lines, _mirror_lines,
+    _mujoco_lines, _num, _remind_lines, _sensor_lines, _shell_text, _tilde, render_report_md, summary_text,
 )
 
 __all__ = [
-    "ACT_SOURCE", "BASE_LABELS", "BLENDER_FILES", "FILE_STEP", "HINTS", "LEVELS", "MASS_LIST_MAX", "MOTOR_FROM",
-    "NOT_BLENDER", "NOT_REACHED", "POSITIVE_ROT", "POSITIVE_TRANS", "RELATIVE_NOTE", "SITE_KIND_CN", "STEP_ORDER",
-    "WHEEL_KIND_CN", "ZERO_REASONS", "_claim_lines", "_collision_lines", "_dev_pair", "_diag_lines", "_dicts",
-    "_fk_lines", "_ground_lines", "_int", "_joint_lines", "_markdown", "_mass_lines", "_mesh_lines", "_mirror_lines",
-    "_mujoco_lines", "_name_table", "_new_diags", "_num", "_remind_lines", "_sensor_lines", "_shell_text", "_tilde",
-    "build_report", "new_diagnostics", "overlap_diagnostics", "render_report_md", "summary_text", "write_report",
+    "ACT_SOURCE", "BASE_LABELS", "BLENDER_FILES", "FILE_STEP", "HINTS", "LEVELS", "LOOP_KIND_CN", "MASS_LIST_MAX",
+    "MOTOR_FROM", "NOT_BLENDER", "NOT_REACHED", "POSITIVE_ROT", "POSITIVE_TRANS", "RELATIVE_NOTE", "SITE_KIND_CN",
+    "STEP_ORDER", "WHEEL_KIND_CN", "ZERO_REASONS", "_claim_lines", "_collision_lines", "_dev_pair", "_diag_lines",
+    "_dicts", "_fk_lines", "_ground_lines", "_int", "_isaac_lines", "_joint_lines", "_markdown", "_mass_lines",
+    "_mesh_lines", "_mirror_lines", "_mujoco_lines", "_name_table", "_new_diags", "_num", "_remind_lines",
+    "_sensor_lines", "_shell_text", "_tilde", "build_report", "new_diagnostics", "overlap_diagnostics",
+    "render_report_md", "summary_text", "write_report",
 ]
 
 STEP_ORDER = ("plan", "mesh", "model", "urdf", "preview", "fk_check", "render", "overlap", "decompose", "mjcf", "web_preview", "mujoco_check", "report")  # 和 pipeline.STEP_ORDER 一致（报告在它前面，不能 import）
 BLENDER_FILES = ("mesh_stats.json", "fk_check.json")
-FILE_STEP = {"plan.json": "plan", "mesh_stats.json": "mesh", "model.json": "model", "fk_check.json": "fk_check", "overlap.json": "overlap", "decompose.json": "decompose", "mjcf.json": "mjcf", "mujoco_check.json": "mujoco_check"}
+FILE_STEP = {"plan.json": "plan", "mesh_stats.json": "mesh", "model.json": "model", "fk_check.json": "fk_check", "overlap.json": "overlap", "decompose.json": "decompose", "mjcf.json": "mjcf", "isaac.json": "mjcf", "mujoco_check.json": "mujoco_check"}
 HINTS = ["URDF 只能表达树，闭环机构要自己断开一个关节"]
 POSITIVE_ROT = "从轴正方向看，逆时针为正"
 POSITIVE_TRANS = "沿轴正方向为正"
@@ -342,6 +343,39 @@ def _site_rows(links, joints) -> list[dict]:
     return out
 
 
+def _loop_rows(plan) -> list[dict]:
+    if plan is None or not getattr(plan, "loops", None):
+        return []
+    return [
+        {"name": lp.name, "kind": lp.kind, "link1": lp.link1, "link2": lp.link2}
+        for lp in plan.loops
+    ]
+
+
+def _isaac_summary(isaac_raw: dict | None) -> dict | None:
+    if isaac_raw is None or isaac_raw.get("enabled") is not True:
+        return None
+    return {
+        "enabled": True,
+        "isaac_lab_py": isaac_raw.get("isaac_lab_py") if isinstance(isaac_raw.get("isaac_lab_py"), str) else None,
+        "urdf_filename": isaac_raw.get("urdf_filename") if isinstance(isaac_raw.get("urdf_filename"), str) else None,
+        "sim2sim_json": isaac_raw.get("sim2sim_json") if isinstance(isaac_raw.get("sim2sim_json"), str) else None,
+        "visual_mesh": isaac_raw.get("visual_mesh") if isinstance(isaac_raw.get("visual_mesh"), str) else "obj",
+        "collider_type": isaac_raw.get("collider_type") if isinstance(isaac_raw.get("collider_type"), str) else None,
+        "fix_base": bool(isaac_raw.get("fix_base", False)),
+        "merge_fixed_joints": bool(isaac_raw.get("merge_fixed_joints", True)),
+        "self_collisions": bool(isaac_raw.get("self_collisions", False)),
+        "spawn_z_m": _num(isaac_raw.get("spawn_z_m")) or 0.0,
+        "bfs_differs_from_dfs": bool(isaac_raw.get("bfs_differs_from_dfs", False)),
+        "isaac_joints": [x for x in (isaac_raw.get("isaac_joints") or ()) if isinstance(x, str)],
+        "mujoco_joints": [x for x in (isaac_raw.get("mujoco_joints") or ()) if isinstance(x, str)],
+        "actuated_count": _int(isaac_raw.get("actuated_count")),
+        "mimic_count": _int(isaac_raw.get("mimic_count")),
+        "closed_loops_count": _int(isaac_raw.get("closed_loops_count")),
+        "files": [x for x in (isaac_raw.get("files") or ()) if isinstance(x, str)],
+    }
+
+
 def _decompose_summary(dec_raw: dict | None, *, urdf_convex: bool = False) -> dict | None:
     if dec_raw is None:
         return None
@@ -458,13 +492,16 @@ def build_report(build_dir: Path, output_dir: Path, run_diags: Diagnostics | Non
     ov_raw = _read_json(build_dir / "overlap.json", new) if want_ov else None
     ov = overlap_diagnostics(ov_raw).to_json() if ov_raw is not None else []
     want_mj = plan is not None and bool(plan.mujoco.get("enabled", True))
+    want_isaac = bool(plan is not None and isinstance(getattr(plan, "isaac", None), dict) and plan.isaac.get("enabled", False))
     urdf_convex = bool(plan is not None and plan.collision and getattr(plan, "urdf_collision", "visual") == "convex")
     mj_raw = _read_json(build_dir / "mjcf.json", new) if want_mj and ok_file["mjcf.json"] else None
+    isaac_raw = _read_json(build_dir / "isaac.json", new) if want_isaac and ok_file["isaac.json"] else None
     chk_raw = _read_json(build_dir / "mujoco_check.json", new) if want_mj and ok_file["mujoco_check.json"] else None
     want_dec = (want_mj or urdf_convex) and _has_collision_links(plan) and ok_file["decompose.json"]
     dec_raw = _read_json(build_dir / "decompose.json", new) if want_dec else None
     dec_summary = _decompose_summary(dec_raw, urdf_convex=urdf_convex)
     mj_diags = [*(mj_raw.get("diagnostics") or [] if mj_raw is not None and isinstance(mj_raw.get("diagnostics"), list) else []),
+                *(isaac_raw.get("diagnostics") or [] if isaac_raw is not None and isinstance(isaac_raw.get("diagnostics"), list) else []),
                 *(mjcheck.mujoco_diagnostics(chk_raw).to_json() if chk_raw is not None else []),
                 *(decomp.decompose_diagnostics(dec_raw).to_json() if dec_raw is not None else [])]
     mj_diags = [x for x in mj_diags if isinstance(x, dict) and all(isinstance(x.get(k), str) for k in ("level", "code", "where", "message"))]
@@ -499,6 +536,8 @@ def build_report(build_dir: Path, output_dir: Path, run_diags: Diagnostics | Non
     prims = _primitive_rows(plan, joints_for_meta, output_dir)
     poses = _pose_rows(plan, joints_for_meta)
     sites = _site_rows(links_for_meta, joints_for_meta)
+    loops = _loop_rows(plan)
+    isaac_rep = _isaac_summary(isaac_raw)
     wheels = _wheel_rows(m, plan, mj_raw, output_dir)
     return {
         "format": "furdf.report", "version": 1,
@@ -517,7 +556,10 @@ def build_report(build_dir: Path, output_dir: Path, run_diags: Diagnostics | Non
         "mesh": mesh, "ground": _ground(m, stats),
         "collision": _collision(plan, ov_raw, prims, dec_summary if urdf_convex else None, urdf_convex=urdf_convex),
         "mujoco": _mujoco(plan, mj_raw, dec_summary if want_mj else None, chk_raw, prims, poses, wheels),
-        "mirror": _mirror(plan) if plan is not None else None, "mass": (plan.mass_report or None) if plan is not None else None, "hints": list(HINTS),
+        **({"isaac": isaac_rep} if isaac_rep is not None else {}),
+        "mirror": _mirror(plan) if plan is not None else None,
+        **({"loops": loops} if loops else {}),
+        "mass": (plan.mass_report or None) if plan is not None else None, "hints": list(HINTS),
         "renders": renders,
         "web_preview": web_preview,
         "output_dir": str(output_dir),

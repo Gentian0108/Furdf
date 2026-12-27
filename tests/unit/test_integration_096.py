@@ -135,7 +135,7 @@ def _extract_html_payload_and_check_js(html_path: Path, tmp_path: Path) -> dict:
     m_json = re.search(r'<script\s+type="application/json"\s+id="furdf-payload">(.*?)</script>', html_txt, re.S)
     assert m_json is not None
     payload = json.loads(m_json.group(1))
-    assert payload["robot"]["version"] == furdf.__version__ == "0.9.8"
+    assert payload["robot"]["version"] == furdf.__version__ == "0.9.9"
 
     node_exe = shutil.which("node")
     if node_exe is not None:
@@ -280,7 +280,7 @@ kv = 6.0
 
     rep = json.loads((work / "report.json").read_text(encoding="utf-8"))
     rep_md = (work / "report.md").read_text(encoding="utf-8")
-    assert rep["ok"] is True and rep["tool_version"] == "0.9.8"
+    assert rep["ok"] is True and rep["tool_version"] == "0.9.9"
     assert rep["mujoco"]["mjcf"]["base"] == "planar"
     assert rep["mujoco"]["check"]["status"] == "ok", rep["mujoco"]["check"]
     assert "planar" in rep_md and "planar_yaw" in rep_md
@@ -406,7 +406,7 @@ kv = 2.0
 
     rep = json.loads((work / "report.json").read_text(encoding="utf-8"))
     rep_md = (work / "report.md").read_text(encoding="utf-8")
-    assert rep["ok"] is True and rep["tool_version"] == "0.9.8"
+    assert rep["ok"] is True and rep["tool_version"] == "0.9.9"
     assert rep["mujoco"]["check"]["status"] == "ok", rep["mujoco"]["check"]
     assert len(rep["mujoco"]["wheels"]) == 4
     assert {w["link"] for w in rep["mujoco"]["wheels"]} == {

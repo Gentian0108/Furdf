@@ -6,9 +6,9 @@
 [![Latest release](https://img.shields.io/github/v/release/Gentian0108/Furdf)](https://github.com/Gentian0108/Furdf/releases/latest)
 [![License](https://img.shields.io/github/license/Gentian0108/Furdf)](LICENSE)
 
-**No joints to model in Fusion, no component tree to reorganize: write one TOML config (or let an AI coding agent write it) to export a URDF, a MuJoCo model, decimated meshes, an offline browser 3D preview, a Blender preview, and a check report.**
+**No joints to model in Fusion, no component tree to reorganize: write one TOML config (or let an AI coding agent write it) to export a URDF, a MuJoCo model, optional Isaac Lab / Sim2Sim configs, decimated meshes, an offline browser 3D preview, a Blender preview, and a check report.**
 
-![Furdf demo: one AI Skill prompt turns Fusion or STEP CAD into URDF, MuJoCo convex hulls, and a 3D browser workbench](docs/media/furdf-promo.en.gif)
+![Furdf demo: one AI Skill prompt turns Fusion or STEP CAD into URDF, MuJoCo, Isaac Lab, and a 3D workbench with live self-collision detection](docs/media/furdf-promo.en.gif)
 
 [What it is](#-what-it-is) · [Try without Fusion](#-no-fusion-try-the-example) · [Install](#-install-into-fusion) · [First URDF](#-first-urdf-in-three-steps) · [Write the config](#-three-ways-to-write-the-config) · [Usage (Chinese)](docs/usage.md) · [Format (Chinese)](docs/format.md)
 
@@ -16,10 +16,17 @@
 
 ## 🤖 What it is
 
-- **Config-driven, read-only on CAD:** link grouping, joint axes, and mass rules live in a TOML file (symmetric limbs such as dual arms or quadrupeds expand automatically from one side via `[[mirror]]`). Meshes export from a temporary document that closes automatically, leaving your design untouched and repeatable on reruns.
-- **URDF and verification in one run:** outputs `<robot>.urdf` (reusing visual DAEs for mesh collisions by default, or multi-hull CoACD convex STLs via `urdf_collision = "convex"`), deviation-bounded decimated `meshes/`, a compact quantized instant-open offline 3D inspection workbench `<robot>_preview.html` (with ground orientation compass, click-to-inspect link parts/mass/faces, and one-click `[[pose]]` TOML copy), `<robot>_preview.blend` with draggable joints and 3D `+` joint-direction arrows, `report.md`, and four-view `renders/` (preserving CAD part colors by default while keeping per-link check renders).
-- **MuJoCo MJCF included:** outputs `<robot>.xml` and `scene.xml`, splits concave collision meshes into convex pieces via CoACD (`meshes/collision/`, preserving gripper gaps; links can also use primitive collisions such as cylinders or capsules), optionally models omnidirectional (`omni`) and Mecanum (`mecanum`) wheels via `[[mujoco.wheel]]` passive capsule roller rings or a `base = "planar"` holonomic planar base without altering the URDF, supports `[[pose]]` keyframe presets and `[[site]]` touch/force-torque/grasp sites, sizes default actuators from carried inertia and weight, and cross-checks structure against the URDF.
+- **Config-driven, read-only on CAD:** link grouping, joint axes, closed-loop linkages (`[[loop]]`), and mass rules live in a TOML file (symmetric limbs such as dual arms or quadrupeds expand automatically from one side via `[[mirror]]`). Meshes export from a temporary document that closes automatically, leaving your design untouched and repeatable on reruns.
+- **URDF and verification in one run:** outputs `<robot>.urdf` (reusing visual DAEs for mesh collisions by default, or multi-hull CoACD convex STLs via `urdf_collision = "convex"`), deviation-bounded decimated `meshes/`, a compact quantized instant-open offline 3D inspection workbench `<robot>_preview.html` (with ground orientation compass, click-to-inspect link parts/mass/faces, `#chk-self-coll` live 3D GJK self-collision check with crimson highlighting, and one-click `[[pose]]` TOML copy), `<robot>_preview.blend` with draggable joints and 3D `+` joint-direction arrows, `report.md`, and four-view `renders/` (preserving CAD part colors by default while keeping per-link check renders).
+- **MuJoCo MJCF included:** outputs `<robot>.xml` and `scene.xml`, splits concave collision meshes into convex pieces via CoACD (`meshes/collision/`, preserving gripper gaps; links can also use primitive collisions such as cylinders or capsules), optionally models omnidirectional (`omni`) and Mecanum (`mecanum`) wheels via `[[mujoco.wheel]]` passive capsule roller rings or a `base = "planar"` holonomic planar base without altering the URDF, supports zero-offset-safe `[[loop]]` closed-loop hinge/ball/weld constraints, `[[pose]]` keyframe presets, and `[[site]]` touch/force-torque/grasp sites, sizes default actuators from carried inertia and weight, and cross-checks structure against the URDF.
+- **Optional Isaac Lab and Sim2Sim export:** setting `enabled = true` under `[isaac]` also writes `<robot>_isaac_lab.py` (building `ArticulationCfg`, isolating zero-stiffness `mimic` follower groups, and preserving post-fixed-merge sensor/`[[site]]` body offsets plus `CLOSED_LOOPS`), multi-material CAD-colored `.obj` + `.mtl` meshes with `<robot>_isaac.urdf`, and `<robot>_sim2sim.json` mapping multi-branch PhysX breadth-first (BFS) joint order to MuJoCo depth-first (DFS) order.
 - **Built-in motor and sensor libraries:** 25 built-in motors (including `sts3215_12v`, `dm_j4340_24v`, `robstride_rs00_48v`, `robstride_rs02_48v`) and 9 sensors (such as `livox_mid360`, `realsense_d435i`, `zed_2i`), with `collision = false` on custom sensors to skip unnecessary convex decomposition (full reference in [docs/format.md](docs/format.md), local custom entries in [docs/usage.md](docs/usage.md)).
+
+```toml
+loop = [{ name = "four_bar_pin", kind = "hinge", link1 = "coupler_link", link2 = "rocker_link", axis = "+Y", anchor = { feature = "largest_cylinder", part = "pin:1" } }]
+[isaac]                                  # optional: writes <robot>_isaac_lab.py, colored OBJ+MTL <robot>_isaac.urdf, and <robot>_sim2sim.json
+enabled = true
+```
 
 | Original assembly in Fusion | Blender preview generated by Furdf (link frames labeled, joints draggable) |
 | --- | --- |
