@@ -8,7 +8,7 @@
 
 **No joints to model in Fusion, no component tree to reorganize: write one TOML config (or let an AI coding agent write it) to export a URDF, a MuJoCo model, decimated meshes, an offline browser 3D preview, a Blender preview, and a check report.**
 
-![Furdf demo: one config lights up each link, and the exported joints move](docs/media/furdf-promo.en.gif)
+![Furdf demo: one AI Skill prompt turns Fusion or STEP CAD into URDF, MuJoCo convex hulls, and a 3D browser workbench](docs/media/furdf-promo.en.gif)
 
 [What it is](#-what-it-is) · [Try without Fusion](#-no-fusion-try-the-example) · [Install](#-install-into-fusion) · [First URDF](#-first-urdf-in-three-steps) · [Write the config](#-three-ways-to-write-the-config) · [Usage (Chinese)](docs/usage.md) · [Format (Chinese)](docs/format.md)
 

@@ -8,7 +8,7 @@
 
 **不用在 Fusion 里建关节、也不用改零件树：写一份 TOML 配置（或交给 AI 智能体起草），一键导出 URDF、MuJoCo 模型、减面网格、浏览器即开的离线 3D 网页预览、Blender 预览和检查报告。**
 
-![Furdf 演示：一份配置点亮每个 link，导出的关节能动](docs/media/furdf-promo.zh.gif)
+![Furdf 演示：一句话交给 AI Skill，CAD 免建关节直出 URDF、MuJoCo 凸包与 3D 核对台](docs/media/furdf-promo.zh.gif)
 
 [是什么](#-是什么) · [没有 Fusion，先试试](#-没有-fusion先试试) · [装进 Fusion](#-装进-fusion) · [三步上手](#-三步上手) · [怎么填配置](#-三种填配置的办法) · [使用说明](docs/usage.md) · [格式手册](docs/format.md)
 
