@@ -670,7 +670,7 @@ def sim2sim_json_text(model: RobotModel, *, diags: Diagnostics | None = None) ->
 
 def _atomic_write(path: Path, text: str) -> None:
     tmp = path.with_name(f"{path.name}.tmp")
-    tmp.write_text(text, encoding="utf-8")
+    tmp.write_text(text, encoding="utf-8", newline="\n")
     os.replace(tmp, path)
 
 

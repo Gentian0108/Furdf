@@ -528,7 +528,7 @@ def write_urdf(model: RobotModel, output_dir: Path, *, pieces: Mapping[str, int]
     output_dir = Path(output_dir)
     (output_dir / "meshes").mkdir(parents=True, exist_ok=True)
     path = output_dir / (f"{model.plan.robot}.urdf" if filename is None else filename)
-    path.write_text(urdf_text(model, output_dir, pieces=pieces, visual_ext=visual_ext), encoding="utf-8")
+    path.write_text(urdf_text(model, output_dir, pieces=pieces, visual_ext=visual_ext), encoding="utf-8", newline="\n")
     return path
 
 
