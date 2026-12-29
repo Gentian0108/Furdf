@@ -1,0 +1,6 @@
+# 脉塔智能 MyActuator RMD-X8 Pro V2 行星关节模组（1:9 / X8-25），额定 48 V
+name = "myactuator_rmd_x8_pro_v2"
+status = "verified"
+effort = 25            # 峰值扭矩 25 N·m（额定扭矩 10 N·m），输出轴端
+velocity_deg_s = 960   # 空载转速 160 rpm（48 V，减速比 9:1；额定转速 110 rpm），输出轴端
+source = "脉塔智能 MyActuator RMD-X8 Pro 1:9 V2（X8-25，48 V）官方规格表（峰值扭矩 25 N·m，空载转速 160 rpm，额定转速 110 rpm），https://www.myactuator.com/product-page/v2-x8-25-details"

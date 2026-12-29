@@ -162,7 +162,7 @@ def test_loops_module_guardrails_and_line_ceilings():
 def test_isaac_schema_defaults_parsing_and_golden_plan_omission(tmp_path):
     assert schema.ISAAC_VISUAL_MESHES == ("obj", "dae")
     assert {k.name for k in schema.ISAAC_KEYS} == {
-        "enabled", "visual_mesh", "fix_base", "merge_fixed_joints", "self_collisions",
+        "enabled", "visual_mesh", "fix_base", "merge_fixed_joints", "self_collisions", "export_usd",
     }
 
     # 1) 未写 [isaac] 时默认字段值正确，且 plan.json 完全省略 "isaac" 与 "loops" 键（100% 向后兼容）
@@ -174,6 +174,7 @@ def test_isaac_schema_defaults_parsing_and_golden_plan_omission(tmp_path):
         "fix_base": None,
         "merge_fixed_joints": True,
         "self_collisions": False,
+        "export_usd": False,
     }
     assert r_def.plan.loops == []
     raw_json_def = r_def.plan.to_json()
@@ -213,6 +214,7 @@ self_collisions = true
         "fix_base": False,
         "merge_fixed_joints": False,
         "self_collisions": True,
+        "export_usd": False,
     }
     assert m_cus.plan.isaac == want_isaac
     assert "isaac" in m_cus.plan.to_json()

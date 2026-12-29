@@ -268,7 +268,11 @@ def _parse_motor_key(key: str) -> _MotorSpec:
             return _MotorSpec(key, vendor, cp + cd, cp, cd, sfx, voltage_mv)
     m_c = _ALNUM_CORE_RE.fullmatch(tok)
     if m_c is not None:
-        return _MotorSpec(key, vendor, tok, m_c.group(1), m_c.group(2), "_".join(after), voltage_mv)
+        cp, cd = m_c.group(1), m_c.group(2)
+        if len(cp) == 1 and len(cd) <= 2 and d_idx >= 1:
+            series = f"{rest[d_idx - 1]}_{cp}"
+            return _MotorSpec(key, "_".join(rest[:d_idx - 1]), f"{series}{cd}", series, cd, "_".join(after), voltage_mv)
+        return _MotorSpec(key, vendor, tok, cp, cd, "_".join(after), voltage_mv)
     return _MotorSpec(key, vendor, tok, "", tok if tok.isdigit() else "", "_".join(after), voltage_mv)
 
 
@@ -319,7 +323,12 @@ def _detect_family_in_part(part_name: str, family_specs: list[_MotorSpec], all_c
     has_num_sub = any(s.suffix.isdigit() for s in family_specs)
 
     if rep.core_prefix and rep.core_digits:
-        pref_pat = r"(?:sts|st)" if rep.core_prefix == "sts" and ("st" + rep.core_digits) not in all_cores else re.escape(rep.core_prefix)
+        if rep.core_prefix == "sts" and ("st" + rep.core_digits) not in all_cores:
+            pref_pat = r"(?:sts|st)"
+        elif "_" in rep.core_prefix:
+            pref_pat = r"[-_ ]?".join(re.escape(seg) for seg in rep.core_prefix.split("_") if seg)
+        else:
+            pref_pat = re.escape(rep.core_prefix)
         v_alt = "|".join(re.escape(v) for v in vendors)
         left_guard = rf"(?:(?<![a-z0-9])|(?<![a-z0-9])(?:{v_alt})[-_ ]*)" if v_alt else r"(?<![a-z0-9])"
         base_pat = rf"{left_guard}{pref_pat}[-_ ]?{re.escape(rep.core_digits)}"

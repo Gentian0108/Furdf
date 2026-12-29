@@ -13,12 +13,12 @@ import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from pathlib import Path
 
-from . import calib, config, fill, fusion_mcp, launcher, model, pipeline, selftest, step_import, structure, urdf
+from . import calib, config, doctor, fill, fusion_mcp, launcher, model, pipeline, selftest, step_import, structure, urdf
 from .config import FOOTPRINT_LINK
 from .diag import Diagnostics, FurdfError
 
-SUBCOMMANDS = ("build", "check", "compare", "calib-add", "selftest", "materials", "pull", "import-step")
-ALL_SUBCOMMANDS = ("build", "check", "compare", "calib-add", "selftest", "materials", "pull", "import-step")
+SUBCOMMANDS = ("build", "check", "compare", "calib-add", "selftest", "materials", "pull", "import-step", "doctor", "install-fusion")
+ALL_SUBCOMMANDS = ("build", "check", "compare", "calib-add", "selftest", "materials", "pull", "import-step", "doctor", "install-fusion")
 EXCLUDED_TOML = ("calib.toml", "config_template.toml", fill.STEP_DRAFT_TOML)
 DRAFT_TOML = fill.DRAFT_TOML
 STEP_DRAFT_TOML = fill.STEP_DRAFT_TOML
@@ -26,7 +26,7 @@ ACTIVE_STEP = {"revolute": 0.5, "continuous": 0.5, "prismatic": 0.05}  # compare
 
 
 def tool_dir() -> Path:
-    return Path(__file__).resolve().parents[2]
+    return doctor.resolve_tool_dir()
 
 
 def in_blender() -> bool:
@@ -472,7 +472,7 @@ def _cmd_pull(argv: Sequence[str]) -> int:
         work = Path(".").resolve()
     mode = "materials" if args.materials_only else "export"
     diags = Diagnostics()
-    res = fusion_mcp.pull_from_fusion(work, tool_dir(), diags, mode=mode, config_path=cfg_path,
+    res = fusion_mcp.pull_from_fusion(work, doctor.resolve_fusion_tool_dir(), diags, mode=mode, config_path=cfg_path,
                                       force_scan=args.force, url=args.url)
     if res is None or diags.has_errors:
         return _finish(diags)
@@ -509,15 +509,63 @@ def _cmd_import_step(argv: Sequence[str]) -> int:
     print(f"结构：{res.get('instances', 0)} 个实例、{res.get('components', 0)} 个组件、{res.get('bodies', 0)} 个实体")
     exported = res.get("exported", 0)
     print(f"网格：{'导出 ' + str(exported) + ' 个' if exported else '沿用已有缓存'}")
+    if isinstance(mat_sum := res.get("material_summary"), str) and mat_sum:
+        print(mat_sum)
     draft_path = work / STEP_DRAFT_TOML
     if draft_path.is_file():
         print(f"初始配置骨架（{STEP_DRAFT_TOML}）：已生成 {draft_path}（含 # TODO，请核对后复制或改名为 <机器人名>.toml 再运行 check / build）")
     return _finish(diags)
 
 
+# ---------------------------------------------------------------- doctor / install-fusion
+
+def _positive_float(text: str) -> float:
+    try:
+        val = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"必须是正数，收到 {text!r}") from None
+    if val <= 0:
+        raise argparse.ArgumentTypeError(f"必须大于 0，收到 {text!r}")
+    return val
+
+
+def _cmd_doctor(argv: Sequence[str]) -> int:
+    p = argparse.ArgumentParser(prog="furdf doctor", description="检查本机环境（工具目录、Python、Blender、CoACD、MuJoCo、OCP、Fusion MCP 与插件；默认返回 0）")
+    p.add_argument("--json", action="store_true", help="输出结构化 JSON 诊断结果")
+    p.add_argument("--timeout", type=_positive_float, default=doctor.DEFAULT_MCP_TIMEOUT_S, help="Fusion 本地 MCP 连通探测超时秒数（默认 0.35）")
+    p.add_argument("--require-blender", action="store_true", help="要求本机必须装有 Blender（缺失时返回退出码 1；不加此项时诊断默认返回 0）")
+    args = p.parse_args(argv)
+    report = doctor.run_doctor(timeout_s=args.timeout)
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        print(doctor.format_doctor_text(report))
+    if args.require_blender and not report["blender"]["ok"]:
+        return 1
+    return 0
+
+
+def _cmd_install_fusion(argv: Sequence[str]) -> int:
+    p = argparse.ArgumentParser(prog="furdf install-fusion", description="一键安装或卸载 Autodesk Fusion 的 Furdf 脚本插件")
+    p.add_argument("--target-dir", help="目标 Fusion Scripts 目录（默认取当前系统的标准目录）")
+    p.add_argument("--copy", action="store_true", help="强制复制独立目录副本（源码模式下默认优先建符号链接）")
+    p.add_argument("--uninstall", action="store_true", help="安全卸载已安装的 Furdf 插件（仅移除符号链接或含 Furdf.manifest 的目录）")
+    p.add_argument("--dry-run", action="store_true", help="仅预览操作，不改动磁盘")
+    p.add_argument("--json", action="store_true", help="输出结构化 JSON 结果")
+    args = p.parse_args(argv)
+    res = doctor.install_fusion(args.target_dir, copy=args.copy, uninstall=args.uninstall, dry_run=args.dry_run)
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    elif res["ok"]:
+        print(res["message"])
+    else:
+        print(res["error"], file=sys.stderr)
+    return 0 if res["ok"] else 1
+
+
 # ---------------------------------------------------------------- 分派
 
-_HANDLERS = {"build": _cmd_build, "check": _cmd_check, "compare": _cmd_compare, "calib-add": _cmd_calib_add, "selftest": _cmd_selftest, "materials": _cmd_materials, "pull": _cmd_pull, "import-step": _cmd_import_step}
+_HANDLERS = {"build": _cmd_build, "check": _cmd_check, "compare": _cmd_compare, "calib-add": _cmd_calib_add, "selftest": _cmd_selftest, "materials": _cmd_materials, "pull": _cmd_pull, "import-step": _cmd_import_step, "doctor": _cmd_doctor, "install-fusion": _cmd_install_fusion}
 
 
 def _safe_stdio() -> None:

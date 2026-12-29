@@ -33,6 +33,9 @@ COLLISION_MAX_TRIS = 12_000
 COLLISION_MIN_CELL_M = 0.0008
 FAT_THRESHOLD = 2.0
 SLIVER_M3 = 1e-9                 # 1 mm³：比这小的块是薄片，丢掉
+MJX_DEFAULT_MAX_HULLS = 8
+MJX_TOTAL_HULL_BUDGET = 64
+MJX_MIN_THRESHOLD = 0.08
 TIMEOUT_S = 600.0                # 每个 link 的子进程
 OMP_THREADS: str | None = "4"    # 不是 None 时给子进程设 OMP_NUM_THREADS
 CACHE_VERSION = 1                # 缓存格式或参数语义变了才升，不跟 furdf.__version__ 绑
@@ -45,6 +48,7 @@ TAIL_LINES = 5
 
 PROBE_SRC = '''"""由 Furdf 写出，用 CoACD 把一个网格分成若干凸块。用法：python coacd_probe.py <参数 json> <结果 json>"""
 import importlib.metadata
+import inspect
 import json
 import sys
 import time
@@ -85,7 +89,17 @@ def main(args_path, out_path):
     coacd.set_log_level("error")
     v, f = read_obj(args["obj"])
     t0 = time.monotonic()
-    parts = coacd.run_coacd(coacd.Mesh(v, f), threshold=args["threshold"], seed=args["seed"])
+    kw = {"threshold": args["threshold"], "seed": args["seed"]}
+    cap = args.get("max_convex_hull")
+    if cap is not None:
+        try:
+            params = inspect.signature(coacd.run_coacd).parameters
+            accepts = "max_convex_hull" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        except (TypeError, ValueError):
+            accepts = True
+        if accepts:
+            kw["max_convex_hull"] = int(cap)
+    parts = coacd.run_coacd(coacd.Mesh(v, f), **kw)
     try:
         version = importlib.metadata.version("coacd")
     except importlib.metadata.PackageNotFoundError:      # 没有包元数据的 coacd（find_coacd 也当 "unknown" 收）
@@ -120,9 +134,10 @@ def find_coacd(tried: list[str] | None = None, tick=None) -> tuple[list[str], st
     return py, version
 
 
-def cache_key(obj_bytes: bytes, threshold: float, coacd_version: str) -> str:
+def cache_key(obj_bytes: bytes, threshold: float, coacd_version: str, max_hulls: int | None = None) -> str:
     h = hashlib.sha256(obj_bytes)
-    h.update(f"\0{threshold!r}\0{SEED}\0{coacd_version}\0{CACHE_VERSION}".encode("utf-8"))
+    extra = f"\0max_hulls={int(max_hulls)}" if max_hulls is not None else ""
+    h.update(f"\0{threshold!r}\0{SEED}\0{coacd_version}\0{CACHE_VERSION}{extra}".encode("utf-8"))
     return h.hexdigest()
 
 
@@ -505,7 +520,12 @@ def decompose(model: RobotModel, output_dir: Path, cache_dir: Path, build_dir: P
     build_dir.mkdir(parents=True, exist_ok=True)
     target = build_dir / FILE_NAME
     target.unlink(missing_ok=True)
-    threshold = float(model.plan.mujoco.get("coacd_threshold", 0.05))
+    mj_cfg = model.plan.mujoco if isinstance(model.plan.mujoco, dict) else {}
+    mjx = bool(mj_cfg.get("mjx", False))
+    raw_cap = mj_cfg.get("max_hulls_per_link")
+    cap = int(raw_cap) if isinstance(raw_cap, int) and not isinstance(raw_cap, bool) and raw_cap >= 1 else (MJX_DEFAULT_MAX_HULLS if mjx else None)
+    base_threshold = float(mj_cfg.get("coacd_threshold", 0.05))
+    threshold = max(base_threshold, MJX_MIN_THRESHOLD) if mjx else base_threshold
     colliding = [k for k in model.links if model.plan.collision and k.collision and k.collision_shape == "mesh" and model.plan.meshes.get(k.name)]
     names = [k.name for k in colliding]
     thr_of = {k.name: float(k.coacd_threshold) if k.coacd_threshold is not None else threshold for k in colliding}
@@ -545,7 +565,7 @@ def decompose(model: RobotModel, output_dir: Path, cache_dir: Path, build_dir: P
             obj = build_dir / f"coacd_{k}_{link}.obj"
             staged.append(obj)
             write_obj(obj, verts, tris)
-            key = cache_key(obj.read_bytes(), eff_thr, version)
+            key = cache_key(obj.read_bytes(), eff_thr, version, max_hulls=cap)
             entry = _read_cache(cache_dir, key)
             if entry is not None:
                 obj.unlink(missing_ok=True)
@@ -559,7 +579,10 @@ def decompose(model: RobotModel, output_dir: Path, cache_dir: Path, build_dir: P
             first_by_key[key] = k
             args_path, out_path = build_dir / f"coacd_args_{k}.json", build_dir / f"coacd_result_{k}.json"
             staged.extend((args_path, out_path))
-            args_path.write_text(json.dumps({"obj": str(obj.resolve()), "threshold": eff_thr, "seed": SEED}), encoding="utf-8")
+            probe_args: dict[str, object] = {"obj": str(obj.resolve()), "threshold": eff_thr, "seed": SEED}
+            if cap is not None:
+                probe_args["max_convex_hull"] = cap
+            args_path.write_text(json.dumps(probe_args), encoding="utf-8")
             jobs.append(_Job(k, link, key, len(tris), obj, args_path, out_path))
             prepared.append(("job", k, link, key, None))
         results, total = _run_jobs(jobs, py, run, probe, build_dir, tick, starting, len(names), platform)
@@ -591,14 +614,16 @@ def decompose(model: RobotModel, output_dir: Path, cache_dir: Path, build_dir: P
             failed = True
             outcomes[k] = (None, reason, hint)
             continue
-        entry = {"threshold": eff_thr, "seed": SEED, **res}
+        entry = {"threshold": eff_thr, "seed": SEED, **({"max_convex_hull": cap} if cap is not None else {}), **res}
         _write_cache(cache_dir, key, entry)
         outcomes[k] = (entry, None, None)
         rows.append(_make_row(link, key, entry, cached=False, seconds=seconds, threshold=eff_thr))
     if failed:
         return None
+    total_hulls = sum(r["pieces"] for r in rows)
     data = {"format": "furdf.decompose", "version": 1, "python": py, "coacd_version": version, "threshold": threshold, "seed": SEED,
-            "fat_threshold": FAT_THRESHOLD, "sliver_m3": SLIVER_M3, "seconds": total, "links": rows}
+            "fat_threshold": FAT_THRESHOLD, "sliver_m3": SLIVER_M3, "mjx": mjx, "max_hulls_per_link": cap,
+            "total_hulls": total_hulls, "seconds": total, "links": rows}
     target.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     _prune_cache(cache_dir, {r["key"] + ".json" for r in rows})
     diags.extend(decompose_diagnostics(data))
@@ -606,17 +631,31 @@ def decompose(model: RobotModel, output_dir: Path, cache_dir: Path, build_dir: P
 
 
 def decompose_diagnostics(data: dict) -> Diagnostics:
-    """decompose.json -> W901（胖度超过 json 里写的阈值）。步骤和报告共用这一处措辞，报告在步骤被跳过时也靠它重新算。"""
+    """decompose.json -> W901（胖度超过阈值，或超出 MJX / max_hulls_per_link 凸块预算）。步骤和报告共用这一处措辞，报告在步骤被跳过时也靠它重新算。"""
     d = Diagnostics()
     if not isinstance(data, dict):
         return d
     thr = data.get("fat_threshold")
+    mjx = data.get("mjx") is True
+    raw_cap = data.get("max_hulls_per_link")
+    cap = int(raw_cap) if isinstance(raw_cap, int) and not isinstance(raw_cap, bool) and raw_cap >= 1 else (MJX_DEFAULT_MAX_HULLS if mjx else None)
     rows = data.get("links")
+    total_pieces = 0
     for r in (rows if isinstance(rows, list) else ()):
         if not isinstance(r, dict):
             continue
-        name, ratio = r.get("link"), r.get("ratio")
+        name, ratio, pieces = r.get("link"), r.get("ratio"), r.get("pieces")
+        n_pieces = int(pieces) if isinstance(pieces, int) and not isinstance(pieces, bool) else 0
+        total_pieces += n_pieces
         if isinstance(name, str) and _num(ratio) and _num(thr) and ratio > thr:
             d.warn("W901", f"link[{name}]", f"{name} 凸分解以后还是太胖：碰撞块体积是网格的 {ratio:.1f} 倍",
                    "块之间的重叠会被重复计入，胖度略偏大；还嫌粗可以把 [mujoco] coacd_threshold 调小")
+        if isinstance(name, str) and cap is not None and n_pieces > cap:
+            d.warn("W901", f"link[{name}]", f"{name} 凸分解生成了 {n_pieces} 个碰撞凸块，超过单 link 上限 {cap} 块",
+                   "可调大该 [[link]] 或 [mujoco] 的 coacd_threshold、调高 max_hulls_per_link，或改用 box / cylinder / capsule / sphere 碰撞形状")
+    raw_total = data.get("total_hulls")
+    eff_total = int(raw_total) if isinstance(raw_total, int) and not isinstance(raw_total, bool) else total_pieces
+    if mjx and eff_total > MJX_TOTAL_HULL_BUDGET:
+        d.warn("W901", "mujoco.mjx", f"整机共生成 {eff_total} 个碰撞凸块，超过 MJX GPU 仿真建议上限 {MJX_TOTAL_HULL_BUDGET} 块",
+               "可调小 [mujoco] max_hulls_per_link、调大 coacd_threshold，或把次要 link 的 collision 设为 box / cylinder / capsule / false")
     return d

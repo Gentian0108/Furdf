@@ -352,11 +352,19 @@ def _loop_rows(plan) -> list[dict]:
     ]
 
 
-def _isaac_summary(isaac_raw: dict | None) -> dict | None:
-    if isaac_raw is None or isaac_raw.get("enabled") is not True:
+def _isaac_summary(isaac_raw: dict | None, *, export_usd: bool = False, usd_file: str | None = None) -> dict | None:
+    enabled = isaac_raw is not None and isaac_raw.get("enabled") is True
+    if not enabled and not export_usd and usd_file is None:
         return None
+    if not enabled:
+        return {"enabled": False, "export_usd": bool(export_usd), "usd_file": usd_file, "files": [usd_file] if usd_file else []}
+    files = [x for x in (isaac_raw.get("files") or ()) if isinstance(x, str)]
+    if usd_file and usd_file not in files:
+        files.append(usd_file)
     return {
         "enabled": True,
+        "export_usd": bool(export_usd),
+        "usd_file": usd_file,
         "isaac_lab_py": isaac_raw.get("isaac_lab_py") if isinstance(isaac_raw.get("isaac_lab_py"), str) else None,
         "urdf_filename": isaac_raw.get("urdf_filename") if isinstance(isaac_raw.get("urdf_filename"), str) else None,
         "sim2sim_json": isaac_raw.get("sim2sim_json") if isinstance(isaac_raw.get("sim2sim_json"), str) else None,
@@ -372,7 +380,7 @@ def _isaac_summary(isaac_raw: dict | None) -> dict | None:
         "actuated_count": _int(isaac_raw.get("actuated_count")),
         "mimic_count": _int(isaac_raw.get("mimic_count")),
         "closed_loops_count": _int(isaac_raw.get("closed_loops_count")),
-        "files": [x for x in (isaac_raw.get("files") or ()) if isinstance(x, str)],
+        "files": files,
     }
 
 
@@ -383,15 +391,24 @@ def _decompose_summary(dec_raw: dict | None, *, urdf_convex: bool = False) -> di
             for r in _dicts(dec_raw.get("links")) if isinstance(r.get("link"), str)]
     rows.sort(key=lambda r: (r["ratio"] is None, -(r["ratio"] or 0.0)))
     py = dec_raw.get("python")
+    pieces_total = sum(r["pieces"] for r in rows)
     out: dict = {
         "coacd_version": dec_raw.get("coacd_version") if isinstance(dec_raw.get("coacd_version"), str) else None,
         "python": _tilde(" ".join(x for x in py if isinstance(x, str))) if isinstance(py, list) and py else None,
         "threshold": _num(dec_raw.get("threshold")),
         "fat_threshold": _num(dec_raw.get("fat_threshold")),
         "seconds": _num(dec_raw.get("seconds")),
-        "pieces_total": sum(r["pieces"] for r in rows),
+        "pieces_total": pieces_total,
         "links": rows,
     }
+    mjx = dec_raw.get("mjx") is True
+    raw_cap = dec_raw.get("max_hulls_per_link")
+    cap = int(raw_cap) if isinstance(raw_cap, int) and not isinstance(raw_cap, bool) and raw_cap >= 1 else (decomp.MJX_DEFAULT_MAX_HULLS if mjx else None)
+    if mjx or cap is not None:
+        raw_tot = dec_raw.get("total_hulls")
+        out["mjx"] = mjx
+        out["max_hulls_per_link"] = cap
+        out["total_hulls"] = int(raw_tot) if isinstance(raw_tot, int) and not isinstance(raw_tot, bool) else pieces_total
     if urdf_convex:
         out["urdf_collision"] = "convex"
     return out
@@ -434,6 +451,10 @@ def _mujoco(plan, mj_raw: dict | None, dec_summary: dict | None, chk_raw: dict |
     ]
     out: dict = {"enabled": True, "actuators_cfg": cfg.get("actuators", "auto"), "collision": _has_collision_links(plan),
                  "connects": connects, "wheels": list(wheels or ()), "mjcf": None, "decompose": dec_summary, "check": None}
+    if dec_summary is not None and "mjx" in dec_summary:
+        out["mjx"] = dec_summary["mjx"]
+        out["max_hulls_per_link"] = dec_summary["max_hulls_per_link"]
+        out["total_hulls"] = dec_summary["total_hulls"]
     if primitives:
         out["primitives"] = primitives
     if primitives or wheels:
@@ -530,6 +551,9 @@ def build_report(build_dir: Path, output_dir: Path, run_diags: Diagnostics | Non
     renders = sorted(p.name for p in renders_dir.glob("*.png")) if renders_dir.is_dir() else []
     wp_ok = failed_step is None or failed_step not in STEP_ORDER or STEP_ORDER.index("web_preview") < STEP_ORDER.index(failed_step)
     web_preview = f"{plan.robot}_preview.html" if (wp_ok and plan is not None and plan.robot and (output_dir / f"{plan.robot}_preview.html").is_file()) else None
+    export_usd_cfg = bool(plan is not None and isinstance(getattr(plan, "isaac", None), dict) and plan.isaac.get("export_usd", False))
+    pv_ok = failed_step is None or failed_step not in STEP_ORDER or STEP_ORDER.index("preview") < STEP_ORDER.index(failed_step)
+    usd_file = f"{plan.robot}.usdc" if (pv_ok and export_usd_cfg and plan is not None and plan.robot and (output_dir / f"{plan.robot}.usdc").is_file()) else None
     motors = _motors(m) if m is not None else []
     links_for_meta = m.links if m is not None else (plan.links if plan is not None else [])
     joints_for_meta = m.joints if m is not None else (plan.joints if plan is not None else [])
@@ -537,7 +561,7 @@ def build_report(build_dir: Path, output_dir: Path, run_diags: Diagnostics | Non
     poses = _pose_rows(plan, joints_for_meta)
     sites = _site_rows(links_for_meta, joints_for_meta)
     loops = _loop_rows(plan)
-    isaac_rep = _isaac_summary(isaac_raw)
+    isaac_rep = _isaac_summary(isaac_raw, export_usd=export_usd_cfg, usd_file=usd_file)
     wheels = _wheel_rows(m, plan, mj_raw, output_dir)
     return {
         "format": "furdf.report", "version": 1,

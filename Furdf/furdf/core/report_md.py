@@ -405,8 +405,17 @@ def _collision_lines(rep: dict) -> list[str]:
 
 def _isaac_lines(rep: dict) -> list[str]:
     isc = rep.get("isaac")
-    if not isinstance(isc, dict) or not isc.get("enabled"):
+    if not isinstance(isc, dict):
         return []
+    usd_file = str(isc.get("usd_file") or "")
+    usd_line: list[str] = []
+    if usd_file:
+        usd_line = [f"- `{usd_file}`（Blender OpenUSD 二进制场景，Z-up / 米制）"]
+    elif isc.get("export_usd"):
+        usd_name = f"{rep['robot']}.usdc" if rep.get("robot") else "<robot>.usdc"
+        usd_line = [f"- `{usd_name}`（OpenUSD 二进制场景：需在 Blender 中构建生成）"]
+    if not isc.get("enabled"):
+        return ["### OpenUSD 导出", "", *usd_line] if usd_line else []
     py_name = str(isc.get("isaac_lab_py") or "")
     urdf_name = str(isc.get("urdf_filename") or "")
     s2s_name = str(isc.get("sim2sim_json") or "")
@@ -425,6 +434,7 @@ def _isaac_lines(rep: dict) -> list[str]:
         *([f"- `{py_name}`（Isaac Lab `ArticulationCfg` 与双向关节重排函数）"] if py_name else []),
         *([f"- `{urdf_name}`（视觉网格格式：`{vis}`）"] if urdf_name else []),
         *([f"- `{s2s_name}`（Sim2Sim 关节序映射、mimic 与保留坐标系偏移）"] if s2s_name else []),
+        *usd_line,
         f"- 碰撞导入策略（`collider_type`）：`{col}`；`merge_fixed_joints = {'true' if isc.get('merge_fixed_joints', True) else 'false'}`。",
         f"- 关节序对比：{order_txt}。",
     ]
@@ -524,6 +534,11 @@ def _mujoco_lines(rep: dict) -> list[str]:
                 f"{'⚠' if r['ratio'] is not None and fat is not None and r['ratio'] > fat else ''} | {r['dropped']} | {'缓存' if r['cached'] else '重新算'} |"
                 for r in h["links"]] or ["| （没有 link） | | | | | |"]
         out += ["", f"合计 {h['pieces_total']} 块，凸分解用了 {_g(h.get('seconds'), 1)} 秒。"]
+        tot_hulls = _int(h["total_hulls"]) if h.get("total_hulls") is not None else _int(h.get("pieces_total"))
+        if h.get("mjx"):
+            out.append(f"MJX 模式：已开启（单 link 凸块上限 {_int(h.get('max_hulls_per_link')) or 8}，整机共 {tot_hulls} 块）。")
+        elif h.get("max_hulls_per_link") is not None:
+            out.append(f"碰撞凸块上限：单 link 最多 {_int(h['max_hulls_per_link'])} 块（整机共 {tot_hulls} 块）。")
         dec_links = _dicts(h.get("links"))
         if any(r.get("ratio") is None for r in dec_links):
             out.append("注：胖度显示「量不出」表示该 link 网格含开口薄面或非封闭壳体，算不出闭合网格体积，不影响碰撞块生成。")

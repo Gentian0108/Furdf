@@ -1,0 +1,8 @@
+# CubeMars AK70-10 V1.1 KV100 一体化准直驱关节模组（10:1），48 V
+name = "cubemars_ak70_10_v11_48v"
+status = "verified"
+effort = 24.8          # 峰值扭矩 24.8 N·m（额定扭矩 8.3 N·m），输出轴端
+velocity_deg_s = 2880  # 空载转速 480 rpm（48 V，KV100，减速比 10:1；额定转速 310 rpm），输出轴端
+source = "CubeMars AK70-10 V1.1 KV100 官方产品规格表（48 V，减速比 10:1，峰值扭矩 24.8 N·m，空载转速 480 rpm），https://www.cubemars.com/goods-1051-ak70-10-kv100-robotic-actuator-2448v-101-ratio.html"
+armature_kg_m2 = 0.00414
+armature_source = "CubeMars AK70-10 V1.1 KV100 官方产品规格表：转子转动惯量 414 g·cm²（4.14e-5 kg·m²）× 减速比 10²，https://www.cubemars.com/goods-1051-ak70-10-kv100-robotic-actuator-2448v-101-ratio.html"

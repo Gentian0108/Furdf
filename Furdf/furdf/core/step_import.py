@@ -12,7 +12,7 @@ from pathlib import Path
 
 import furdf
 
-from . import fill, launcher, mjcheck, structure
+from . import fill, launcher, mjcheck, step_materials, structure
 from .diag import Diagnostics, FurdfError
 from .step_probe_src import PROBE_SRC
 
@@ -205,6 +205,7 @@ def _finalize_workspace(work: Path, tool: Path, s: structure.Structure, exported
     blender, _searched = launcher.find_blender(None)
     launcher.write_rerun_files(work, tool, None, blender)
     total_bodies = sum(len(c.bodies) for c in s.components.values())
+    mat_info = step_materials.summarize_step_materials(s)
     return {
         "document": s.document.name,
         "work_dir": str(work),
@@ -213,6 +214,9 @@ def _finalize_workspace(work: Path, tool: Path, s: structure.Structure, exported
         "bodies": total_bodies,
         "exported": exported_count,
         "blender": str(blender) if blender is not None else None,
+        "xcaf_materials": mat_info["xcaf_bodies"],
+        "inferred_materials": mat_info["inferred_parts"],
+        "material_summary": mat_info["summary"],
     }
 
 

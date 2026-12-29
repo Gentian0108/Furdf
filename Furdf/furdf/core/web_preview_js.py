@@ -6,9 +6,11 @@ Möller–Trumbore 射线拾取、[[pose]] TOML 片段生成）、SelfCollide（
 """
 import importlib
 
-__all__ = ["VIEWER_JS_FK", "VIEWER_JS_INFLATE", "VIEWER_JS_MESHDEC", "VIEWER_JS_WORKBENCH", "VIEWER_JS_COLLIDE", "VIEWER_JS", "_JS", "build_viewer_js"]
+__all__ = ["VIEWER_JS_FK", "VIEWER_JS_INFLATE", "VIEWER_JS_MESHDEC", "VIEWER_JS_WORKBENCH", "VIEWER_JS_COLLIDE", "VIEWER_JS_LIMITS", "VIEWER_JS", "_JS", "build_viewer_js"]
 
-VIEWER_JS_COLLIDE = importlib.import_module(".web_preview_col_js", __package__ or "furdf.core").VIEWER_JS_COLLIDE
+_COL_MOD = importlib.import_module(".web_preview_col_js", __package__ or "furdf.core")
+VIEWER_JS_COLLIDE = _COL_MOD.VIEWER_JS_COLLIDE
+VIEWER_JS_LIMITS = _COL_MOD.VIEWER_JS_LIMITS
 
 VIEWER_JS_FK = r"""// ==== FK-BEGIN ====
 var FK = (function () {
@@ -349,6 +351,7 @@ function normalMat3(m) {
 }
 function fmt(v, nd) { var s = v.toFixed(nd); return (s.replace(/^-/, "").replace(/[0.]/g, "") === "") ? s.replace(/^-/, "") : s; }
 function el(tag, cls, text) { var e = document.createElement(tag); if (cls) { e.className = cls; } if (text != null) { e.textContent = text; } return e; }
+function attr(e, k, v) { if (e.setAttribute) { e.setAttribute(k, v); } e[k] = v; }
 function say(t) { var m = $("msg"); m.textContent = t || ""; m.style.display = t ? "block" : "none"; }
 var DEG = 180 / Math.PI, robot = P.robot || {}, joints = P.joints || [], links = P.links || [];
 var jointBy = {}, linkBy = {}, JTYPE_ZH = { revolute: "转动", continuous: "连续转动", prismatic: "滑动", fixed: "固定" };
@@ -380,23 +383,64 @@ $("corner").textContent = (triCount ? (triCount >= 10000 ? (triCount / 10000).to
 if ((P.warnings || []).length) { $("warns").textContent = "提示：\n" + P.warnings.join("\n"); }
 function jointUnit(j) { return FK.isRot(j.type) ? { k: DEG, u: "°", step: 0.1, nd: 1 } : { k: 1000, u: "mm", step: 0.1, nd: 1 }; }
 function jointRange(j) { return j.limit ? [j.limit.lower, j.limit.upper] : (FK.isRot(j.type) ? [-Math.PI, Math.PI] : [-0.1, 0.1]); }
-function refreshPoseTomlIfOpen() { var box = $("pose-toml-box"); if (box && box.style.display === "block") { var txt = Workbench.formatPoseToml(joints, q, P.poses), ta = $("pose-toml-text"); ta.value = txt; ta.textContent = txt; } }
-var sliders = {};
-drivers.forEach(function (j) {
-  var u = jointUnit(j), rg = jointRange(j), row = el("div", "jrow"), head = el("div", "jhead"), ctl = el("div", "jctl");
-  head.appendChild(el("span", "jname", j.name)); head.appendChild(el("span", "jtype", JTYPE_ZH[j.type] || j.type));
-  var r = el("input"); r.type = "range"; r.min = String(rg[0] * u.k); r.max = String(rg[1] * u.k); r.step = String(u.step);
+var limStates = LimitTuner.createState(joints), sliders = {};
+function activeRange(j) { var s = limStates[j.name]; return (s && s.locked) ? [s.lower, s.upper] : jointRange(j); }
+function poseJointsView() { return joints.map(function (j) { var s = limStates[j.name]; return (s && s.modified) ? { name: j.name, type: s.type, mimic: j.mimic, limit: s.locked ? { lower: s.lower, upper: s.upper } : null } : j; }); }
+function refreshPoseTomlIfOpen() { var box = $("pose-toml-box"); if (box && box.style.display === "block") { var txt = Workbench.formatPoseToml(poseJointsView(), q, P.poses), ta = $("pose-toml-text"); ta.value = txt; ta.textContent = txt; } }
+function refreshLimitTomlIfOpen() { var box = $("limit-toml-box"); if (box && box.style.display === "block") { var txt = LimitTuner.formatLimitToml(joints, limStates).toml, ta = $("limit-toml-preview"); ta.value = txt; ta.textContent = txt; } }
+function copyWithFallback(snippet, boxId, taId, stId, label, alsoLimSt) {
+  var box = $(boxId), ta = $(taId), st = $(stId), fb = "已生成 " + label + "，请复制下方文本", ok = "已复制 " + label + " 到剪贴板";
+  box.style.display = "block"; ta.value = snippet; ta.textContent = snippet; if (ta.select) { try { ta.select(); } catch (e) { /* ignore */ } }
+  function put(msg) { st.textContent = msg; if (alsoLimSt) { $("limit-status").textContent = msg; } }
+  if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    put("正在复制…");
+    try { Promise.resolve(navigator.clipboard.writeText(snippet)).then(function () { put(ok); }, function () { put(fb); }); } catch (e) { put(fb); }
+  } else { put(fb); }
+}
+function lockJointLimit(jName, act, optValSI) {
+  var sl = sliders[jName], j = jointBy[jName]; if (!sl || !j) { return null; }
+  if (typeof optValSI === "number" && isFinite(optValSI)) { q[jName] = Math.min(sl.origRg[1], Math.max(sl.origRg[0], optValSI)); }
+  var res = LimitTuner.applyAction(limStates, jName, act, q[jName]); if (!res) { return null; }
+  var st = res.state, u = sl.u, rgNow = activeRange(j);
+  sl.range.min = String(LimitTuner.roundDisp((st.modified ? st.lower : sl.origRg[0]) * u.k));
+  sl.range.max = String(LimitTuner.roundDisp((st.modified ? st.upper : sl.origRg[1]) * u.k));
+  var v = Math.min(rgNow[1], Math.max(rgNow[0], q[jName])); q[jName] = v;
+  sl.range.value = String(LimitTuner.roundDisp(v * u.k)); sl.num.value = fmt(v * u.k, u.nd);
+  sl.badge.textContent = LimitTuner.formatBadge(st); sl.badge.classList.toggle("mod", st.modified);
+  sl.row.classList.toggle("lim-mod", st.modified); sl.jtypeEl.textContent = st.converted ? "连续→转动" : (JTYPE_ZH[j.type] || j.type);
+  sl.bRst.disabled = !st.modified; sl.bRst.style.display = st.modified ? "inline-block" : "none";
+  $("limit-status").textContent = res.note;
+  updateFollowers(); refreshPoseTomlIfOpen(); refreshLimitTomlIfOpen(); refreshSelfColl(); dirty = true;
+  return { name: st.name, type: st.type, locked: st.locked, modified: st.modified, converted: st.converted, lower: st.lower, upper: st.upper,
+           lowerDisp: LimitTuner.roundDisp(st.lower * u.k), upperDisp: LimitTuner.roundDisp(st.upper * u.k), badge: sl.badge.textContent, note: res.note, bumped: res.bumped };
+}
+drivers.forEach(function (j, idx) {
+  var u = jointUnit(j), rg = jointRange(j), row = el("div", "jrow"), head = el("div", "jhead"), ctl = el("div", "jctl"), limBar = el("div", "jlim");
+  var jtypeEl = el("span", "jtype", JTYPE_ZH[j.type] || j.type);
+  head.appendChild(el("span", "jname", j.name)); head.appendChild(jtypeEl);
+  var r = el("input"); r.type = "range"; r.min = String(LimitTuner.roundDisp(rg[0] * u.k)); r.max = String(LimitTuner.roundDisp(rg[1] * u.k)); r.step = String(u.step);
   var n = el("input"); n.type = "number"; n.step = String(u.step); n.min = r.min; n.max = r.max;
-  ctl.appendChild(r); ctl.appendChild(n); ctl.appendChild(el("span", "unit", u.u)); row.appendChild(head); row.appendChild(ctl); $("joints").appendChild(row);
+  var badge = el("span", "lim-badge", LimitTuner.formatBadge(limStates[j.name])); badge.id = "lim-badge-" + idx; attr(badge, "data-lim-badge", j.name);
+  var bLo = el("button", "btn-lim", "设为下限"); bLo.type = "button"; attr(bLo, "data-lim-act", "lower"); attr(bLo, "data-joint", j.name);
+  var bHi = el("button", "btn-lim", "设为上限"); bHi.type = "button"; attr(bHi, "data-lim-act", "upper"); attr(bHi, "data-joint", j.name);
+  var bRst = el("button", "btn-lim btn-lim-rst", "↺"); bRst.type = "button"; bRst.title = "重置限位"; attr(bRst, "data-lim-act", "reset"); attr(bRst, "data-joint", j.name); bRst.disabled = true; bRst.style.display = "none";
+  ctl.appendChild(r); ctl.appendChild(n); ctl.appendChild(el("span", "unit", u.u));
+  limBar.appendChild(badge); limBar.appendChild(bLo); limBar.appendChild(bHi); limBar.appendChild(bRst);
+  row.appendChild(head); row.appendChild(ctl); row.appendChild(limBar); $("joints").appendChild(row);
   function set(v, from) {
     if (!isFinite(v)) { return; }
-    v = Math.min(rg[1], Math.max(rg[0], v)); q[j.name] = v;
-    if (from !== r) { r.value = String(v * u.k); } if (from !== n) { n.value = fmt(v * u.k, u.nd); }
+    var lim = (from === n) ? rg : activeRange(j), v0 = v;
+    v = Math.min(lim[1], Math.max(lim[0], v)); q[j.name] = v;
+    if (from !== r || Math.abs(v - v0) > 1e-12) { r.value = String(LimitTuner.roundDisp(v * u.k)); }
+    if (from !== n) { n.value = fmt(v * u.k, u.nd); }
     activePose = null; markPose(); updateFollowers(); refreshPoseTomlIfOpen(); refreshSelfColl(); dirty = true;
   }
   r.addEventListener("input", function () { set(parseFloat(r.value) / u.k, r); });
   n.addEventListener("change", function () { set(parseFloat(n.value) / u.k, n); n.value = fmt(q[j.name] * u.k, u.nd); });
-  sliders[j.name] = { set: set, range: r, num: n, u: u, row: row };
+  bLo.addEventListener("click", function () { lockJointLimit(j.name, "lower"); });
+  bHi.addEventListener("click", function () { lockJointLimit(j.name, "upper"); });
+  bRst.addEventListener("click", function () { lockJointLimit(j.name, "reset"); });
+  sliders[j.name] = { set: set, range: r, num: n, u: u, row: row, origRg: rg, badge: badge, bLo: bLo, bHi: bHi, bRst: bRst, jtypeEl: jtypeEl };
 });
 if (!drivers.length) { $("joints").appendChild(el("div", "sub", "没有活动关节")); }
 var followRows = {};
@@ -411,7 +455,7 @@ function applyPose(p) {
   drivers.forEach(function (j) { q[j.name] = 0; });
   if (p) { Object.keys(p.joints).forEach(function (k) { if (jointBy[k] && !(jointBy[k].mimic && jointBy[jointBy[k].mimic.joint])) { q[k] = p.joints[k]; } }); }
   drivers.forEach(function (j) {
-    var s = sliders[j.name], rg = jointRange(j), v = Math.min(rg[1], Math.max(rg[0], q[j.name]));
+    var s = sliders[j.name], rg = activeRange(j), v = Math.min(rg[1], Math.max(rg[0], q[j.name]));
     q[j.name] = v; s.range.value = String(v * s.u.k); s.num.value = fmt(v * s.u.k, s.u.nd);
   });
   activePose = p ? p.name : "__zero__"; markPose(); updateFollowers(); refreshPoseTomlIfOpen(); refreshSelfColl(); dirty = true;
@@ -427,17 +471,20 @@ function markPose() { poseButtons.forEach(function (b) { b.btn.classList.toggle(
 })();
 applyPose((P.poses || []).filter(function (p) { return p.default; })[0] || null);
 $("btn-copy-pose").addEventListener("click", function () {
-  var snippet = Workbench.formatPoseToml(joints, q, P.poses), box = $("pose-toml-box"), ta = $("pose-toml-text"), st = $("pose-copy-status");
-  box.style.display = "block"; ta.value = snippet; ta.textContent = snippet;
-  if (ta.select) { try { ta.select(); } catch (e) { /* ignore */ } }
-  var fallbackMsg = "已生成 [[pose]]，请复制下方文本";
-  if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-    st.textContent = "正在复制…";
-    try { Promise.resolve(navigator.clipboard.writeText(snippet)).then(function () { st.textContent = "已复制 [[pose]] 到剪贴板"; }, function () { st.textContent = fallbackMsg; }); }
-    catch (e) { st.textContent = fallbackMsg; }
-  } else { st.textContent = fallbackMsg; }
+  copyWithFallback(Workbench.formatPoseToml(poseJointsView(), q, P.poses), "pose-toml-box", "pose-toml-text", "pose-copy-status", "[[pose]]", false);
 });
 $("pose-toml-close").addEventListener("click", function () { $("pose-toml-box").style.display = "none"; });
+$("btn-copy-limits").addEventListener("click", function () {
+  var out = LimitTuner.formatLimitToml(joints, limStates);
+  var lbl = out.modifiedCount > 0 ? ("限位 TOML（" + out.modifiedCount + " 个已调关节）") : "当前有限位关节 TOML（尚未改动限位）";
+  copyWithFallback(out.toml, "limit-toml-box", "limit-toml-preview", "limit-copy-status", lbl, true);
+});
+$("limit-toml-close").addEventListener("click", function () { $("limit-toml-box").style.display = "none"; });
+if (typeof window !== "undefined") {
+  window.__furdfLockJointLimit = lockJointLimit;
+  window.__furdfBuildLimitToml = function () { return LimitTuner.formatLimitToml(joints, limStates).toml; };
+  window.__furdfGetLimitState = function (jn) { return jn ? limStates[jn] : limStates; };
+}
 function focusJointControl(jName) {
   var j = jointBy[jName]; if (!j || j.type === "fixed") { return; }
   var sl = sliders[(j.mimic && sliders[j.mimic.joint]) ? j.mimic.joint : j.name], row = sl ? sl.row : (followRows[j.name] ? followRows[j.name].row : null);
@@ -492,12 +539,9 @@ var FS_LIT = "uniform vec4 uColor;\nuniform vec3 uEye;\nuniform vec4 uHighlight;
 var VS_FLAT = "attribute vec3 aPos;\nuniform mat4 uVP;\nuniform mat4 uM;\nvoid main() { gl_Position = uVP * (uM * vec4(aPos, 1.0)); }\n";
 var FS_FLAT = "uniform vec4 uColor;\nvoid main() { gl_FragColor = uColor; }\n";
 function source(src, frag) {
-  if (GL2) {
-    src = src.replace(/attribute /g, "in ").replace(/varying /g, frag ? "in " : "out ");
-    if (frag) { src = PREC + "out vec4 fragColor;\n" + src.replace(/gl_FragColor/g, "fragColor"); }
-    return "#version 300 es\n" + src;
-  }
-  return frag ? PREC + src : src;
+  if (!GL2) { return frag ? PREC + src : src; }
+  src = src.replace(/attribute /g, "in ").replace(/varying /g, frag ? "in " : "out ");
+  return "#version 300 es\n" + (frag ? PREC + "out vec4 fragColor;\n" + src.replace(/gl_FragColor/g, "fragColor") : src);
 }
 function program(vs, fs) {
   function sh(type, src) {
@@ -505,12 +549,10 @@ function program(vs, fs) {
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { throw new Error("着色器编译失败：" + gl.getShaderInfoLog(s)); }
     return s;
   }
-  var p = gl.createProgram();
-  gl.attachShader(p, sh(gl.VERTEX_SHADER, source(vs, false))); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, source(fs, true))); gl.linkProgram(p);
+  var p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, source(vs, false))); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, source(fs, true))); gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { throw new Error("着色器链接失败：" + gl.getProgramInfoLog(p)); }
-  return { p: p, aPos: gl.getAttribLocation(p, "aPos"), aNrm: gl.getAttribLocation(p, "aNrm"), uVP: gl.getUniformLocation(p, "uVP"),
-           uM: gl.getUniformLocation(p, "uM"), uN: gl.getUniformLocation(p, "uN"), uColor: gl.getUniformLocation(p, "uColor"),
-           uEye: gl.getUniformLocation(p, "uEye"), uHighlight: gl.getUniformLocation(p, "uHighlight") };
+  return { p: p, aPos: gl.getAttribLocation(p, "aPos"), aNrm: gl.getAttribLocation(p, "aNrm"), uVP: gl.getUniformLocation(p, "uVP"), uM: gl.getUniformLocation(p, "uM"),
+           uN: gl.getUniformLocation(p, "uN"), uColor: gl.getUniformLocation(p, "uColor"), uEye: gl.getUniformLocation(p, "uEye"), uHighlight: gl.getUniformLocation(p, "uHighlight") };
 }
 var LIT, FLAT, HI_ON = new Float32Array([1.0, 0.72, 0.22, 1.0]), HI_COL = new Float32Array([1.0, 0.2, 0.2, 0.78]), HI_COL_SEL = new Float32Array([1.0, 0.18, 0.18, 0.96]), HI_OFF = new Float32Array([0, 0, 0, 0]);
 function linkHi(name) { var col = view.selfColl && collState && collState.collidingLinks.has(name), sel = name === selectedLink; return col ? (sel ? HI_COL_SEL : HI_COL) : (sel ? HI_ON : null); }
@@ -564,10 +606,7 @@ var SPH_BUF = revolve(arc(1, 0, -Math.PI / 2, Math.PI / 2, 12), 24, idLocal, idL
 var sphereMesh = mesh(SPH_BUF.pos, SPH_BUF.nrm, null), coneMesh = mesh(CONE_BUF.pos, CONE_BUF.nrm, null);
 function triWire(pos) {
   var lines = [];
-  for (var i = 0; i + 8 < pos.length; i += 9) {
-    lines.push(pos[i], pos[i + 1], pos[i + 2], pos[i + 3], pos[i + 4], pos[i + 5], pos[i + 3], pos[i + 4], pos[i + 5],
-               pos[i + 6], pos[i + 7], pos[i + 8], pos[i + 6], pos[i + 7], pos[i + 8], pos[i], pos[i + 1], pos[i + 2]);
-  }
+  for (var i = 0; i + 8 < pos.length; i += 9) { lines.push(pos[i], pos[i + 1], pos[i + 2], pos[i + 3], pos[i + 4], pos[i + 5], pos[i + 3], pos[i + 4], pos[i + 5], pos[i + 6], pos[i + 7], pos[i + 8], pos[i + 6], pos[i + 7], pos[i + 8], pos[i], pos[i + 1], pos[i + 2]); }
   return lineMesh(lines);
 }
 function primitive(c) {
@@ -581,29 +620,20 @@ function primitive(c) {
         var p0 = sub3(sub3(ctr, U), V), p1 = sub3(add3(ctr, U), V), p2 = add3(add3(ctr, U), V), p3 = add3(sub3(ctr, U), V);
         pos.push(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], p2[0], p2[1], p2[2], p0[0], p0[1], p0[2], p2[0], p2[1], p2[2], p3[0], p3[1], p3[2]);
         for (var k = 0; k < 6; k++) { nrm.push(fn[0], fn[1], fn[2]); }
-        wire.push(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], p1[0], p1[1], p1[2], p2[0], p2[1], p2[2],
-                  p2[0], p2[1], p2[2], p3[0], p3[1], p3[2], p3[0], p3[1], p3[2], p0[0], p0[1], p0[2]);
+        wire.push(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], p1[0], p1[1], p1[2], p2[0], p2[1], p2[2], p2[0], p2[1], p2[2], p3[0], p3[1], p3[2], p3[0], p3[1], p3[2], p0[0], p0[1], p0[2]);
       }
     }
-    var fPos = new Float32Array(pos);
-    return { solid: mesh(fPos, new Float32Array(nrm), null), wire: lineMesh(wire), pos: fPos };
+    var fPos = new Float32Array(pos); return { solid: mesh(fPos, new Float32Array(nrm), null), wire: lineMesh(wire), pos: fPos };
   }
-  var b = basis(c.axis || [0, 0, 1]);
+  var b = basis(c.axis || [0, 0, 1]), r = S[0], wire2 = [], rev;
   function toLink(x, y, z) { return [C[0] + b[0][0] * x + b[1][0] * y + b[2][0] * z, C[1] + b[0][1] * x + b[1][1] * y + b[2][1] * z, C[2] + b[0][2] * x + b[1][2] * y + b[2][2] * z]; }
   function dirToLink(x, y, z) { return [b[0][0] * x + b[1][0] * y + b[2][0] * z, b[0][1] * x + b[1][1] * y + b[2][1] * z, b[0][2] * x + b[1][2] * y + b[2][2] * z]; }
-  var r = S[0], wire2 = [], rev;
-  function addRing(z0) {
-    for (var j = 0; j < seg; j++) {
-      var a0 = 2 * Math.PI * j / seg, a1 = 2 * Math.PI * (j + 1) / seg, q0 = toLink(r * Math.cos(a0), r * Math.sin(a0), z0), q1 = toLink(r * Math.cos(a1), r * Math.sin(a1), z0);
-      wire2.push(q0[0], q0[1], q0[2], q1[0], q1[1], q1[2]);
-    }
-  }
+  function addRing(z0) { for (var j = 0; j < seg; j++) { var a0 = 2 * Math.PI * j / seg, a1 = 2 * Math.PI * (j + 1) / seg, q0 = toLink(r * Math.cos(a0), r * Math.sin(a0), z0), q1 = toLink(r * Math.cos(a1), r * Math.sin(a1), z0); wire2.push(q0[0], q0[1], q0[2], q1[0], q1[1], q1[2]); } }
   if (c.kind === "sphere") {
     rev = revolve(arc(r, 0, -Math.PI / 2, Math.PI / 2, 16), seg, toLink, dirToLink); addRing(0);
     for (var j2 = 0; j2 < seg; j2++) {
       var u0 = 2 * Math.PI * j2 / seg, u1 = 2 * Math.PI * (j2 + 1) / seg;
-      var xz0 = toLink(r * Math.cos(u0), 0, r * Math.sin(u0)), xz1 = toLink(r * Math.cos(u1), 0, r * Math.sin(u1));
-      var yz0 = toLink(0, r * Math.cos(u0), r * Math.sin(u0)), yz1 = toLink(0, r * Math.cos(u1), r * Math.sin(u1));
+      var xz0 = toLink(r * Math.cos(u0), 0, r * Math.sin(u0)), xz1 = toLink(r * Math.cos(u1), 0, r * Math.sin(u1)), yz0 = toLink(0, r * Math.cos(u0), r * Math.sin(u0)), yz1 = toLink(0, r * Math.cos(u1), r * Math.sin(u1));
       wire2.push(xz0[0], xz0[1], xz0[2], xz1[0], xz1[1], xz1[2], yz0[0], yz0[1], yz0[2], yz1[0], yz1[1], yz1[2]);
     }
   } else if (c.kind === "cylinder") {
@@ -749,54 +779,42 @@ function render() {
   later.forEach(function (x) { draw(x[0], x[1], x[2], gl.TRIANGLES, x[3]); });
   if (view.coll) {
     var alpha = view.visual ? 0.30 : 0.56;
-    links.forEach(function (L) {
-      if (!F[L.name]) { return; } var hi = linkHi(L.name);
-      L.cgpu.forEach(function (c) { var rgb = COLL_PAL[c.idx % COLL_PAL.length]; draw(c.m, c.design ? FK.mul(F[L.name], L.vo) : F[L.name], [rgb[0], rgb[1], rgb[2], alpha], gl.TRIANGLES, hi); });
-    });
+    links.forEach(function (L) { if (!F[L.name]) { return; } var hi = linkHi(L.name); L.cgpu.forEach(function (c) { var rgb = COLL_PAL[c.idx % COLL_PAL.length]; draw(c.m, c.design ? FK.mul(F[L.name], L.vo) : F[L.name], [rgb[0], rgb[1], rgb[2], alpha], gl.TRIANGLES, hi); }); });
     use(FLAT, VP, e);
-    links.forEach(function (L) {
-      if (!F[L.name]) { return; }
-      L.cgpu.forEach(function (c) { if (c.w) { var rgb = COLL_PAL[c.idx % COLL_PAL.length]; draw(c.w, c.design ? FK.mul(F[L.name], L.vo) : F[L.name], [rgb[0], rgb[1], rgb[2], view.visual ? 0.62 : 0.85], gl.LINES); } });
-    });
+    links.forEach(function (L) { if (!F[L.name]) { return; } L.cgpu.forEach(function (c) { if (c.w) { var rgb = COLL_PAL[c.idx % COLL_PAL.length]; draw(c.w, c.design ? FK.mul(F[L.name], L.vo) : F[L.name], [rgb[0], rgb[1], rgb[2], view.visual ? 0.62 : 0.85], gl.LINES); } }); });
   }
   gl.depthMask(true); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); use(FLAT, VP, e);
   draw(rootTriad.x, FK.ident(), [0.94, 0.33, 0.31, 1], gl.LINES); draw(rootTriad.y, FK.ident(), [0.4, 0.85, 0.35, 1], gl.LINES); draw(rootTriad.z, FK.ident(), [0.35, 0.6, 1.0, 1], gl.LINES);
   if (view.axes) {
     gizmos.forEach(function (g) {
       var M = F[g.j.child]; if (!M) { return; } var col = FK.isRot(g.j.type) ? ORANGE : CYAN;
-      draw(g.axis, M, [col[0], col[1], col[2], 0.68], gl.LINES);
-      if (g.arc) { draw(g.arc, M, col, gl.LINES); } if (g.back) { draw(g.back, M, [col[0], col[1], col[2], 0.38], gl.LINES); }
+      draw(g.axis, M, [col[0], col[1], col[2], 0.68], gl.LINES); if (g.arc) { draw(g.arc, M, col, gl.LINES); } if (g.back) { draw(g.back, M, [col[0], col[1], col[2], 0.38], gl.LINES); }
       picks.push({ p: FK.apply(M, [0, 0, 0]), r: 0, text: jointLabel(g.j, st.values[g.j.name]) });
     });
   }
-  if (view.marks) {
-    links.forEach(function (L) { var M = F[L.name]; if (M && L.frame_only) { draw(triad.x, M, [0.94, 0.33, 0.31, 1], gl.LINES); draw(triad.y, M, [0.4, 0.85, 0.35, 1], gl.LINES); draw(triad.z, M, [0.35, 0.6, 1.0, 1], gl.LINES); } });
-  }
+  if (view.marks) { links.forEach(function (L) { var M = F[L.name]; if (M && L.frame_only) { draw(triad.x, M, [0.94, 0.33, 0.31, 1], gl.LINES); draw(triad.y, M, [0.4, 0.85, 0.35, 1], gl.LINES); draw(triad.z, M, [0.35, 0.6, 1.0, 1], gl.LINES); } }); }
   use(LIT, VP, e); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
-  if (view.axes) {
-    gizmos.forEach(function (g) { var M = F[g.j.child]; if (M) { draw(coneMesh, FK.mul(M, placeZ(g.tipAt, g.tipDir, g.headRad, g.headRad, g.headLen)), FK.isRot(g.j.type) ? ORANGE : CYAN, gl.TRIANGLES); } });
-  }
+  if (view.axes) { gizmos.forEach(function (g) { var M = F[g.j.child]; if (M) { draw(coneMesh, FK.mul(M, placeZ(g.tipAt, g.tipDir, g.headRad, g.headRad, g.headLen)), FK.isRot(g.j.type) ? ORANGE : CYAN, gl.TRIANGLES); } }); }
   if (view.marks) {
     links.forEach(function (L) {
       var M = F[L.name]; if (!M) { return; }
       if (L.inertial && L.inertial.mass_kg > 0) {
-        var p = FK.apply(M, L.inertial.com_m), r = markSize * 0.13;
-        draw(sphereMesh, placeZ(p, [0, 0, 1], r, r, r), GOLD, gl.TRIANGLES);
+        var p = FK.apply(M, L.inertial.com_m), r = markSize * 0.13; draw(sphereMesh, placeZ(p, [0, 0, 1], r, r, r), GOLD, gl.TRIANGLES);
         picks.push({ p: p, r: r, text: "质心 · " + L.name + "\n质量 " + fmt(L.inertial.mass_kg * 1000, 1) + " g" });
       }
       if (L.site_kind || L.sensor_type || L.is_imu) {
         var o = FK.apply(M, [0, 0, 0]), rr = L.site_kind ? L.site_radius_m : markSize * 0.1;
         draw(sphereMesh, placeZ(o, [0, 0, 1], rr, rr, rr), L.site_kind ? (SITE_COL[L.site_kind] || SITE_COL.point) : SENSOR_COL, gl.TRIANGLES);
-        picks.push({ p: o, r: rr, text: L.site_kind ? ("感应点 · " + L.name + "（" + L.site_kind + "）\n半径 " + fmt(L.site_radius_m * 1000, 1) + " mm")
-                                                    : ("传感器 · " + L.name + (L.sensor_type ? "（" + L.sensor_type + "）" : L.is_imu ? "（IMU）" : "")) });
+        picks.push({ p: o, r: rr, text: L.site_kind ? ("感应点 · " + L.name + "（" + L.site_kind + "）\n半径 " + fmt(L.site_radius_m * 1000, 1) + " mm") : ("传感器 · " + L.name + (L.sensor_type ? "（" + L.sensor_type + "）" : L.is_imu ? "（IMU）" : "")) });
       }
     });
   }
   gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST);
 }
 function jointLabel(j, v) {
-  var u = jointUnit(j), t = "关节 · " + j.name + "（" + j.type + "）\n当前 " + fmt((v || 0) * u.k, u.nd) + " " + u.u;
-  if (j.limit) { t += "\n限位 " + fmt(j.limit.lower * u.k, 1) + " ~ " + fmt(j.limit.upper * u.k, 1) + " " + u.u; }
+  var u = jointUnit(j), ls = limStates[j.name], t = "关节 · " + j.name + "（" + (ls ? ls.type : j.type) + "）\n当前 " + fmt((v || 0) * u.k, u.nd) + " " + u.u;
+  if (ls && ls.locked) { t += "\n限位 " + fmt(ls.lower * u.k, 1) + " ~ " + fmt(ls.upper * u.k, 1) + " " + u.u; }
+  else if (j.limit) { t += "\n限位 " + fmt(j.limit.lower * u.k, 1) + " ~ " + fmt(j.limit.upper * u.k, 1) + " " + u.u; }
   if (j.mimic) { t += "\n跟随 " + j.mimic.joint + " ×" + fmt(j.mimic.multiplier, 4); }
   return t + "\n" + (FK.isRot(j.type) ? "橙色弧箭头 (+) = 正方向（右手定则）" : "青色直箭头 (+) = 正方向");
 }
@@ -812,36 +830,28 @@ function pickAt(clientX, clientY) {
 var drag = null;
 canvas.addEventListener("contextmenu", function (ev) { ev.preventDefault(); });
 canvas.addEventListener("pointerdown", function (ev) {
-  drag = { x: ev.clientX, y: ev.clientY, downX: ev.clientX, downY: ev.clientY, travel: 0, btn: ev.button,
-           pan: ev.button === 2 || ev.button === 1 || (ev.button === 0 && ev.shiftKey) };
-  canvas.classList.add("drag"); $("tip").style.display = "none";
-  if (canvas.setPointerCapture) { try { canvas.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ } }
-  ev.preventDefault();
+  drag = { x: ev.clientX, y: ev.clientY, downX: ev.clientX, downY: ev.clientY, travel: 0, btn: ev.button, pan: ev.button === 2 || ev.button === 1 || (ev.button === 0 && ev.shiftKey) };
+  canvas.classList.add("drag"); $("tip").style.display = "none"; if (canvas.setPointerCapture) { try { canvas.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ } } ev.preventDefault();
 });
 function clearDrag() { drag = null; canvas.classList.remove("drag"); }
 canvas.addEventListener("pointerup", function (ev) {
-  if (drag) {
-    var dEnd = Math.sqrt((ev.clientX - drag.downX) * (ev.clientX - drag.downX) + (ev.clientY - drag.downY) * (ev.clientY - drag.downY));
-    var isClick = drag.btn === 0 && !drag.pan && Math.max(drag.travel, dEnd) < 5;
-    clearDrag(); if (isClick) { pickAt(ev.clientX, ev.clientY); }
-  }
+  if (!drag) { return; }
+  var dEnd = Math.sqrt((ev.clientX - drag.downX) * (ev.clientX - drag.downX) + (ev.clientY - drag.downY) * (ev.clientY - drag.downY));
+  var isClick = drag.btn === 0 && !drag.pan && Math.max(drag.travel, dEnd) < 5; clearDrag(); if (isClick) { pickAt(ev.clientX, ev.clientY); }
 });
 canvas.addEventListener("pointercancel", clearDrag);
 canvas.addEventListener("pointermove", function (ev) {
   if (!drag) { hover(ev); return; }
-  var d0 = Math.sqrt((ev.clientX - drag.downX) * (ev.clientX - drag.downX) + (ev.clientY - drag.downY) * (ev.clientY - drag.downY));
-  if (d0 > drag.travel) { drag.travel = d0; }
+  var d0 = Math.sqrt((ev.clientX - drag.downX) * (ev.clientX - drag.downX) + (ev.clientY - drag.downY) * (ev.clientY - drag.downY)); if (d0 > drag.travel) { drag.travel = d0; }
   var dx = ev.clientX - drag.x, dy = ev.clientY - drag.y; drag.x = ev.clientX; drag.y = ev.clientY;
   if (drag.pan) {
-    var e = eyePos(), f = FK.unit(sub3(cam.target, e)), s = FK.unit(cross3(f, [0, 0, 1])), u = cross3(s, f);
-    var k = 2 * cam.dist * Math.tan(cam.fov / 2) / Math.max(1, canvas.clientHeight);
+    var e = eyePos(), f = FK.unit(sub3(cam.target, e)), s = FK.unit(cross3(f, [0, 0, 1])), u = cross3(s, f), k = 2 * cam.dist * Math.tan(cam.fov / 2) / Math.max(1, canvas.clientHeight);
     cam.target = add3(cam.target, add3(scale3(s, -dx * k), scale3(u, dy * k)));
   } else { cam.az -= dx * 0.008; cam.el = Math.max(-1.55, Math.min(1.55, cam.el + dy * 0.008)); }
   dirty = true;
 });
 canvas.addEventListener("wheel", function (ev) {
-  ev.preventDefault();
-  var d = ev.deltaY * (ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? 400 : 1);
+  ev.preventDefault(); var d = ev.deltaY * (ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? 400 : 1);
   cam.dist = Math.max(R * 0.02, Math.min(R * 60, cam.dist * Math.exp(d * 0.0015))); dirty = true;
 }, { passive: false });
 canvas.addEventListener("pointerleave", function () { $("tip").style.display = "none"; });
@@ -850,23 +860,19 @@ function hover(ev) {
   if (!VPcur) { return; }
   picks.forEach(function (p) {
     var v = VPcur, x = p.p[0], y = p.p[1], z = p.p[2], cw = v[3] * x + v[7] * y + v[11] * z + v[15]; if (cw <= 0) { return; }
-    var sx = ((v[0] * x + v[4] * y + v[8] * z + v[12]) / cw * 0.5 + 0.5) * rect.width;
-    var sy = (0.5 - (v[1] * x + v[5] * y + v[9] * z + v[13]) / cw * 0.5) * rect.height;
+    var sx = ((v[0] * x + v[4] * y + v[8] * z + v[12]) / cw * 0.5 + 0.5) * rect.width, sy = (0.5 - (v[1] * x + v[5] * y + v[9] * z + v[13]) / cw * 0.5) * rect.height;
     var pr = p.r * v[5] / cw * 0.5 * rect.height, d = Math.sqrt((sx - mx) * (sx - mx) + (sy - my) * (sy - my));
     if (d <= Math.max(9, pr) && d < bestD) { best = p; bestD = d; }
   });
   if (!best) { tip.style.display = "none"; return; }
-  tip.textContent = best.text; tip.style.display = "block";
-  tip.style.left = Math.min(rect.width - tip.offsetWidth - 6, mx + 14) + "px"; tip.style.top = Math.min(rect.height - tip.offsetHeight - 6, my + 14) + "px";
+  tip.textContent = best.text; tip.style.display = "block"; tip.style.left = Math.min(rect.width - tip.offsetWidth - 6, mx + 14) + "px"; tip.style.top = Math.min(rect.height - tip.offsetHeight - 6, my + 14) + "px";
 }
 if (typeof ResizeObserver === "function") { new ResizeObserver(function () { dirty = true; }).observe(canvas); }
 window.addEventListener("resize", function () { dirty = true; });
 function start() { setupMeshes(); setupScene(); resize(); resetView(); say(""); window.requestAnimationFrame(loop); }
 var blob = P.blob || { raw_bytes: 0, data: "" };
-if (!blob.raw_bytes) { start(); }
-else {
-  say("正在解压网格…");
-  var packed;
+if (!blob.raw_bytes) { start(); } else {
+  say("正在解压网格…"); var packed;
   try { packed = Inflate.fromBase64(blob.data); } catch (e) { say("网格数据坏了：" + (e.message || e)); start(); return; }
   Inflate.inflateAsync(packed).then(function (raw) {
     if (raw.length !== blob.raw_bytes) { raw = Inflate.inflate(packed); }
@@ -879,8 +885,8 @@ else {
 
 
 def build_viewer_js() -> str:
-    """拼装完整的内联查看器 JS（含 FK / INFLATE / MESHDEC / WORKBENCH / COLLIDE 标记段与 WebGL1/WebGL2 渲染器）。"""
-    return "\n".join((_VIEWER_JS_HEAD, VIEWER_JS_FK, "", VIEWER_JS_INFLATE, "", VIEWER_JS_MESHDEC, "", VIEWER_JS_WORKBENCH, "", VIEWER_JS_COLLIDE, "", _VIEWER_JS_RUNTIME))
+    """拼装完整的内联查看器 JS（含 FK / INFLATE / MESHDEC / WORKBENCH / COLLIDE / LIMITS 标记段与 WebGL1/WebGL2 渲染器）。"""
+    return "\n".join((_VIEWER_JS_HEAD, VIEWER_JS_FK, "", VIEWER_JS_INFLATE, "", VIEWER_JS_MESHDEC, "", VIEWER_JS_WORKBENCH, "", VIEWER_JS_COLLIDE, "", VIEWER_JS_LIMITS, "", _VIEWER_JS_RUNTIME))
 
 
 VIEWER_JS = build_viewer_js()

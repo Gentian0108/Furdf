@@ -32,33 +32,27 @@ from OCP.TCollection import TCollection_AsciiString, TCollection_ExtendedString
 from OCP.TDataStd import TDataStd_Name
 from OCP.TDF import TDF_Label, TDF_Tool
 from OCP.TDocStd import TDocStd_Document
-from OCP.TopAbs import (
-    TopAbs_COMPOUND,
-    TopAbs_FACE,
-    TopAbs_REVERSED,
-    TopAbs_SHELL,
-    TopAbs_SOLID,
-    TopAbs_VERTEX,
-)
+from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_FACE, TopAbs_REVERSED, TopAbs_SHELL, TopAbs_SOLID, TopAbs_VERTEX
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Iterator
 from OCP.XCAFApp import XCAFApp_Application
-from OCP.XCAFDoc import (
-    XCAFDoc_ColorCurv,
-    XCAFDoc_ColorGen,
-    XCAFDoc_ColorSurf,
-    XCAFDoc_ColorTool,
-    XCAFDoc_DocumentTool,
-)
+from OCP.XCAFDoc import XCAFDoc_ColorCurv, XCAFDoc_ColorGen, XCAFDoc_ColorSurf, XCAFDoc_ColorTool, XCAFDoc_DocumentTool
 
 try:
     from OCP.TDF import TDF_LabelSequence as LabelSeq
 except ImportError:
     from OCP.OCP.collections import Sequence_TDF_Label as LabelSeq
 
+try:
+    from OCP.TDataStd import TDataStd_TreeNode
+    from OCP.XCAFDoc import XCAFDoc, XCAFDoc_Material, XCAFDoc_MaterialTool
+except Exception:
+    TDataStd_TreeNode = XCAFDoc = XCAFDoc_Material = XCAFDoc_MaterialTool = None
+
 STL_REC = struct.Struct("<12fH")
 STL_HEADER = b"Furdf mesh".ljust(80, b" ")
+SYNTH_MAT_RE = re.compile(r"^(?:NONE|NULL|N/A|NA|UNDEFINED|UNKNOWN|\\?|-)+$", re.IGNORECASE)
 SYNTH_PRODUCT_RE = re.compile(
     r"^(?:=>\\[[^\\]]+\\]|Open CASCADE STEP translator\\b.*|NONE|COMPOUND|SOLID|SHELL)$",
     re.IGNORECASE,
@@ -128,6 +122,31 @@ def clean_occ_name(raw: str, raw_ref_was_synth: bool) -> str:
     if raw_ref_was_synth and s.isdigit():
         return ""
     return s
+
+
+def clean_material_name(raw: str) -> str:
+    s = "".join(ch for ch in raw if ch >= " ").strip()
+    return "" if (not s or SYNTH_MAT_RE.fullmatch(s)) else s
+
+
+def normalize_xcaf_density(raw_val: object, dens_name: str = "", dens_type: str = "", kilo_gram_step: bool = False) -> float | None:
+    try:
+        v = float(raw_val)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(v) or v <= 0.0:
+        return None
+    u = f"{dens_name} {dens_type}".lower()
+    has_cm = "centim" in u or "cm^3" in u or "cm3" in u or "cm-3" in u
+    if 100.0 <= v <= 30000.0:
+        v = v / 1000.0
+    elif 5e-5 <= v < 0.05 and not has_cm and (
+        kilo_gram_step or any(tok in u for tok in ("millim", "mm^3", "mm3", "mm-3", "kilogram", "kg/", "kg "))
+    ):
+        v = v * 1000.0
+    elif 5e-8 <= v < 5e-5 and ("kilogram" in u or "kg" in u) and ("millim" in u or "mm" in u):
+        v = v * 1e6
+    return fnum(round(v, 6)) if (math.isfinite(v) and 0.05 <= v <= 30.0) else None
 
 
 def qc_to_rgba(qc: Quantity_Color) -> list[float]:
@@ -356,25 +375,11 @@ def scan_body_shape(
         else:
             com = [0.0, 0.0, 0.0]
             inertia = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-        phys = {
-            "solid": True,
-            "material": default_material,
-            "density_g_cm3": float(density_g_cm3),
-            "volume_mm3": vol_mm3,
-            "mass_kg": mass_kg,
-            "com": com,
-            "inertia": inertia,
-        }
+        phys = {"solid": True, "material": default_material, "density_g_cm3": float(density_g_cm3),
+                "volume_mm3": vol_mm3, "mass_kg": mass_kg, "com": com, "inertia": inertia}
     else:
-        phys = {
-            "solid": False,
-            "material": default_material,
-            "density_g_cm3": float(density_g_cm3),
-            "volume_mm3": 0.0,
-            "mass_kg": 0.0,
-            "com": [0.0, 0.0, 0.0],
-            "inertia": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-        }
+        phys = {"solid": False, "material": default_material, "density_g_cm3": float(density_g_cm3),
+                "volume_mm3": 0.0, "mass_kg": 0.0, "com": [0.0, 0.0, 0.0], "inertia": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]}
 
     body_color = color_on_shape(ct, body_shape)
     if body_color is None:
@@ -383,16 +388,8 @@ def scan_body_shape(
         best_rgba = max(face_color_areas.items(), key=lambda kv: kv[1])[0]
         body_color = list(best_rgba)
 
-    body_dict = {
-        "index": body_idx,
-        "name": body_name,
-        "visible": True,
-        "bbox": [bbox_min, bbox_max],
-        "cylinders": cyls[:max_cyl],
-        "planes": planes[:max_plane],
-        "truncated": truncated,
-        "phys": phys,
-    }
+    body_dict = {"index": body_idx, "name": body_name, "visible": True, "bbox": [bbox_min, bbox_max],
+                 "cylinders": cyls[:max_cyl], "planes": planes[:max_plane], "truncated": truncated, "phys": phys}
     if body_color is not None:
         body_dict["color"] = body_color
     return body_dict, tris
@@ -415,11 +412,9 @@ def extract_bodies_of_shape(shape) -> list[tuple[object, bool]]:
 
 
 def resolve_referred(st, lbl: TDF_Label) -> TDF_Label:
-    cur = lbl
-    seen = set()
+    cur, seen = lbl, set()
     while st.IsReference_s(cur):
-        ent = label_entry(cur)
-        if ent in seen:
+        if (ent := label_entry(cur)) in seen:
             break
         seen.add(ent)
         nxt = TDF_Label()
@@ -427,6 +422,21 @@ def resolve_referred(st, lbl: TDF_Label) -> TDF_Label:
             break
         cur = nxt
     return cur
+
+
+def resolve_referred_with_mat(st, lbl: TDF_Label, mat_fn) -> tuple[TDF_Label, tuple[str, float] | None]:
+    cur, seen, occ_mat = lbl, set(), None
+    while st.IsReference_s(cur):
+        if occ_mat is None:
+            occ_mat = mat_fn(cur)
+        if (ent := label_entry(cur)) in seen:
+            break
+        seen.add(ent)
+        nxt = TDF_Label()
+        if not st.GetReferredShape_s(cur, nxt) or nxt.IsNull():
+            break
+        cur = nxt
+    return cur, occ_mat
 
 
 def main(args_path: str, out_path: str) -> None:
@@ -450,11 +460,17 @@ def main(args_path: str, out_path: str) -> None:
 
     tmp_copy_dir = None
     read_target = step_path
+    kilo_gram_step = False
     try:
         if sys.platform == "win32" and not step_path.isascii():
             tmp_copy_dir = tempfile.mkdtemp(prefix="furdf_ocp_")
             read_target = os.path.join(tmp_copy_dir, "input.step")
             shutil.copyfile(step_path, read_target)
+        try:
+            with open(read_target, "rb") as sfh:
+                kilo_gram_step = b".KILO.,.GRAM." in sfh.read()
+        except Exception:
+            kilo_gram_step = False
 
         app = XCAFApp_Application.GetApplication_s()
         doc = TDocStd_Document(TCollection_ExtendedString("MDTV-XCAF"))
@@ -468,6 +484,13 @@ def main(args_path: str, out_path: str) -> None:
             reader.ChangeReader().SetSystemLengthUnit(1.0)
         reader.SetNameMode(True)
         reader.SetColorMode(True)
+        try:
+            if hasattr(reader, "SetMatMode"):
+                reader.SetMatMode(True)
+            elif hasattr(reader, "SetMaterialMode"):
+                reader.SetMaterialMode(True)
+        except Exception:
+            pass
         status = reader.ReadFile(read_target)
         if status != IFSelect_RetDone:
             write_out({"status": "error", "code": "E701", "message": f"OpenCASCADE 读取 STEP 文件失败（状态码 {int(status)}）"})
@@ -481,6 +504,60 @@ def main(args_path: str, out_path: str) -> None:
 
     st = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main())
     ct = XCAFDoc_DocumentTool.ColorTool_s(doc.Main())
+    mat_by_entry: dict[str, tuple[str, float]] = {}
+
+    def _read_mat_attr(ml: TDF_Label) -> tuple[str, float] | None:
+        if XCAFDoc_Material is None or ml.IsNull() or not ml.IsAttribute(XCAFDoc_Material.GetID_s()):
+            return None
+        attr = XCAFDoc_Material()
+        if not ml.FindAttribute(XCAFDoc_Material.GetID_s(), attr):
+            return None
+        nm_h, dn_h, dt_h = attr.GetName(), attr.GetDensName(), attr.GetDensValType()
+        raw_nm = (nm_h.ToCString() if nm_h is not None else "") or raw_label_name(ml)
+        dens = normalize_xcaf_density(
+            attr.GetDensity(),
+            dn_h.ToCString() if dn_h is not None else "",
+            dt_h.ToCString() if dt_h is not None else "",
+            kilo_gram_step,
+        )
+        return None if dens is None else (clean_material_name(raw_nm) or f"STEP ({dens:g} g/cm³)", dens)
+
+    try:
+        if XCAFDoc_MaterialTool is not None and hasattr(XCAFDoc_DocumentTool, "MaterialTool_s"):
+            mt = XCAFDoc_DocumentTool.MaterialTool_s(doc.Main())
+            mat_seq = LabelSeq()
+            mt.GetMaterialLabels(mat_seq)
+            guid = XCAFDoc.MaterialRefGUID_s() if XCAFDoc is not None else None
+            for m_idx in range(1, mat_seq.Length() + 1):
+                ml = mat_seq.Value(m_idx)
+                if (info := _read_mat_attr(ml)) is not None and guid is not None and TDataStd_TreeNode is not None and ml.IsAttribute(guid):
+                    tn = TDataStd_TreeNode()
+                    if ml.FindAttribute(guid, tn):
+                        cur_tn = tn.First() if tn.HasFirst() else None
+                        while cur_tn is not None:
+                            if not (sh_lbl := cur_tn.Label()).IsNull():
+                                mat_by_entry[label_entry(sh_lbl)] = info
+                            cur_tn = cur_tn.Next() if cur_tn.HasNext() else None
+    except Exception:
+        mat_by_entry.clear()
+
+    def material_on_label(lbl: TDF_Label | None) -> tuple[str, float] | None:
+        if lbl is None or lbl.IsNull():
+            return None
+        if (ent := label_entry(lbl)) in mat_by_entry:
+            return mat_by_entry[ent]
+        try:
+            if (direct := _read_mat_attr(lbl)) is not None:
+                mat_by_entry[ent] = direct
+                return direct
+            if XCAFDoc_MaterialTool is not None:
+                dfs = float(XCAFDoc_MaterialTool.GetDensityForShape_s(lbl))
+                if dfs > 0.0 and (dens := normalize_xcaf_density(dfs * 1000.0, "", "", kilo_gram_step)) is not None:
+                    mat_by_entry[ent] = (f"STEP ({dens:g} g/cm³)", dens)
+                    return mat_by_entry[ent]
+        except Exception:
+            return None
+        return None
 
     free_seq = LabelSeq()
     st.GetFreeShapes(free_seq)
@@ -500,7 +577,15 @@ def main(args_path: str, out_path: str) -> None:
         unnamed_counter[0] += 1
         return f"Part_{unnamed_counter[0]}"
 
-    def register_shape_component(token: str, comp_name: str, shape, lbl: TDF_Label | None, is_assembly: bool) -> str:
+    def register_shape_component(
+        token: str,
+        comp_name: str,
+        shape,
+        lbl: TDF_Label | None,
+        is_assembly: bool,
+        occ_mat: tuple[str, float] | None = None,
+        inh_mat: tuple[str, float] | None = None,
+    ) -> str:
         if token in comp_by_token:
             return comp_by_token[token]
         cid = f"c{len(components)}"
@@ -509,6 +594,7 @@ def main(args_path: str, out_path: str) -> None:
         bodies_out = []
         if not is_assembly and shape is not None and not shape.IsNull():
             lbl_col = (color_on_label(lbl) if lbl is not None else None) or color_on_shape(ct, shape)
+            ref_mat = material_on_label(lbl)
             raw_bodies = extract_bodies_of_shape(shape)
             for b_idx, (b_shape, is_solid) in enumerate(raw_bodies):
                 b_name = ""
@@ -519,41 +605,20 @@ def main(args_path: str, out_path: str) -> None:
                 if not b_name:
                     b_name = f"实体{b_idx + 1}"
                 sub_col = (color_on_label(sub_lbl) if not sub_lbl.IsNull() else None) or lbl_col
+                sub_mat = material_on_label(sub_lbl) if not sub_lbl.IsNull() else None
+                b_mat_name, b_dens = occ_mat or sub_mat or ref_mat or inh_mat or (default_material, density_g_cm3)
                 b_dict, tris = scan_body_shape(
-                    b_shape,
-                    is_solid,
-                    b_idx,
-                    b_name,
-                    sub_col,
-                    ct,
-                    surface_dev_mm,
-                    density_g_cm3,
-                    default_material,
-                    max_cyl,
-                    max_plane,
+                    b_shape, is_solid, b_idx, b_name, sub_col, ct, surface_dev_mm, b_dens, b_mat_name, max_cyl, max_plane,
                 )
                 bodies_out.append(b_dict)
                 stl_seq[0] += 1
                 stl_name = f"{stl_seq[0]:05d}.stl"
                 tri_cnt = write_binary_stl(meshes_dir / stl_name, tris)
                 manifest_rows.append({
-                    "key": comp_key,
-                    "revision": revision,
-                    "body": b_idx,
-                    "file": stl_name,
-                    "tri": tri_cnt,
-                    "unit_mm": 1.0,
-                    "mode": "custom",
-                    "surface_deviation_mm": surface_dev_mm,
-                    "preset": None,
-                    "visible": True,
+                    "key": comp_key, "revision": revision, "body": b_idx, "file": stl_name, "tri": tri_cnt,
+                    "unit_mm": 1.0, "mode": "custom", "surface_deviation_mm": surface_dev_mm, "preset": None, "visible": True,
                 })
-        components[cid] = {
-            "key": comp_key,
-            "revision": revision,
-            "name": comp_name,
-            "bodies": bodies_out,
-        }
+        components[cid] = {"key": comp_key, "revision": revision, "name": comp_name, "bodies": bodies_out}
         return cid
 
     def assign_sibling_instance_names(items: list[tuple[str, str]]) -> list[str]:
@@ -584,7 +649,17 @@ def main(args_path: str, out_path: str) -> None:
             out.append(inst_name)
         return out
 
-    def walk_assembly_children(asm_lbl: TDF_Label, parent_rec: dict, anc_entries: frozenset[str], base_mat: list[float] | None = None) -> None:
+    def _comp_token(base_tok: str, ref_lbl: TDF_Label | None, occ_mat: tuple[str, float] | None, inh_mat: tuple[str, float] | None) -> str:
+        eff_ovr = occ_mat or (inh_mat if material_on_label(ref_lbl) is None else None)
+        return base_tok if eff_ovr is None else f"{base_tok}@mat:{eff_ovr[0]}:{eff_ovr[1]:.6g}"
+
+    def walk_assembly_children(
+        asm_lbl: TDF_Label,
+        parent_rec: dict,
+        anc_entries: frozenset[str],
+        base_mat: list[float] | None = None,
+        inh_mat: tuple[str, float] | None = None,
+    ) -> None:
         comp_seq = LabelSeq()
         st.GetComponents_s(asm_lbl, comp_seq)
         n_kids = comp_seq.Length()
@@ -595,7 +670,7 @@ def main(args_path: str, out_path: str) -> None:
         name_pairs: list[tuple[str, str]] = []
         for idx in range(1, n_kids + 1):
             occ_lbl = comp_seq.Value(idx)
-            ref_lbl = resolve_referred(st, occ_lbl)
+            ref_lbl, occ_mat = resolve_referred_with_mat(st, occ_lbl, material_on_label)
             ref_ent = label_entry(ref_lbl)
             if ref_ent in anc_entries:
                 continue
@@ -603,13 +678,14 @@ def main(args_path: str, out_path: str) -> None:
             ref_raw = raw_label_name(ref_lbl)
             ref_clean = clean_product_name(ref_raw)
             ref_was_synth = not bool(ref_clean)
-            if ref_ent in comp_by_token:
-                cid = comp_by_token[ref_ent]
+            ctok = ref_ent if is_asm else _comp_token(ref_ent, ref_lbl, occ_mat, inh_mat)
+            if ctok in comp_by_token:
+                cid = comp_by_token[ctok]
                 comp_name = components[cid]["name"]
             else:
                 comp_name = ref_clean or next_part_name()
                 ref_shape = None if is_asm else st.GetShape_s(ref_lbl)
-                cid = register_shape_component(ref_ent, comp_name, ref_shape, ref_lbl, is_asm)
+                cid = register_shape_component(ctok, comp_name, ref_shape, ref_lbl, is_asm, occ_mat=occ_mat, inh_mat=inh_mat)
             occ_clean = clean_occ_name(raw_label_name(occ_lbl), ref_was_synth)
             loc = st.GetLocation_s(occ_lbl)
             local_tr = loc.Transformation()
@@ -617,72 +693,44 @@ def main(args_path: str, out_path: str) -> None:
             world_mat = mat4_mul(parent_mat, local_mat)
             mirrored = bool(mat4_det3(world_mat) < 0.0)
             occ_col = color_on_label(occ_lbl)
-            staged_kids.append((cid, ref_lbl, ref_ent, is_asm, world_mat, mirrored, occ_col))
+            kid_inh = occ_mat or material_on_label(ref_lbl) or inh_mat
+            staged_kids.append((cid, ref_lbl, ref_ent, is_asm, world_mat, mirrored, occ_col, kid_inh))
             name_pairs.append((comp_name, occ_clean))
 
         inst_names = assign_sibling_instance_names(name_pairs)
-        for (cid, ref_lbl, ref_ent, is_asm, world_mat, mirrored, occ_col), inst_name in zip(staged_kids, inst_names):
+        for (cid, ref_lbl, ref_ent, is_asm, world_mat, mirrored, occ_col, kid_inh), inst_name in zip(staged_kids, inst_names):
             path = [*parent_rec["path"], inst_name]
-            rec = {
-                "id": len(instances),
-                "parent": parent_rec["id"],
-                "component": cid,
-                "name": inst_name,
-                "path": path,
-                "transform": world_mat,
-                "mirrored": mirrored,
-                "visible": True,
-                "effective_visible": True,
-            }
+            rec = {"id": len(instances), "parent": parent_rec["id"], "component": cid, "name": inst_name, "path": path,
+                   "transform": world_mat, "mirrored": mirrored, "visible": True, "effective_visible": True}
             if occ_col is not None:
                 rec["color"] = occ_col
             instances.append(rec)
             if is_asm:
-                walk_assembly_children(ref_lbl, rec, anc_entries | {ref_ent})
+                walk_assembly_children(ref_lbl, rec, anc_entries | {ref_ent}, inh_mat=kid_inh)
 
     ident = mat4_identity()
-    single_root_asm = (
-        len(free_labels) == 1
-        and st.IsAssembly_s(resolve_referred(st, free_labels[0]))
-    )
+    single_root_asm = len(free_labels) == 1 and st.IsAssembly_s(resolve_referred(st, free_labels[0]))
 
     if single_root_asm:
         fl0 = free_labels[0]
-        root_lbl = resolve_referred(st, fl0)
+        root_lbl, fl0_mat = resolve_referred_with_mat(st, fl0, material_on_label)
         root_ent = label_entry(root_lbl)
         root_name = clean_product_name(raw_label_name(fl0)) or clean_product_name(raw_label_name(root_lbl)) or doc_name
         c0 = register_shape_component(f"root:{root_ent}", root_name, None, root_lbl, True)
-        instances.append({
-            "id": 0,
-            "parent": None,
-            "component": c0,
-            "name": "",
-            "path": [],
-            "transform": ident,
-            "mirrored": False,
-            "visible": True,
-            "effective_visible": True,
-        })
+        instances.append({"id": 0, "parent": None, "component": c0, "name": "", "path": [],
+                          "transform": ident, "mirrored": False, "visible": True, "effective_visible": True})
         root_base = mat4_from_trsf(st.GetLocation_s(fl0).Transformation()) if st.IsReference_s(fl0) else ident
-        walk_assembly_children(root_lbl, instances[0], frozenset({root_ent}), base_mat=root_base)
+        walk_assembly_children(root_lbl, instances[0], frozenset({root_ent}), base_mat=root_base,
+                               inh_mat=fl0_mat or material_on_label(root_lbl))
     else:
         c0 = register_shape_component("root:0", doc_name, None, None, True)
-        instances.append({
-            "id": 0,
-            "parent": None,
-            "component": c0,
-            "name": "",
-            "path": [],
-            "transform": ident,
-            "mirrored": False,
-            "visible": True,
-            "effective_visible": True,
-        })
+        instances.append({"id": 0, "parent": None, "component": c0, "name": "", "path": [],
+                          "transform": ident, "mirrored": False, "visible": True, "effective_visible": True})
         top_staged = []
         top_names: list[tuple[str, str]] = []
         for idx, fl in enumerate(free_labels, 1):
             is_ref = bool(st.IsReference_s(fl))
-            ref_lbl = resolve_referred(st, fl)
+            ref_lbl, fl_occ_mat = resolve_referred_with_mat(st, fl, material_on_label)
             ref_ent = label_entry(ref_lbl)
             is_asm = bool(st.IsAssembly_s(ref_lbl))
             ref_clean = clean_product_name(raw_label_name(ref_lbl))
@@ -693,7 +741,8 @@ def main(args_path: str, out_path: str) -> None:
                 cid = register_shape_component(ref_ent, cname, None, ref_lbl, True)
                 fl_loc = st.GetLocation_s(fl)
                 tr = fl_loc.Transformation()
-                top_staged.append((cid, ref_lbl, ref_ent, True, mat4_from_trsf(tr), trsf_mirrored(tr), color_on_label(fl)))
+                kid_inh = fl_occ_mat or material_on_label(ref_lbl)
+                top_staged.append((cid, ref_lbl, ref_ent, True, mat4_from_trsf(tr), trsf_mirrored(tr), color_on_label(fl), kid_inh))
                 top_names.append((cname, occ_clean))
                 continue
 
@@ -701,14 +750,15 @@ def main(args_path: str, out_path: str) -> None:
             if sh is None or sh.IsNull():
                 continue
             if is_ref:
-                if ref_ent in comp_by_token:
-                    cid = comp_by_token[ref_ent]
+                ctok = _comp_token(ref_ent, ref_lbl, fl_occ_mat, None)
+                if ctok in comp_by_token:
+                    cid = comp_by_token[ctok]
                     cname = components[cid]["name"]
                 else:
                     cname = fl_clean or next_part_name()
-                    cid = register_shape_component(ref_ent, cname, sh, ref_lbl, False)
+                    cid = register_shape_component(ctok, cname, sh, ref_lbl, False, occ_mat=fl_occ_mat)
                 tr = st.GetLocation_s(fl).Transformation()
-                top_staged.append((cid, ref_lbl, ref_ent, False, mat4_from_trsf(tr), trsf_mirrored(tr), color_on_label(fl)))
+                top_staged.append((cid, ref_lbl, ref_ent, False, mat4_from_trsf(tr), trsf_mirrored(tr), color_on_label(fl), None))
                 top_names.append((cname, occ_clean))
                 continue
 
@@ -720,6 +770,7 @@ def main(args_path: str, out_path: str) -> None:
                     sub_items.append(it.Value())
                     it.Next()
             if len(sub_items) > 1:
+                top_inh = material_on_label(ref_lbl)
                 for sub_idx, sub_sh in enumerate(sub_items, 1):
                     sub_lbl = TDF_Label()
                     sub_clean = ""
@@ -732,33 +783,25 @@ def main(args_path: str, out_path: str) -> None:
                         sub_sh,
                         sub_lbl if not sub_lbl.IsNull() else ref_lbl,
                         False,
+                        inh_mat=top_inh,
                     )
-                    top_staged.append((cid, ref_lbl, ref_ent, False, list(ident), False, None))
+                    top_staged.append((cid, ref_lbl, ref_ent, False, list(ident), False, None, None))
                     top_names.append((cname, ""))
             else:
                 cname = fl_clean or next_part_name()
-                cid = register_shape_component(f"free:{idx}:{ref_ent}", cname, sh, ref_lbl, False)
-                top_staged.append((cid, ref_lbl, ref_ent, False, list(ident), False, color_on_label(fl)))
+                cid = register_shape_component(f"free:{idx}:{ref_ent}", cname, sh, ref_lbl, False, occ_mat=fl_occ_mat)
+                top_staged.append((cid, ref_lbl, ref_ent, False, list(ident), False, color_on_label(fl), None))
                 top_names.append((cname, ""))
 
         inst_names = assign_sibling_instance_names(top_names)
-        for (cid, ref_lbl, ref_ent, is_asm, world_mat, mirrored, occ_col), inst_name in zip(top_staged, inst_names):
-            rec = {
-                "id": len(instances),
-                "parent": 0,
-                "component": cid,
-                "name": inst_name,
-                "path": [inst_name],
-                "transform": world_mat,
-                "mirrored": mirrored,
-                "visible": True,
-                "effective_visible": True,
-            }
+        for (cid, ref_lbl, ref_ent, is_asm, world_mat, mirrored, occ_col, kid_inh), inst_name in zip(top_staged, inst_names):
+            rec = {"id": len(instances), "parent": 0, "component": cid, "name": inst_name, "path": [inst_name],
+                   "transform": world_mat, "mirrored": mirrored, "visible": True, "effective_visible": True}
             if occ_col is not None:
                 rec["color"] = occ_col
             instances.append(rec)
             if is_asm:
-                walk_assembly_children(ref_lbl, rec, frozenset({ref_ent}))
+                walk_assembly_children(ref_lbl, rec, frozenset({ref_ent}), inh_mat=kid_inh)
 
     total_bodies = sum(len(c["bodies"]) for c in components.values())
     if total_bodies == 0:
@@ -766,23 +809,10 @@ def main(args_path: str, out_path: str) -> None:
         return
 
     raw_structure = {
-        "format": "furdf.structure",
-        "version": int(args["structure_version"]),
-        "tool_version": str(args["tool_version"]),
-        "document": {
-            "name": doc_name,
-            "saved": True,
-            "dirty": False,
-            "data_id": str(args["data_id"]),
-            "version_number": 1,
-            "fingerprint": "",
-            "default_material": default_material,
-            "physics": None,
-        },
-        "components": components,
-        "instances": instances,
-        "fusion_joints": [],
-        "rigid_groups": [],
+        "format": "furdf.structure", "version": int(args["structure_version"]), "tool_version": str(args["tool_version"]),
+        "document": {"name": doc_name, "saved": True, "dirty": False, "data_id": str(args["data_id"]), "version_number": 1,
+                     "fingerprint": "", "default_material": default_material, "physics": None},
+        "components": components, "instances": instances, "fusion_joints": [], "rigid_groups": [],
     }
     write_out({"status": "ok", "structure": raw_structure, "manifest": manifest_rows})
 

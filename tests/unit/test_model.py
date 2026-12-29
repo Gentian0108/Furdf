@@ -116,7 +116,7 @@ def test_plan_without_mujoco_field_reads_defaults(tmp_path):
     (tmp_path / "old.json").write_text(json.dumps(raw), encoding="utf-8")
     q = model.load_plan(tmp_path / "old.json")
     assert q.mujoco == {"enabled": True, "base": "auto", "actuators": "auto", "response_hz": 5.0, "coacd_threshold": 0.05,
-                        "overrides": {}, "exclude_contacts": [], "connects": [], "wheels": []}
+                        "mjx": False, "max_hulls_per_link": None, "overrides": {}, "exclude_contacts": [], "connects": [], "wheels": []}
     assert raw["version"] == model.VERSION
 
 
@@ -134,6 +134,7 @@ def test_plan_without_coacd_threshold_reads_default(tmp_path):
 def test_plan_mujoco_round_trips(tmp_path):
     p = sample_plan()
     p.mujoco = {"enabled": False, "base": "free", "actuators": "none", "response_hz": 7.5, "coacd_threshold": 0.2,
+                "mjx": True, "max_hulls_per_link": 8,
                 "overrides": {"j1": {"kp": 3.0}}, "exclude_contacts": [["base_link", "tool_link"]],
                 "connects": [{"body1": "base_link", "body2": "tool_link", "anchor_mm": [1.0, 2.0, 3.0]}], "wheels": []}
     model.save_plan(p, tmp_path / "plan.json")

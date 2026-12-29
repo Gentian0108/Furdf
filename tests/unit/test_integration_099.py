@@ -492,7 +492,7 @@ def _verify_isaac_urdf_obj_sim2sim_and_report(work: Path) -> None:
     # 4) report.json 与 report.md 包含 loops 与 Isaac Lab / Sim2Sim 摘要，且零禁用词 / 外部路径
     rep_json = json.loads((work / "report.json").read_text(encoding="utf-8"))
     rep_md = (work / "report.md").read_text(encoding="utf-8")
-    assert rep_json["ok"] is True and rep_json["tool_version"] == furdf.__version__ == "0.9.9"
+    assert rep_json["ok"] is True and rep_json["tool_version"] == furdf.__version__ == "1.0.0"
     assert rep_json["loops"] == [{"name": "four_bar_pin", "kind": "hinge", "link1": "coupler_link", "link2": "rocker_link"}]
     assert rep_json["isaac"]["enabled"] is True
     assert rep_json["isaac"]["bfs_differs_from_dfs"] is True
@@ -521,7 +521,7 @@ def _verify_preview_self_collide_in_node(html_path: Path, tmp_path: Path) -> Non
     m_js = re.search(r"<script>\n(.*?)</script>\s*</body>", html_txt, re.S)
     assert m_payload is not None and m_js is not None
     payload = json.loads(m_payload.group(1))
-    assert payload["robot"]["version"] == furdf.__version__ == "0.9.9"
+    assert payload["robot"]["version"] == furdf.__version__ == "1.0.0"
 
     excl_pairs = {tuple(sorted(p)) for p in payload["collision_excludes"]}
     assert ("coupler_link", "rocker_link") in excl_pairs

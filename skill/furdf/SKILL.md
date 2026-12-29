@@ -14,9 +14,9 @@ description: 为 Fusion 或 STEP 里的机器人总装起草并调通 Furdf 配�
 - `structure.txt`：零件树、尺寸、已有的 Fusion 关节与刚性组、候选关节轴、`## 识别到的疑似传动机构台账`、`## 电机型号匹配与近似变体提示` 和候选传感器。
 - `furdf_format.md`：配置格式的唯一依据，不要凭记忆写键名。
 - `config_template.toml`：空配置模板。
-- `fusion_draft.toml` / `step_draft.toml`（可选）：Fusion 含关节或 `import-step` 导入时生成的起步草稿（`step_draft.toml` 在轴线与零件唯一最大圆柱对齐时自动写出 `largest_cylinder` + `on_axis_at` 几何锚点并推断串联父子链骨架，仍含 `# TODO`，不被自动配置发现选中，须复制并细化为 `<机器人名>.toml`）。
+- `fusion_draft.toml` / `step_draft.toml`（可选）：Fusion 含关节或 `import-step` 导入时生成的起步草稿（`step_draft.toml` 在轴线与零件唯一最大圆柱对齐时自动写出 `largest_cylinder` + `on_axis_at` 几何锚点、推断串联父子链骨架，并为无 STEP 内嵌 XCAF 密度的零件按零件名材质关键词自动生成带 `# TODO` 的 `[[mass]]` 密度规则；不被自动配置发现选中，须复制并细化为 `<机器人名>.toml`）。
 - `prompt.md`：给不能用 skill 的大模型的提示词包。
-- 构建后产出：`report.md`（报告）、`renders/`（渲染图）和 `<机器人名>_preview.html`（离线单文件 3D 检查工作台：含地面朝向罗盘、点选 link 查零件/质量/面数、`#chk-self-coll` 实时自碰撞检测与一键复制 `[[pose]]`）。
+- 构建后产出：`report.md`（报告）、`renders/`（渲染图）和 `<机器人名>_preview.html`（离线单文件 3D 检查工作台：含地面朝向罗盘、点选 link 查零件/质量/面数、`#chk-self-coll` 实时自碰撞检测、`设为下限`/`设为上限` 交互锁限位并一键 `复制限位 TOML` 与复制 `[[pose]]`）。
 
 ## 命令
 
@@ -25,19 +25,20 @@ description: 为 Fusion 或 STEP 里的机器人总装起草并调通 Furdf 配�
 - Mac：`./rerun.command <子命令>`
 - Windows：`rerun.bat <子命令>`
 - Linux：`blender -b --factory-startup -P <工具文件夹>/blender_main.py -- <子命令> --work <工作文件夹>`，工具文件夹见 `cache/rerun.json` 里的 `tool_dir`。
+- 已通过 `uv tool install` 安装全局命令时：`furdf <子命令>`（首次可先跑 `furdf doctor` 体检本机环境，需装 Fusion 插件可跑 `furdf install-fusion`）。
 - 仓库根目录免安装直跑（无需设置 `PYTHONPATH`）：`./furdf-cli <子命令>`（Windows 用 `furdf.bat <子命令>`）或 `python3 Furdf <子命令>`（任意目录也可跑 `python3 <工具文件夹> <子命令>` 或 `PYTHONPATH=<工具文件夹> python3 -m furdf.core.cli <子命令>`）。
 
-子命令：`build`、`check`（只检查配置，不构建）、`compare`、`calib-add`、`materials`（重新生成填写材料）、`pull`（从开启本地 MCP 的 Fusion 后台静默拉取材料与网格）、`import-step`（免 Fusion 直接从 `.step` / `.stp` 生成缓存网格与填写材料）。退出码：0 成功，1 有错误，2 用法错。
+子命令：`build`、`check`（只检查配置，不构建）、`compare`、`calib-add`、`materials`（重新生成填写材料）、`pull`（从开启本地 MCP 的 Fusion 后台静默拉取材料与网格）、`import-step`（免 Fusion 直接从 `.step` / `.stp` 提取内嵌材料并生成缓存网格与填写材料）、`doctor`（环境体检）、`install-fusion`（安装或卸载 Fusion 插件）。退出码：0 成功，1 有错误，2 用法错。
 
 ## 步骤
 
 ### 1. 拿到填写材料
 
-工作文件夹里没有 `structure.txt` 时：先明确输入源——若用户直接提供了 `.step` / `.stp` 文件，无需打开 Fusion，先用 `PYTHONPATH=<工具文件夹> python3 -c "from furdf.core.step_import import find_ocp_python; print(find_ocp_python())"` 检查 OCP 环境，再运行 `./furdf-cli import-step <STEP文件> --work <工作文件夹>`（或 `python3 Furdf import-step <STEP文件> --work <工作文件夹>`、`PYTHONPATH=<工具文件夹> python3 -m furdf.core.cli import-step <STEP文件> --work <工作文件夹>`）生成填写材料、起步草稿 `step_draft.toml`、原始网格缓存与重跑脚本；若从 Fusion 导出，请用户在 Fusion 里运行 Furdf，选这个文件夹，弹窗里选「否」（只生成填写材料），或已开启官方本地 MCP 时运行 `pull`。默认交互流程里你自己不改 Fusion 设计。
+工作文件夹里没有 `structure.txt` 时：可先运行 `furdf doctor`（或 `./furdf-cli doctor`）体检本机 Blender、CoACD、MuJoCo、OCP 与 Fusion MCP 状态，再明确输入源——若用户直接提供了 `.step` / `.stp` 文件，无需打开 Fusion，先用 `PYTHONPATH=<工具文件夹> python3 -c "from furdf.core.step_import import find_ocp_python; print(find_ocp_python())"`（或 `furdf doctor --json`）检查 OCP 环境，再运行 `./furdf-cli import-step <STEP文件> --work <工作文件夹>`（或 `furdf import-step <STEP文件> --work <工作文件夹>`、`python3 Furdf import-step <STEP文件> --work <工作文件夹>`、`PYTHONPATH=<工具文件夹> python3 -m furdf.core.cli import-step <STEP文件> --work <工作文件夹>`）提取 STEP 内嵌 XCAF 材料密度并生成填写材料、起步草稿 `step_draft.toml`（含按零件名自动推断的 `[[mass]]` 材质规则）、原始网格缓存与重跑脚本；若从 Fusion 导出，请用户在 Fusion 里运行 Furdf，选这个文件夹，弹窗里选「否」（只生成填写材料），或已开启官方本地 MCP 时运行 `pull`。默认交互流程里你自己不改 Fusion 设计。
 
 ### 2. 起草配置
 
-动手前先在工作文件夹及当前项目中检索是否已有同结构或同型号的 `<机器人名>.toml`、参考 URDF、验收记录或 `calib.toml`；若有，优先复用其中已验证的 `front`、`up`、`[base]`、`exclude`、传感器和关节约定。再读完 `furdf_format.md` 和 `structure.txt`（重点核对其中自动生成的 `## 识别到的疑似传动机构台账` 与 `## 电机型号匹配与近似变体提示`）：工作文件夹里若已有正式 `<机器人名>.toml`（如一键导出生成的配置）就直接改它；否则若有 `fusion_draft.toml` 或 `step_draft.toml`（`step_draft.toml` 会被自动配置发现忽略，切勿只留它），把它复制成 `<机器人名>.toml` 当起点（原草稿留在原地不影响命令选中正式配置，但不要留两份正式配置），逐条核对里面的 `TODO`（朝向、兜底零件、断开的闭环或未设限位的滑块）；没有草稿就把模板复制成 `<机器人名>.toml`。
+动手前先在工作文件夹及当前项目中检索是否已有同结构或同型号的 `<机器人名>.toml`、参考 URDF、验收记录或 `calib.toml`；若有，优先复用其中已验证的 `front`、`up`、`[base]`、`exclude`、传感器和关节约定。再读完 `furdf_format.md` 和 `structure.txt`（重点核对其中自动生成的 `## 识别到的疑似传动机构台账` 与 `## 电机型号匹配与近似变体提示`）：工作文件夹里若已有正式 `<机器人名>.toml`（如一键导出生成的配置）就直接改它；否则若有 `fusion_draft.toml` 或 `step_draft.toml`（`step_draft.toml` 会被自动配置发现忽略，切勿只留它），把它复制成 `<机器人名>.toml` 当起点（原草稿留在原地不影响命令选中正式配置，但不要留两份正式配置），逐条核对里面的 `TODO`（朝向、兜底零件、断开的闭环、未设限位的滑块，以及 `.step` 导入自动推断的 `[[mass]]` 零件材质密度规则）；没有草稿就把模板复制成 `<机器人名>.toml`。
 
 无既有参考时，先和用户确认：哪边是前、哪边是上、哪些部分一起动。推断朝向供用户确认时要看底盘自身线索（装甲板/护板对称面、轮组布局、底板法向），不要把云台/炮塔、相机或发射口指向直接当底盘前方；**轮式移动底盘**默认从轮组/轮圈中心求 `[base]` 的 `origin`，并设 `footprint = true`、`ground = "lowest_point"`，固定底座机械臂则保留设计原点。零件名一律照清单抄，不要改写。
 
@@ -99,4 +100,4 @@ description: 为 Fusion 或 STEP 里的机器人总装起草并调通 Furdf 配�
 - 不改 CAD，不写 `cache/` 下的任何文件。
 - link 和关节的名字只用英文字母、数字、下划线。
 - 长度单位毫米，角度单位度。
-- `[mujoco]` 默认不写；只有全向底盘需在 MuJoCo 全向驱动（写 `[[mujoco.wheel]]` 或 `base = "planar"`），或用户明确要改底座、执行器、碰撞块的粗细（`coacd_threshold`，默认不写，用户嫌碰撞块太粗或太多时才在 `[mujoco]` 或单个 `[[link]]` 上写；轮子、连杆等可按需在 `[[link]]` 写 `collision = "cylinder" | "box" | "capsule" | "sphere"`，不需碰撞的写 `collision = false`）、排除碰撞对（`exclude_contacts`）、闭环铰接（优先用顶层 `[[loop]]` 支持 `"connect"` / `"hinge"` / `"weld"` 与非零 `zero_offset_deg`；旧 `[[mujoco.connect]]` 要求回路零位保持 CAD 姿态）或关掉 MuJoCo 输出（`enabled = false`）时才写。`[isaac]` 默认不写；仅在用户明确需要 Isaac Lab 或 Sim2Sim 迁移时写 `[isaac] enabled = true`（自动输出 `<机器人名>_isaac_lab.py`、多材质 `.obj` + `.mtl` `<机器人名>_isaac.urdf` 与 PhysX BFS ↔ MuJoCo DFS 关节序映射 `<机器人名>_sim2sim.json`）。外观默认保留 CAD 配色，只有用户明确要求按 link 分色时才在 `[robot]` 写 `visual_colors = "links"`；URDF 网格碰撞默认复用视觉 DAE（`urdf_collision = "visual"`），仅在用户明确需要轻量凸块 URDF 碰撞体时才在 `[robot]` 写 `urdf_collision = "convex"`（输出 `meshes/collision/<link>.c<i>.stl`）；预设关键帧姿态按用户需求写顶层 `[[pose]]`。
+- `[mujoco]` 默认不写；只有全向底盘需在 MuJoCo 全向驱动（写 `[[mujoco.wheel]]` 或 `base = "planar"`），或用户明确要改底座、执行器、碰撞块的粗细（`coacd_threshold`，默认不写，用户嫌碰撞块太粗或太多时才在 `[mujoco]` 或单个 `[[link]]` 上写；轮子、连杆等可按需在 `[[link]]` 写 `collision = "cylinder" | "box" | "capsule" | "sphere"`，不需碰撞的写 `collision = false`）、排除碰撞对（`exclude_contacts`）、闭环铰接（优先用顶层 `[[loop]]` 支持 `"connect"` / `"hinge"` / `"weld"` 与非零 `zero_offset_deg`；旧 `[[mujoco.connect]]` 要求回路零位保持 CAD 姿态）或关掉 MuJoCo 输出（`enabled = false`）时才写。`[isaac]` 默认不写；仅在用户明确需要 Isaac Lab 或 Sim2Sim 迁移时写 `[isaac] enabled = true`（自动输出 `<机器人名>_isaac_lab.py`、多材质 `.obj` + `.mtl` `<机器人名>_isaac.urdf` 与 PhysX BFS ↔ MuJoCo DFS 关节序映射 `<机器人名>_sim2sim.json`），仅在用户明确需要 OpenUSD 二进制文件时加 `export_usd = true`（输出 `<机器人名>.usdc`）；仅在用户明确需要 MJX GPU 凸块预算控制时在 `[mujoco]` 写 `mjx = true` 或 `max_hulls_per_link`。外观默认保留 CAD 配色，只有用户明确要求按 link 分色时才在 `[robot]` 写 `visual_colors = "links"`；URDF 网格碰撞默认复用视觉 DAE（`urdf_collision = "visual"`），仅在用户明确需要轻量凸块 URDF 碰撞体时才在 `[robot]` 写 `urdf_collision = "convex"`（输出 `meshes/collision/<link>.c<i>.stl`）；预设关键帧姿态按用户需求写顶层 `[[pose]]`。

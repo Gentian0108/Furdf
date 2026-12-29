@@ -7,7 +7,7 @@ import bpy
 import numpy as np
 from mathutils import Euler, Matrix, Vector
 
-from furdf.blender import compat
+from furdf.blender import compat, usd_export
 from furdf.core import kinds, meshfmt, model, schema, urdf  # noqa: F401  （kinds 只为登记关节类型）
 from furdf.core.diag import FurdfError
 from furdf.core.pipeline import BuildContext
@@ -572,5 +572,6 @@ def run(ctx: BuildContext) -> None:
     prog(n, n, "预览：保存 .blend")
     paths["blend"].parent.mkdir(parents=True, exist_ok=True)
     compat.save_blend(paths["blend"])
+    usd_export.sync_from_preview(ctx, paths["usd"], doc.name, prog, n)
     prog(n, n, "预览：已保存")
     prog(n, n, "预览：完成")

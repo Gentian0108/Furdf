@@ -1,0 +1,8 @@
+# CubeMars AK60-6 V1.1 KV80 一体化准直驱关节模组（6:1），额定 24 V
+name = "cubemars_ak60_6_v11_24v"
+status = "verified"
+effort = 9             # 峰值扭矩 9 N·m（额定扭矩 3 N·m），输出轴端
+velocity_deg_s = 1920  # 空载转速 320 rpm（24 V，KV80，减速比 6:1），输出轴端
+source = "CubeMars AK60-6 V1.1 KV80 官方产品规格表（24 V，减速比 6:1，峰值扭矩 9 N·m，空载转速 320 rpm），https://www.cubemars.com/goods-1.html"
+armature_kg_m2 = 0.0008766
+armature_source = "CubeMars AK60-6 V1.1 KV80 官方产品规格表：转子转动惯量 243.5 g·cm²（2.435e-5 kg·m²）× 减速比 6²，https://www.cubemars.com/goods-1.html"

@@ -373,7 +373,7 @@ axes = { z = "front", x = "right" }
     # Verify report.md, report.json, and offline HTML preview
     rep_md = (work / "report.md").read_text(encoding="utf-8")
     rep_json = json.loads((work / "report.json").read_text(encoding="utf-8"))
-    assert rep_json["tool_version"] == furdf.__version__ == "0.9.9"
+    assert rep_json["tool_version"] == furdf.__version__ == "1.0.0"
     assert "base_cam_link" in rep_md and "wrist_cam_link" in rep_md
     assert "STEP" in rep_md
     assert "W702" in rep_md

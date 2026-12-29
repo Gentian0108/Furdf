@@ -201,9 +201,13 @@ def test_step_import_architecture_and_guardrails():
     assert mac_paths(mod_path) == []
     assert strings_pointing_outside(mod_path) == []
 
-    # 校验 integrator-095 把 "step_import" 加在 "cli" 前面后，前向依赖顺序 100% 合规
-    future_order = (*CORE_ORDER[:-1], "step_import", CORE_ORDER[-1])
-    rank = {name: i for i, name in enumerate(future_order)}
+    # 校验 integrator 把 "step_materials"（draft_gen 前）与 "step_import"（cli 前）注册后前向依赖顺序 100% 合规
+    order_list = list(CORE_ORDER)
+    if "step_materials" not in order_list:
+        order_list.insert(order_list.index("draft_gen"), "step_materials")
+    if "step_import" not in order_list:
+        order_list.insert(-1, "step_import")
+    rank = {name: i for i, name in enumerate(order_list)}
     me_rank = rank["step_import"]
     for m in imported_modules(mod_path) | dynamic_imports(mod_path):
         if m.startswith("furdf.core."):
@@ -432,6 +436,9 @@ def test_mock_probe_validation_and_materials_generation(tmp_path, monkeypatch):
         "bodies": 1,
         "exported": 1,
         "blender": str(Path("/fake/blender")),
+        "xcaf_materials": 0,
+        "inferred_materials": 0,
+        "material_summary": "材料：STEP 未内嵌密度，1 个实体暂按默认 1.0 g/cm³ 计算（可在配置里写 total_mass_kg 或 [[mass]]）",
     }
     for fname in ("structure.txt", "prompt.md", "furdf_format.md", "config_template.toml", "rerun.command", "rerun.bat"):
         assert (work_ok / fname).is_file(), f"缺少生成文件 {fname}"

@@ -18,7 +18,7 @@
   cache/                 结构清单、网格缓存、构建中间文件，不用手动改
   <机器人名>.urdf  meshes/  <机器人名>_preview.html  <机器人名>_preview.blend  report.md  report.json  renders/    成品
   <机器人名>.xml  scene.xml                                         成品：MuJoCo 模型（要装 CoACD，见「在 MuJoCo 里打开」）
-  <机器人名>_isaac_lab.py  <机器人名>_isaac.urdf  <机器人名>_sim2sim.json    可选成品：Isaac Lab 配置与 Sim2Sim 关节序映射（[isaac] enabled = true）
+  <机器人名>_isaac_lab.py  <机器人名>_isaac.urdf  <机器人名>_sim2sim.json  <机器人名>.usdc    可选成品：Isaac Lab 配置、Sim2Sim 关节序映射与 OpenUSD 二进制场景（[isaac]）
 ```
 
 成品放哪里由配置里的 `output` 决定，相对配置文件所在的文件夹，默认 `"."`，也就是配置文件所在的文件夹。配置放在工作文件夹里时，成品就和工作文件夹放在一起。
@@ -37,7 +37,7 @@
 
 ## 命令一览
 
-在工作文件夹里运行。Mac 双击或用终端运行 `rerun.command`，Windows 用 `rerun.bat`，后面接子命令；不接子命令就是 `build`。在仓库根目录无需设置 `PYTHONPATH` 也能直接运行零安装入口 `./furdf-cli <子命令>`（Windows 用 `furdf.bat <子命令>`）或 `python3 Furdf <子命令>`（把 `Furdf` 文件夹单独拷走后同样可用 `python3 <工具文件夹> <子命令>`）。Linux 没有双击文件，也可直接敲命令（`<工具文件夹>` 见 `cache/rerun.json` 里的 `tool_dir`）：
+在工作文件夹里运行。已通过 `uv tool install .` 全局安装时，在任意目录直接运行 `furdf <子命令>`（内置电机库、传感器库、格式规范与 Fusion 脚本均随 wheel 自包含打包）；Mac 双击或用终端运行 `rerun.command`，Windows 用 `rerun.bat`，后面接子命令；不接子命令就是 `build`。在仓库根目录无需设置 `PYTHONPATH` 也能直接运行零安装入口 `./furdf-cli <子命令>`（Windows 用 `furdf.bat <子命令>`）或 `python3 Furdf <子命令>`（把 `Furdf` 文件夹单独拷走后同样可用 `python3 <工具文件夹> <子命令>`）。Linux 没有双击文件，也可直接敲命令（`<工具文件夹>` 见 `cache/rerun.json` 里的 `tool_dir`）：
 
 ```
 blender -b --factory-startup -P <工具文件夹>/blender_main.py -- check --work <工作文件夹>
@@ -54,11 +54,16 @@ blender -b --factory-startup -P <工具文件夹>/blender_main.py -- check --wor
 | `selftest` | 检查 Blender 环境能不能跑完整流程 | 无 |
 | `materials` | 用已有的 `cache/structure.json` 重新生成填写材料（含可选的 `fusion_draft.toml`） | `--work`、`--config` |
 | `pull` | 经 Fusion 官方内置本地 MCP 后台静默拉取填写材料与原始网格（零弹窗） | `--work`、`--config`、`--materials-only`、`--force`、`--url` |
-| `import-step` | 免 Fusion 直接导入 `.step` / `.stp` 装配体，生成填写材料、原始网格缓存与重跑脚本 | `装配体.step`、`--work`、`--mesh-max-dev-mm`、`--force` |
+| `import-step` | 免 Fusion 直接导入 `.step` / `.stp` 装配体，提取材料密度并生成填写材料、原始网格缓存与重跑脚本 | `装配体.step`、`--work`、`--mesh-max-dev-mm`、`--force` |
+| `doctor` | 体检本机环境（工具目录模式、Python、Blender、CoACD、MuJoCo、OCP、Fusion 本地 MCP 与插件状态） | `--json`、`--timeout`、`--require-blender` |
+| `install-fusion` | 一键安装或安全卸载 Autodesk Fusion 的 Furdf 脚本插件 | `--target-dir`、`--copy`、`--uninstall`、`--dry-run`、`--json` |
 
 例子：
 
 ```
+uv tool install .
+furdf doctor
+furdf install-fusion
 rerun.command check
 rerun.command build --force
 rerun.command materials --work .
@@ -77,7 +82,7 @@ rerun.bat compare reference.urdf --mode frames
 PYTHONPATH=<工具文件夹> python -m furdf.core.cli pull --work <工作文件夹> [--materials-only] [--force] [--url http://127.0.0.1:27182/mcp]
 ```
 
-`import-step` 免 Fusion 直接导入 STEP：手头直接是 `.step` / `.stp` 装配体时，无需打开 Fusion，只要本机任一 Python 环境装有 `cadquery-ocp-novtk`（或 `cadquery-ocp`，也可用环境变量 `FURDF_STEP_PYTHON` 指定该 Python），运行 `PYTHONPATH=<工具文件夹> python3 -m furdf.core.cli import-step 装配体.step --work <工作文件夹>` 即可直接解析零件树、位姿、颜色、圆柱面/平面与几何惯量（自动统一换算为毫米；默认材料记为 `STEP 默认材料 (1.0 g/cm³)` 并在构建时触发 `W803` 提醒填写真实质量或 `total_mass_kg`），同时生成与 Fusion 导出一致的 `cache/meshes/`、`structure.txt`（含自动归纳的「识别到的疑似传动机构台账」与「电机型号匹配与近似变体提示」）、起步骨架 `step_draft.toml`（轴线与最大圆柱对齐时自动生成 `largest_cylinder` + `on_axis_at` 几何锚点并按由内向外推断串联父子链，含 `# TODO`，不被自动配置发现选中，复制细化为 `<机器人名>.toml`）、`prompt.md` 与 `rerun.command` / `rerun.bat`。
+`import-step` 免 Fusion 直接导入 STEP 与材料提取：手头直接是 `.step` / `.stp` 装配体时，无需打开 Fusion，只要本机任一 Python 环境装有 `cadquery-ocp-novtk`（或 `cadquery-ocp`，也可用环境变量 `FURDF_STEP_PYTHON` 指定该 Python），运行 `PYTHONPATH=<工具文件夹> python3 -m furdf.core.cli import-step 装配体.step --work <工作文件夹>`（或 `furdf import-step 装配体.step --work <工作文件夹>`）即可直接解析零件树、位姿、颜色、圆柱面/平面与几何惯量（自动统一换算为毫米）。若 STEP 内嵌了 XCAF 材料密度（自动识别 `g/cm³` 与国际单位制 `kg/m³` `DERIVED_UNIT`），会直接按真实密度缩放各实体质量与 6 项惯量张量；未内嵌密度的实体默认记为 `STEP 默认材料 (1.0 g/cm³)`（构建时触发 `W803` 提醒核对），同时按零件名中的高置信材质关键词（如 `6061`/铝合金、`304`/不锈钢、`TC4`/钛合金、黄铜、`PLA`/`PA12`/尼龙、碳纤维等）在 `step_draft.toml` 末尾自动生成带 `# TODO` 的 `[[mass]]` 密度规则并在终端打印材料识别摘要，一并产出 `cache/meshes/`、`structure.txt`（含「识别到的疑似传动机构台账」与「电机型号匹配与近似变体提示」）、起步骨架 `step_draft.toml`（含 `largest_cylinder` + `on_axis_at` 几何锚点与串联父子链，不被自动配置发现选中，复制细化为 `<机器人名>.toml`）、`prompt.md` 与 `rerun.command` / `rerun.bat`。
 
 找配置的顺序：`--config` → `cache/rerun.json` 里记的正式配置 → 工作文件夹里唯一一个含 `[robot]` 表的正式 `.toml`（`calib.toml`、`config_template.toml` 和 `step_draft.toml` 不算；`fusion_draft.toml` 可与正式配置并存，仅在没有正式配置时才退回用它）。零个或多个正式配置都会报 E702。
 
@@ -118,7 +123,7 @@ parts = ["*"]
 - 第 11 节「MuJoCo」：底座、执行器表、补了最小质量的 link、每个 link 的碰撞块数和胖度、加载检查的结果。
 - 第 12 节「提醒」：需要你知道但不算错的事。
 
-再打开 `renders/` 里的图：`overview.png` 等检查图始终按每个 link 一种颜色渲染，每种颜色应该正好是一起动的那些零件；若设计里带有零件外观色（默认 `visual_colors = "cad"`），还会多出一张保留真实 CAD 配色的 `appearance.png`，`.dae`、`<机器人名>_preview.html` 和 `<机器人名>_preview.blend` 也保留逐零件外观色（想一律按 link 上调色板色可在 `[robot]` 写 `visual_colors = "links"`）。最后直接在浏览器里双击打开 `<机器人名>_preview.html`（零安装离线单文件 3D 检查工作台，含地面朝向罗盘 `前方 +X` / `左 +Y` / `上 +Z`、单击 3D 模型点选任意 link 查看父关节 / 质量 / 外观面数 / 认领零件清单、勾选「自碰撞检测」（`#chk-self-coll`）在拖动滑块时基于 3D GJK 实时绯红高亮穿模碰撞对、一键复制当前滑块姿态为 `[[pose]]` TOML，并可切换真实外观 / 分块检查、碰撞体、质心与传感器 / `[[site]]` 标记及拖动关节滑块；也可在 Blender 打开 `<机器人名>_preview.blend`），对照每个活动关节上的 3D `+` 正向指示箭头（转动关节为橙金色右手定则圆弧箭头，滑动关节为青蓝色直箭头）确认正方向与限位无误。
+再打开 `renders/` 里的图：`overview.png` 等检查图始终按每个 link 一种颜色渲染，每种颜色应该正好是一起动的那些零件；若设计里带有零件外观色（默认 `visual_colors = "cad"`），还会多出一张保留真实 CAD 配色的 `appearance.png`，`.dae`、`<机器人名>_preview.html` 和 `<机器人名>_preview.blend` 也保留逐零件外观色（想一律按 link 上调色板色可在 `[robot]` 写 `visual_colors = "links"`）。最后直接在浏览器里双击打开 `<机器人名>_preview.html`（零安装离线单文件 3D 检查工作台，含地面朝向罗盘 `前方 +X` / `左 +Y` / `上 +Z`、单击 3D 模型点选任意 link 查看父关节 / 质量 / 外观面数 / 认领零件清单、勾选「自碰撞检测」（`#chk-self-coll`）在拖动滑块时基于 3D GJK 实时绯红高亮穿模碰撞对、在滑块旁点「`设为下限`」/「`设为上限`」（`↺` 恢复全行程）交互锁定无穿模关节行程并点「`复制限位 TOML`」（`#btn-copy-limits`）一键生成 `[[joint]]` 的 `limit = { ... }` 补丁（支持将 `continuous` 关节锁定转为 `revolute`）、一键复制当前滑块姿态为 `[[pose]]` TOML，并可切换真实外观 / 分块检查、碰撞体、质心与传感器 / `[[site]]` 标记及拖动关节滑块；也可在 Blender 打开 `<机器人名>_preview.blend`），对照每个活动关节上的 3D `+` 正向指示箭头（转动关节为橙金色右手定则圆弧箭头，滑动关节为青蓝色直箭头）确认正方向与限位无误。
 
 ## 标定
 
@@ -234,6 +239,19 @@ python -m mujoco.viewer --mjcf scene.xml
 - 碰撞块是凸的，所以 MuJoCo 里的碰撞只是原网格的近似，凹处是用若干凸块拼出来的，仍会比原网格略粗。URDF 默认不受影响，它的碰撞网格仍是原网格（在 `[robot]` 设 `urdf_collision = "convex"` 时则共用这套凸块）。网格不是单个干净封闭实体的 link（多个零件拼成的一般都是），碰撞块还会整体向外胖出最长边的 0.5% 左右（150 mm 长的 link 约 0.8 mm），因为 CoACD 会先把网格重新包一层；单个封闭的零件（比如 SO-101 的活动夹爪）没有这个偏差。做很小间隙的配合或夹取时要留意。
 - 凸分解出错：某个 link 分解失败就报 E905，消息里点名是哪个 link 和原因；这时同样不写 MuJoCo 文件，其余输出照常。原因是超时或 CoACD 自己出错时，把 `[mujoco]`（或该 `[[link]]`）的 `coacd_threshold` 调大一些再试；原因是「读不了 meshes/<link>.dae」或「没有三角形」时，是这个 link 的网格有问题，先在 Fusion 里检查它的零件，再在 Fusion 里重新运行 Furdf，选「是（导出并构建）」；原因是「分出的块都是体积小于 1 mm³ 的薄片」时，这个 link 太小或太薄，不需要它碰撞的话，可以在该 `[[link]]` 写 `collision = false`，或把它的零件并进别的 link。
 
+### MJX 凸块预算控制
+
+在 MuJoCo MJX（GPU 大规模并行仿真）里运行模型时，碰撞凸块总数过多会显著拖慢宽相与窄相接触计算。可在 `[mujoco]` 中开启 `mjx = true` 或显式限制 `max_hulls_per_link`：
+
+```toml
+[mujoco]
+mjx = true
+max_hulls_per_link = 8
+```
+
+- `mjx = true`：将未显式指定 `coacd_threshold` 的 link 阈值从默认 `0.05` 提升到至少 `0.08`，默认将单 link 碰撞凸块上限设为 `8`（向支持 `max_convex_hull` 的 CoACD 传入该上限并自动刷新分解缓存），并在单 link 超限或整机总凸块数超过 `64` 块时记 `W901` 提醒进一步精简。
+- `max_hulls_per_link`（`>= 1` 的整数）：可单独使用，也可与 `mjx = true` 同用以覆盖默认的 `8` 块上限。
+
 ### 全向底盘与麦轮（omni / mecanum）
 
 全向移动底盘在 URDF 里始终将每个驱动轮保持为干净的单关节整轮（不把周边几十个被动小滚子写进 URDF）。需要在 MuJoCo 里做横移、斜移与原地自转时，在 `[mujoco]` 下二选一（语法见 [docs/format.md](format.md) 第 15 节）：
@@ -278,12 +296,15 @@ CAD 里本来就叠在一起的两个零件，在 MuJoCo 里一加载就会互�
 ```toml
 [isaac]
 enabled = true
+export_usd = true
 visual_mesh = "obj"
 merge_fixed_joints = true
 self_collisions = false
 ```
 
-开启后构建会额外产出三类文件（改回 `enabled = false` 后重跑会自动清理）：
+开启 `enabled = true` 后构建会额外产出三类 Isaac Lab / Sim2Sim 文件（改回 `enabled = false` 后重跑会自动清理），设 `export_usd = true` 时还会在 Blender 预览步原生导出 OpenUSD 二进制场景（`export_usd = true` 也可在 `enabled = false` 时单独开启）：
+
+- `<机器人名>.usdc`（当 `export_usd = true` 且在 Blender 4.2+ / 5.x 中构建时生成）：在保存 `<机器人名>_preview.blend` 后，仅选中干净的 link / joint / 视觉网格层级原生导出 Z-up、米制（`METERS`）OpenUSD 二进制文件（自动排除关节正向指示箭头与 `[[site]]` 辅助球体，且完全不改动 `<机器人名>_preview.blend`；改回 `export_usd = false` 后自动清理旧 `.usdc`）。
 
 - `<机器人名>_isaac.urdf` 与 `meshes/<link>.obj` + `meshes/<link>.mtl`（默认 `visual_mesh = "obj"` 时生成）：把多零件多颜色的 `.dae` 转为同目录裸名 `mtllib` 的 Wavefront `.obj` + `.mtl`，解决 USD URDF Importer 读 COLLADA 时常见的单色丢失问题；若同时设了 `[robot] urdf_collision = "convex"`，碰撞网格直接复用 CoACD 凸块 STL 并将 `collider_type` 设为 `"convex_hull"`。
 - `<机器人名>_isaac_lab.py`：零外部依赖纯 Python 模块（未装 Isaac Lab 也能直接 `import` 读取常量和转换函数，装有 Isaac Lab 时自动实例化 `ROBOT_CFG` / `make_articulation_cfg()`），自动按电机与负载分组生成 `ImplicitActuatorCfg`、把 `mimic` 从动关节隔离到 0 刚度 0 阻尼的 `mimic_passive` 组、在 `SENSOR_AND_SITE_FRAMES` 保留被 `merge_fixed_joints = true` 合并的传感器与 `[[site]]` 刚体偏移，并在 `CLOSED_LOOPS` 导出 `[[loop]]` 局部锚点与铰轴元数据。

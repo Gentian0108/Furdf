@@ -3,7 +3,7 @@ from __future__ import annotations
 import json, math, re, tempfile, tomllib
 from collections.abc import Sequence
 from pathlib import Path
-from . import config, mech_ledger, motor_lib, motor_match, resolve, schema, sensor_lib, vec
+from . import config, mech_ledger, motor_lib, motor_match, resolve, schema, sensor_lib, step_materials, vec
 from .claim import Finder
 from .diag import Diagnostics
 from .kinds.anchors import DESIGN_AXES
@@ -514,6 +514,38 @@ def _feature_joint_anchor(structure: Structure, finder: Finder, all_nonroot_ids:
                 f'axis = {{ feature = "largest_cylinder", part = {sel_toml}, direction = {_toml_str(card_name)} }}  # TODO: 核对转向与零点（CAD 轴线 {ax_txt}）')
     return None
 
+def _mass_hint_lines(structure: Structure, finder: Finder, all_nonroot_ids: set[int], alive_ids: set[int], skip_insts: set[int]) -> tuple[list[str], list[str]]:
+    hints = [h for h in step_materials.infer_part_materials(structure) if h.instance in alive_ids and h.instance not in skip_insts]
+    if not hints:
+        return [], []
+    by_fam_targets: dict[str, set[Target]] = {}
+    for h in hints:
+        by_fam_targets.setdefault(h.family, set()).add(Target(h.instance, h.body))
+    claimed: set[Target] = set()
+    entries: list[tuple[step_materials.MaterialHint, str]] = []
+    notes: list[str] = []
+    for h in hints:
+        want = Target(h.instance, h.body)
+        if want in claimed:
+            continue
+        val, pat, _ = _choose_inst_pattern(structure, finder, h.instance, all_nonroot_ids)
+        if h.body is not None:
+            if not h.body_name or "*" in h.body_name or "?" in h.body_name:
+                notes.append(f"# TODO: 零件 {_occ_label(h.path)} 推断为 {h.label}（{h.density_g_cm3:g} g/cm³），多实体名含通配符，请手动补充 [[mass]]")
+                continue
+            dval = _as_pattern_dict(val)
+            dval["body"] = h.body_name
+            if (bpat := parse_pattern(dval, "", Diagnostics())) is None:
+                continue
+            val, pat = dval, bpat
+        hits = [t for t in finder.prune(finder.matches(pat)) if t.instance in alive_ids]
+        if hits == [want] or (want in hits and not (set(hits) & claimed) and set(hits) <= by_fam_targets.get(h.family, set())):
+            claimed.update(hits)
+            entries.append((h, _pattern_val_to_toml(val)))
+        else:
+            notes.append(f"# TODO: 零件 {_occ_label(h.path)} 推断为 {h.label}（{h.density_g_cm3:g} g/cm³），请手动补充 [[mass]]")
+    return step_materials.render_mass_toml_lines(entries), notes
+
 def _draft_valid(draft_txt: str, structure: Structure, library: dict[str, SensorEntry],
                  motors: dict[str, motor_lib.MotorEntry], need_nonempty_base: bool) -> bool:
     with tempfile.TemporaryDirectory() as td:
@@ -737,13 +769,19 @@ def _render_step_draft(
         lines.append("collision = false  # 如需传感器参与碰撞可改 true" if has_sensor_col
                      else "# collision = false  # 如无需传感器碰撞，可在正式配置写 collision = false")
 
+    verified_sensor_insts = {d for s_inst, btype, *_ in sensor_items if btype is not None and library[btype].mass_g is not None
+                             for d in structure.descendants(s_inst, include_self=True)}
+    mass_lines, mass_todo_notes = _mass_hint_lines(structure, finder, all_nonroot_ids, alive_ids, verified_sensor_insts)
+    lines.extend(mass_lines)
+
     closed_entries, optional_entries = [e for e in ledger if e.category == "closed_loop"], [e for e in ledger if e.category == "optional_unmotorized"]
-    if deferred_serial or closed_entries or optional_entries or sensor_todo_notes:
+    all_todo_notes = [*sensor_todo_notes, *mass_todo_notes]
+    if deferred_serial or closed_entries or optional_entries or all_todo_notes:
         lines.extend(["", "# ── 以下疑似闭环、从动/待确认自由度或未展开项供人工核对 ──",
                       *(_format_mech_todo("未自动展开的活动机构", e, r) for e, r in deferred_serial),
                       *(_format_mech_todo("疑似闭环/四连杆机构", e, "URDF 需拆为单轴树或 mimic，MuJoCo 闭环可补 [[mujoco.connect]]") for e in closed_entries),
                       *(_format_mech_todo("可选/待确认自由度", e, "如需独立转动，请新建 [[link]] 与 [[joint]]") for e in optional_entries),
-                      *sensor_todo_notes])
+                      *all_todo_notes])
     return "\n".join(lines) + "\n"
 
 def step_draft_toml(structure: Structure, tool_dir: Path, work_dir: Path | None = None) -> str:

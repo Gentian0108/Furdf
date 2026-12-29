@@ -174,7 +174,7 @@ def _verify_convex_urdf_report_and_workbench(work: Path, mesh_links: list[str], 
     rep_json = json.loads((work / "report.json").read_text(encoding="utf-8"))
     rep_md = (work / "report.md").read_text(encoding="utf-8")
     assert rep_json["ok"] is True
-    assert rep_json["tool_version"] == furdf.__version__ == "0.9.9"
+    assert rep_json["tool_version"] == furdf.__version__ == "1.0.0"
     assert rep_json["collision"]["urdf_collision"] == "convex"
     assert rep_json["mujoco"]["decompose"]["urdf_collision"] == "convex"
     sec10 = rep_md.split("## 10. 碰撞")[1].split("## 11. MuJoCo")[0]
@@ -191,7 +191,7 @@ def _verify_convex_urdf_report_and_workbench(work: Path, mesh_links: list[str], 
     m_payload = re.search(r'<script\s+type="application/json"\s+id="furdf-payload">(.*?)</script>', html_txt, re.S)
     assert m_payload is not None
     payload = json.loads(m_payload.group(1))
-    assert payload["robot"]["version"] == furdf.__version__ == "0.9.9"
+    assert payload["robot"]["version"] == furdf.__version__ == "1.0.0"
     by_link = {lk["name"]: lk for lk in payload["links"]}
     for lk_name in mesh_links:
         lk_info = by_link[lk_name]

@@ -80,6 +80,7 @@ ISAAC_KEYS = (
     Key("fix_base", "bool"),
     Key("merge_fixed_joints", "bool", default=True),
     Key("self_collisions", "bool", default=False),
+    Key("export_usd", "bool", default=False),
 )
 LOOP_KINDS = ("connect", "hinge", "weld")
 LOOP_KEYS = (

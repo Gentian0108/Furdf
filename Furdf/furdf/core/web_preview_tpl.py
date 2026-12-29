@@ -16,6 +16,7 @@ __all__ = [
     "VIEWER_JS_MESHDEC",
     "VIEWER_JS_WORKBENCH",
     "VIEWER_JS_COLLIDE",
+    "VIEWER_JS_LIMITS",
     "VIEWER_JS",
     "_CSS",
     "_BODY",
@@ -64,12 +65,18 @@ label.chk input { accent-color: var(--acc); width: 15px; height: 15px; margin: 0
 .jctl input[type=range] { flex: 1; min-width: 0; accent-color: var(--acc); }
 .jctl input[type=number] { width: 74px; font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 2px 5px; text-align: right; }
 .jctl .unit { color: var(--dim); width: 22px; font-size: 12px; }
+.jlim { display: flex; align-items: center; gap: 4px; margin-top: 4px; flex-wrap: wrap; }
+.lim-badge { margin-right: auto; font: 11px/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--dim); padding: 1px 5px; border-radius: 4px; background: rgba(255, 255, 255, .03); border: 1px solid transparent; }
+.lim-badge.mod { color: #ffd166; background: rgba(255, 180, 84, .14); border-color: rgba(255, 180, 84, .48); font-weight: 600; }
+.btn-lim { font-size: 11px; padding: 1px 6px; line-height: 1.35; border-radius: 4px; color: #b9c7d6; }
+.btn-lim-rst { padding: 1px 5px; color: var(--warn); border-color: rgba(255, 180, 84, .45); }
+.lim-note { color: var(--warn); font-size: 11px; font-weight: 400; text-align: right; }
 .follow { color: var(--dim); font-size: 12px; padding: 3px 6px; margin: 0 -6px; border-radius: 5px; display: flex; justify-content: space-between; gap: 8px; }
 .follow code { color: var(--text); font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .toml-box { margin-top: 8px; background: var(--bg); border: 1px solid #304156; border-radius: 6px; padding: 6px 8px; }
 .toml-bar { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; font-size: 11.5px; color: #7dc4ff; }
 .toml-bar button { padding: 1px 6px; font-size: 12px; line-height: 1.2; }
-#pose-toml-text { width: 100%; resize: vertical; font: 11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 5px 6px; }
+#pose-toml-text, #limit-toml-preview { width: 100%; resize: vertical; font: 11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 5px 6px; }
 #compass-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 3; }
 .cmp { position: absolute; transform: translate(-50%, -50%); padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; letter-spacing: .2px; background: rgba(15, 20, 27, .88); border: 1px solid var(--line); white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.38); }
 .cmp-x { color: #ff5a52; border-color: rgba(255, 90, 82, .55); }
@@ -123,15 +130,19 @@ VIEWER_BODY = """<div id="app">
     <div id="self-coll-status" class="coll-pill" style="display:none"></div>
   </section>
   <section>
-    <div class="shead"><h2>预设姿势</h2><button id="btn-copy-pose" class="btn-sm" type="button">复制 [[pose]]</button></div>
+    <div class="shead"><h2>预设姿势</h2><div class="row"><button id="btn-copy-pose" class="btn-sm" type="button">复制 [[pose]]</button><button id="btn-copy-limits" class="btn-sm" type="button">复制限位 TOML</button></div></div>
     <div class="row" id="poses"></div>
     <div id="pose-toml-box" class="toml-box" style="display:none">
       <div class="toml-bar"><span id="pose-copy-status"></span><button id="pose-toml-close" type="button" title="收起">×</button></div>
       <textarea id="pose-toml-text" readonly rows="3"></textarea>
     </div>
+    <div id="limit-toml-box" class="toml-box" style="display:none">
+      <div class="toml-bar"><span id="limit-copy-status"></span><button id="limit-toml-close" type="button" title="收起">×</button></div>
+      <textarea id="limit-toml-preview" readonly rows="4"></textarea>
+    </div>
   </section>
   <section>
-    <h2>关节滑块</h2>
+    <div class="shead"><h2>关节滑块</h2><span id="limit-status" class="lim-note"></span></div>
     <div id="joints"></div>
     <div id="follow"></div>
   </section>
@@ -168,6 +179,7 @@ VIEWER_JS_INFLATE = web_preview_js.VIEWER_JS_INFLATE
 VIEWER_JS_MESHDEC = web_preview_js.VIEWER_JS_MESHDEC
 VIEWER_JS_WORKBENCH = web_preview_js.VIEWER_JS_WORKBENCH
 VIEWER_JS_COLLIDE = web_preview_js.VIEWER_JS_COLLIDE
+VIEWER_JS_LIMITS = web_preview_js.VIEWER_JS_LIMITS
 build_viewer_js = web_preview_js.build_viewer_js
 VIEWER_JS = web_preview_js.VIEWER_JS
 _CSS = VIEWER_CSS

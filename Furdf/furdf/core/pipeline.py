@@ -854,9 +854,10 @@ def _report_inputs(ctx: BuildContext) -> list[Path | str]:
     renders = ctx.output_dir / "renders"
     names = sorted(p.name for p in renders.glob("*.png")) if renders.is_dir() else []
     htmls = [p.name for p in _web_preview_outputs(ctx) if p.is_file()]
+    usds = sorted(f"usd:{p.name}" for p in ctx.output_dir.glob("*.usdc")) if ctx.output_dir.is_dir() else []
     return [ctx.build_dir / "model.json", ctx.build_dir / "mesh_stats.json", ctx.build_dir / "fk_check.json", ctx.build_dir / "overlap.json",
             ctx.build_dir / "mjcf.json", ctx.build_dir / pipeline_isaac.FILE_NAME, ctx.build_dir / decomp.FILE_NAME,
-            ctx.build_dir / mjcheck.FILE_NAME, "\n".join([*names, *htmls])]
+            ctx.build_dir / mjcheck.FILE_NAME, "\n".join([*names, *htmls, *usds])]
 
 
 def _report_run(ctx: BuildContext) -> None:

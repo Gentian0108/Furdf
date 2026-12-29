@@ -124,7 +124,8 @@ if main.is_file():
     sys.argv = [str(main), "--", *args]
     runpy.run_path(str(main), run_name="__main__")
 else:
-    sys.path.insert(0, str(tool))
+    root = tool if (tool / "furdf").is_dir() else (tool.parents[1] if len(tool.parents) > 1 and (tool.parents[1] / "furdf").is_dir() else tool)
+    sys.path.insert(0, str(root))
     from furdf.core import cli
     sys.exit(cli.main(args))
 '''

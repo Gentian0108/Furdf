@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from furdf.blender import compat, decimate, fk_check, link_meshes, overlap, preview, render
+from furdf.blender import compat, decimate, fk_check, link_meshes, overlap, preview, render, usd_export
 from furdf.core import model, pipeline
 from furdf.core.pipeline import BuildContext, Step
 
@@ -35,19 +35,28 @@ def _mesh_outputs(ctx: BuildContext) -> list[Path]:
     return outs
 
 
-def _preview_inputs(ctx: BuildContext) -> list[Path | str]:
+def _urdf_and_daes(ctx: BuildContext) -> list[Path]:
     paths = robot_paths(ctx)
     daes = sorted(paths["meshes"].glob("*.dae"), key=lambda p: p.name) if paths["meshes"].is_dir() else []
     return [paths["urdf"], *daes]
 
 
+def _preview_inputs(ctx: BuildContext) -> list[Path | str]:
+    return [*_urdf_and_daes(ctx), f"export_usd={usd_export.export_usd_enabled(ctx)}"]
+
+
+def _preview_outputs(ctx: BuildContext) -> list[Path]:
+    paths = robot_paths(ctx)
+    return [paths["blend"], paths["usd"]] if usd_export.export_usd_enabled(ctx) else [paths["blend"]]
+
+
 def _fk_inputs(ctx: BuildContext) -> list[Path | str]:
-    return [ctx.build_dir / "model.json", *_preview_inputs(ctx)]
+    return [ctx.build_dir / "model.json", *_urdf_and_daes(ctx)]
 
 
 def _render_inputs(ctx: BuildContext) -> list[Path | str]:
     w, h = render.RESOLUTION
-    return [ctx.build_dir / "model.json", *_preview_inputs(ctx), f"{w}x{h}:{render.MARGIN}"]
+    return [ctx.build_dir / "model.json", *_urdf_and_daes(ctx), f"{w}x{h}:{render.MARGIN}"]
 
 
 def _render_outputs(ctx: BuildContext) -> list[Path]:
@@ -82,7 +91,7 @@ def register_all() -> None:
     if "mesh" not in pipeline.registered():
         pipeline.register(Step("mesh", link_meshes.run, _mesh_inputs, True, _mesh_outputs))
     if "preview" not in pipeline.registered():
-        pipeline.register(Step("preview", preview.run, _preview_inputs, True, lambda c: [robot_paths(c)["blend"]]))
+        pipeline.register(Step("preview", preview.run, _preview_inputs, True, _preview_outputs))
     if "fk_check" not in pipeline.registered():
         pipeline.register(Step("fk_check", fk_check.run, _fk_inputs, True, lambda c: [c.build_dir / "fk_check.json"]))
     if "render" not in pipeline.registered():
@@ -95,4 +104,10 @@ def robot_paths(ctx: BuildContext) -> dict[str, Path]:
     """输出文件的位置；机器人名取自 plan.json。"""
     robot = model.load_plan(ctx.build_dir / "plan.json").robot
     out = ctx.output_dir
-    return {"urdf": out / f"{robot}.urdf", "blend": out / f"{robot}_preview.blend", "meshes": out / "meshes", "renders": out / "renders"}
+    return {
+        "urdf": out / f"{robot}.urdf",
+        "blend": out / f"{robot}_preview.blend",
+        "usd": out / f"{robot}.usdc",
+        "meshes": out / "meshes",
+        "renders": out / "renders",
+    }

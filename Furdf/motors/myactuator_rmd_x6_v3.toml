@@ -1,0 +1,6 @@
+# 脉塔智能 MyActuator RMD-X6 V3 行星关节模组（X6-8 / RMD-X6-P8-8，8:1），额定 48 V
+name = "myactuator_rmd_x6_v3"
+status = "verified"
+effort = 8             # 峰值扭矩 8 N·m（额定扭矩 4.5 N·m），输出轴端
+velocity_deg_s = 2322  # 空载转速 387 rpm（48 V，减速比 8:1；额定转速 310 rpm），输出轴端
+source = "脉塔智能 MyActuator RMD-X6-8（V3，减速比 8:1，48 V）官方规格表（峰值扭矩 8 N·m，空载转速 387 rpm，额定转速 310 rpm），https://www.myactuator.com/product-page/v3-x6-8-details"

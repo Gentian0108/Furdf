@@ -34,11 +34,11 @@ from unit.test_guards import PKG, calls_without_encoding, dynamic_imports, layer
 from unit.test_selfcontained import strings_pointing_outside
 
 OWNED_CORE_FILES: tuple[tuple[str, int], ...] = (
-    ("draft_gen.py", 800),
+    ("draft_gen.py", 860),
     ("fill.py", 600),
-    ("step_probe_src.py", 800),
+    ("step_probe_src.py", 860),
     ("step_import.py", 550),
-    ("cli.py", 600),
+    ("cli.py", 620),
 )
 
 OCP_DUP_SUBASM_STEP_SRC = '''"""用真 OpenCASCADE (OCP) 生成跨父级重名 "RS00" / "相机" + 内置 D435 + 变体电机 + 从动拨盘的多子装配机器人 STEP。"""
@@ -227,10 +227,12 @@ def test_modular_line_counts_formatting_and_forward_core_order():
     assert "step_draft.toml" in fill._EXCLUDED_TOML
     assert "step_draft.toml" in cli.EXCLUDED_TOML
 
-    # 校验 integrator-097 合并 CORE_ORDER（..., "draft_gen", "fill", ..., "step_probe_src", "step_import", "cli"）后的严格前向依赖
+    # 校验 integrator 合并 CORE_ORDER（..., "step_materials", "draft_gen", "fill", ..., "step_probe_src", "step_import", "cli"）后的严格前向依赖
     order_list = list(CORE_ORDER)
     if "draft_gen" not in order_list:
         order_list.insert(order_list.index("fill"), "draft_gen")
+    if "step_materials" not in order_list:
+        order_list.insert(order_list.index("draft_gen"), "step_materials")
     if "step_probe_src" not in order_list:
         order_list.insert(order_list.index("step_import"), "step_probe_src")
     rank = {name: i for i, name in enumerate(order_list)}

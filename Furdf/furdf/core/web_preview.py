@@ -785,13 +785,26 @@ def _joint_entry(j, by_name: dict) -> dict:
     xyz, rpy = j.origin.xyz_rpy()
     rot = _is_rot(j.type)
     k = 1.0 if rot else MM  # 内部单位（rad / mm）→ URDF 单位（rad / m）
-    axis = None
-    if j.type != "fixed":
-        a = j.axis or (0.0, 0.0, 1.0)
-        axis = _vec(norm(a) if length(a) > 0 else (0.0, 0.0, 1.0), nd=12)
+    a = (j.axis or (0.0, 0.0, 1.0)) if j.type != "fixed" else None
+    axis = None if a is None else _vec(norm(a) if length(a) > 0 else (0.0, 0.0, 1.0), nd=12)
     limit = None
     if j.limit is not None and j.type in ("revolute", "prismatic"):
         limit = {"lower": _r(j.limit.lower * k, 12), "upper": _r(j.limit.upper * k, 12)}
+        mot = getattr(j, "motor", None)
+        non_ph = not getattr(j.limit, "placeholder", True) and mot is None
+        if non_ph or getattr(mot, "effort_from", None) == "limit":
+            limit["effort"] = _r(j.limit.effort, 6)
+        if non_ph or getattr(mot, "velocity_from", None) == "limit":
+            if rot:
+                vd = math.degrees(j.limit.velocity)
+                if abs(vd - round(vd, 3)) <= 1e-3:
+                    limit["vel_key"], limit["vel_val"] = "velocity_deg_s", _r(vd, 3)
+                elif abs(j.limit.velocity - round(j.limit.velocity, 4)) <= 1e-6:
+                    limit["vel_key"], limit["vel_val"] = "velocity_rad_s", _r(j.limit.velocity, 4)
+                else:
+                    limit["vel_key"], limit["vel_val"] = "velocity_deg_s", _r(vd, 2)
+            else:
+                limit["vel_key"], limit["vel_val"] = "velocity_mm_s", _r(j.limit.velocity, 4)
     mimic = None
     master = by_name.get(j.mimic.joint) if j.mimic is not None else None
     if master is not None and j.type != "fixed" and master.type != "fixed":
@@ -840,54 +853,40 @@ def _collision_excludes(model: RobotModel) -> list[list[str]]:
         if isinstance(lp, dict):
             add(lp.get("link1") or lp.get("body1"), lp.get("link2") or lp.get("body2"))
         else:
-            add(getattr(lp, "link1", None) or getattr(lp, "body1", None),
-                getattr(lp, "link2", None) or getattr(lp, "body2", None))
+            add(getattr(lp, "link1", None) or getattr(lp, "body1", None), getattr(lp, "link2", None) or getattr(lp, "body2", None))
     return [[a, b] for a, b in sorted(pairs)]
 
 
 def build_payload(model: RobotModel, output_dir: Path) -> dict:
     """页面要的全部数据（可 JSON 化）。网格放在 payload["blob"]：zlib 压缩后 base64 的一块二进制，各处用 [字节偏移, 元素个数] 引用。"""
-    output_dir = Path(output_dir)
-    blob, warnings, palette_n = _Blob(), [], [0]
+    output_dir, blob, warnings, palette_n = Path(output_dir), _Blob(), [], [0]
     by_name = {j.name: j for j in model.joints}
     raw_visuals: list[tuple[list[float], list[float], list[int], list[tuple[tuple[float, float, float, float], int, int]]] | None] = []
     counts: list[int] = []
     for k in model.links:
         dae = output_dir / "meshes" / f"{k.name}.dae"
-        if dae.is_file():
-            try:
-                rv = _read_dae_raw(dae)
-            except (OSError, ValueError) as e:
-                warnings.append(f"{k.name} 的显示网格读不了：{e}")
-                raw_visuals.append(None)
-                counts.append(0)
-            else:
-                raw_visuals.append(rv)
-                counts.append(len(rv[2]) // 6)
+        if not dae.is_file():
+            raw_visuals.append(None); counts.append(0); continue
+        try:
+            rv = _read_dae_raw(dae)
+        except (OSError, ValueError) as e:
+            warnings.append(f"{k.name} 的显示网格读不了：{e}"); raw_visuals.append(None); counts.append(0)
         else:
-            raw_visuals.append(None)
-            counts.append(0)
+            raw_visuals.append(rv); counts.append(len(rv[2]) // 6)
     budgets = _allocate_link_budgets(counts)
     parent_by_child = {j.child: j.name for j in model.joints}
-    links = [
-        _link_entry(model, k, output_dir, blob, palette_n, warnings, rv, tgt,
-                    None if k.name == model.root else parent_by_child.get(k.name))
-        for k, rv, tgt in zip(model.links, raw_visuals, budgets)
-    ]
+    links = [_link_entry(model, k, output_dir, blob, palette_n, warnings, rv, tgt,
+                         None if k.name == model.root else parent_by_child.get(k.name))
+             for k, rv, tgt in zip(model.links, raw_visuals, budgets)]
     raw = blob.raw()
-    compressed = zlib.compress(raw, level=6)
     return {
         "format": FORMAT, "format_version": FORMAT_VERSION,
         "robot": {"name": model.plan.robot, "version": furdf.__version__, "generator": f"Furdf {furdf.__version__}",
                   "total_mass_kg": _r(sum(i.mass_kg for i in model.plan.inertials.values())),
                   "visual_colors": getattr(model.plan, "visual_colors", "cad"), "ground_z_m": _ground_z_m(model)},
-        "root": model.root,
-        "links": links,
-        "joints": [_joint_entry(j, by_name) for j in model.joints],
-        "collision_excludes": _collision_excludes(model),
-        "poses": _poses(model, by_name),
-        "warnings": warnings,
-        "blob": {"encoding": "zlib+base64", "raw_bytes": len(raw), "data": base64.b64encode(compressed).decode("ascii")},
+        "root": model.root, "links": links, "joints": [_joint_entry(j, by_name) for j in model.joints],
+        "collision_excludes": _collision_excludes(model), "poses": _poses(model, by_name), "warnings": warnings,
+        "blob": {"encoding": "zlib+base64", "raw_bytes": len(raw), "data": base64.b64encode(zlib.compress(raw, level=6)).decode("ascii")},
     }
 
 

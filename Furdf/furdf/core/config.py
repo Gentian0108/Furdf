@@ -121,6 +121,8 @@ class MujocoCfg:
     actuators: str = "auto"  # "auto" | "none"
     response_hz: float = 5.0  # > 0
     coacd_threshold: float = 0.05  # 0.01–1，CoACD 允许的凹陷程度，越小块越多
+    mjx: bool = False
+    max_hulls_per_link: int | None = None
     overrides: dict[str, dict] = field(default_factory=dict)  # 关节名 → {"kp": float} 或 {"kv": float}
     exclude_contacts: list[list[str]] = field(default_factory=list)  # [["link_a", "link_b"], ...]
     connects: list[dict] = field(default_factory=list)  # config 阶段存 {"body1", "body2", "anchor", "where"}；plan 阶段换成 {"body1", "body2", "anchor_mm"}
@@ -154,6 +156,7 @@ class IsaacCfg:
     fix_base: bool | None = None
     merge_fixed_joints: bool = True
     self_collisions: bool = False
+    export_usd: bool = False
 
 
 @dataclass
@@ -203,7 +206,8 @@ class CalibEntry:
 GAZEBO_KEYS = (Key("mu1", "float"), Key("mu2", "float"), Key("self_collide", "bool"))
 MUJOCO_KEYS = (Key("enabled", "bool", default=True), Key("base", "str", default="auto"),
                Key("actuators", "str", default="auto"), Key("response_hz", "float", default=5.0),
-               Key("coacd_threshold", "float", default=0.05), Key("exclude_contacts", "any"))
+               Key("coacd_threshold", "float", default=0.05), Key("mjx", "bool", default=False),
+               Key("max_hulls_per_link", "int"), Key("exclude_contacts", "any"))
 MUJOCO_ACTUATOR_KEYS = (Key("joint", "str", required=True), Key("kp", "float"), Key("kv", "float"))
 MUJOCO_CONNECT_KEYS = (Key("body1", "str", required=True), Key("body2", "str", required=True), Key("anchor", "table", required=True))
 BASE_KEYS = (Key("link", "str", required=True), Key("origin", "table"), Key("footprint", "bool", default=False), Key("ground", "any", default="none"))
@@ -344,8 +348,15 @@ def _read_mujoco(m: object, present: bool, d: Diagnostics) -> MujocoCfg:
         d.error("E111", "mujoco", "mujoco 要写成单个表 [mujoco]，不是 [[mujoco]] 数组")
         return cfg
     schema.check_keys(m, MUJOCO_KEYS, "mujoco", d, extra=("actuator", "connect", "wheel"))
-    if isinstance(m.get("enabled"), bool):
-        cfg.enabled = m["enabled"]
+    for bk in ("enabled", "mjx"):
+        if isinstance(m.get(bk), bool):
+            setattr(cfg, bk, m[bk])
+    mh = m.get("max_hulls_per_link")
+    if isinstance(mh, int) and not isinstance(mh, bool):
+        if mh < 1:
+            d.error("E111", "mujoco.max_hulls_per_link", "max_hulls_per_link 必须是大于等于 1 的整数")
+        else:
+            cfg.max_hulls_per_link = mh
     for k, choices in (("base", ("auto", "fixed", "free", "planar")), ("actuators", ("auto", "none"))):
         v = m.get(k)
         if isinstance(v, str):
@@ -533,7 +544,7 @@ def _read_isaac(raw: object, present: bool, d: Diagnostics) -> IsaacCfg:
         d.error("E111", "isaac", "isaac 要写成单个表 [isaac]，不是 [[isaac]] 数组")
         return cfg
     schema.check_keys(raw, ISAAC_KEYS, "isaac", d)
-    for k in ("enabled", "fix_base", "merge_fixed_joints", "self_collisions"):
+    for k in ("enabled", "fix_base", "merge_fixed_joints", "self_collisions", "export_usd"):
         if isinstance(raw.get(k), bool):
             setattr(cfg, k, raw[k])
     vm = raw.get("visual_mesh")

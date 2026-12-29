@@ -33,9 +33,19 @@ def _work_dir(args: list[str]) -> Path:
 
 
 def main(argv=None) -> int:
-    here = str(Path(__file__).resolve().parent)
-    if here not in sys.path:
-        sys.path.insert(0, here)
+    here_dir = Path(__file__).resolve().parent
+    if (here_dir / "furdf").is_dir():
+        root = str(here_dir)
+        if root not in sys.path:
+            sys.path.insert(0, root)
+    elif len(here_dir.parents) > 1 and (here_dir.parents[1] / "furdf").is_dir():
+        site_dir = here_dir.parents[1]
+        root = str(site_dir)
+        if root not in sys.path:
+            if (site_dir / "numpy").exists():
+                sys.path.append(root)
+            else:
+                sys.path.insert(0, root)
     args = list(_after_dashes() if argv is None else argv)
 
     from furdf.blender import compat, steps

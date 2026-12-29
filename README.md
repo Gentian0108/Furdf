@@ -15,12 +15,16 @@
 ## 🤖 是什么
 
 - **配置驱动、CAD 只读**：哪些零件归哪个 link、关节轴在哪、闭环连杆（`[[loop]]`）与质量怎么算都写在 TOML 里（双臂、四足等对称肢体支持 `[[mirror]]` 由单侧自动镜像展开）；网格在临时文档里导出后自动关闭，原设计不动，同一份配置可随时重跑。
-- **一次出齐 URDF 与检查件**：输出 `<机器人名>.urdf`（网格碰撞默认复用视觉 DAE，也可设 `urdf_collision = "convex"` 输出多块 CoACD 凸块 STL）、按偏差上限减面的 `meshes/`、量化压缩后双击秒开的零安装离线 3D 检查工作台 `<机器人名>_preview.html`（带地面朝向罗盘、点选 link 查零件/质量/面数、`#chk-self-coll` 3D GJK 实时自碰撞检测与绯红高亮、一键复制 `[[pose]]` TOML）、关节可拖动且带 `+` 正向指示箭头的 `<机器人名>_preview.blend`、检查报告 `report.md` 和四视角渲染图 `renders/`（默认保留 CAD 零件外观色，检查图仍按 link 分色核对分组）。
-- **同步输出 MuJoCo 模型**：输出 `<机器人名>.xml` 和 `scene.xml`，碰撞体默认用 CoACD 拆成凸块（写入 `meshes/collision/`，保留夹爪等凹缝；轮子、连杆也可指定圆柱、胶囊体等基础几何体碰撞），全向移动轮（`omni`）与麦轮（`mecanum`）可选配 `[[mujoco.wheel]]` 被动胶囊滚子环或 `base = "planar"` 虚拟平面底盘（不改动 URDF），支持 `[[loop]]` 零位偏移安全的闭环铰接/球铰/固连、`[[pose]]` 预设关键帧与 `[[site]]` 触觉/六维力/夹爪功能点位，可动关节默认按所带惯量与自重配执行器，并自动与 URDF 核对结构。
-- **可选 Isaac Lab 与 Sim2Sim 导出**：开启 `[isaac] enabled = true` 后同步写出 `<机器人名>_isaac_lab.py`（自动构建 `ArticulationCfg`、隔离 `mimic` 从动零刚度组、保留合并 fixed 后的传感器/`[[site]]` 刚体偏移与 `CLOSED_LOOPS`）、保留多材质 CAD 配色的 `.obj` + `.mtl` 网格与 `<机器人名>_isaac.urdf`，以及自动对齐多分支机器人 PhysX 广度优先（BFS）与 MuJoCo 深度优先（DFS）关节序的 `<机器人名>_sim2sim.json`。
-- **内置电机与传感器库**：内置 25 款电机（含 `sts3215_12v`、`dm_j4340_24v`、`robstride_rs00_48v`、`robstride_rs02_48v` 等）与 9 款传感器（如 `livox_mid360`、`realsense_d435i`、`zed_2i`），传感器支持 `collision = false` 免多余凸分解。配置语法与内置清单见 [docs/format.md](docs/format.md)，命令与排错见 [docs/usage.md](docs/usage.md)，扩展开发见 [docs/extending.md](docs/extending.md)。
+- **一次出齐 URDF 与检查件**：输出 `<机器人名>.urdf`（网格碰撞默认复用视觉 DAE，也可设 `urdf_collision = "convex"` 输出多块 CoACD 凸块 STL）、按偏差上限减面的 `meshes/`、量化压缩后双击秒开的零安装离线 3D 检查工作台 `<机器人名>_preview.html`（带地面朝向罗盘、点选 link 查零件/质量/面数、`#chk-self-coll` 3D GJK 实时自碰撞检测与绯红高亮、滑块 `设为下限`/`设为上限` 交互锁限位与一键 `复制限位 TOML` / 复制 `[[pose]]` TOML）、关节可拖动且带 `+` 正向指示箭头的 `<机器人名>_preview.blend`、检查报告 `report.md` 和四视角渲染图 `renders/`（默认保留 CAD 零件外观色，检查图仍按 link 分色核对分组）。
+- **同步输出 MuJoCo 模型**：输出 `<机器人名>.xml` 和 `scene.xml`，碰撞体默认用 CoACD 拆成凸块（写入 `meshes/collision/`，保留夹爪等凹缝，支持 `[mujoco] mjx = true` / `max_hulls_per_link` 控制 MJX GPU 凸块预算；轮子、连杆也可指定圆柱、胶囊体等基础几何体碰撞），全向移动轮（`omni`）与麦轮（`mecanum`）可选配 `[[mujoco.wheel]]` 被动胶囊滚子环或 `base = "planar"` 虚拟平面底盘（不改动 URDF），支持 `[[loop]]` 零位偏移安全的闭环铰接/球铰/固连、`[[pose]]` 预设关键帧与 `[[site]]` 触觉/六维力/夹爪功能点位，可动关节默认按所带惯量与自重配执行器，并自动与 URDF 核对结构。
+- **可选 Isaac Lab、OpenUSD 与 Sim2Sim 导出**：开启 `[isaac] enabled = true` 后同步写出 `<机器人名>_isaac_lab.py`（自动构建 `ArticulationCfg`、隔离 `mimic` 从动零刚度组、保留合并 fixed 后的传感器/`[[site]]` 刚体偏移与 `CLOSED_LOOPS`）、保留多材质 CAD 配色的 `.obj` + `.mtl` 网格与 `<机器人名>_isaac.urdf`，以及自动对齐多分支机器人 PhysX 广度优先（BFS）与 MuJoCo 深度优先（DFS）关节序的 `<机器人名>_sim2sim.json`；设 `export_usd = true` 时还在 Blender 预览步原生导出干净 Z-up 米制 `<机器人名>.usdc` OpenUSD 二进制场景。
+- **内置电机与传感器库**：内置 29 款电机（含 `sts3215_12v`、`dm_j4340_24v`、`robstride_rs00_48v`、`robstride_rs02_48v`、`cubemars_ak60_6_v11_24v`、`myactuator_rmd_x6_v3` 等）与 9 款传感器（如 `livox_mid360`、`realsense_d435i`、`zed_2i`），传感器支持 `collision = false` 免多余凸分解。配置语法与内置清单见 [docs/format.md](docs/format.md)，命令与排错见 [docs/usage.md](docs/usage.md)，扩展开发见 [docs/extending.md](docs/extending.md)。
 
 ```toml
+[isaac]                                  # 可选：同步产出 <robot>_isaac_lab.py、彩色 OBJ+MTL、Sim2Sim 映射与 <robot>.usdc
+enabled = true
+export_usd = true
+
 [[loop]]                                 # 可选：四连杆 / 并联闭环（URDF 保持树结构，MuJoCo 与 Isaac 扣合）
 name = "four_bar_pin"
 kind = "hinge"
@@ -28,9 +32,6 @@ link1 = "coupler_link"
 link2 = "rocker_link"
 axis = "+Y"
 anchor = { feature = "largest_cylinder", part = "铰销:1" }
-
-[isaac]                                  # 可选：同步产出 <robot>_isaac_lab.py、彩色 OBJ+MTL <robot>_isaac.urdf 与 Sim2Sim 映射
-enabled = true
 ```
 
 | Fusion 原始总装 | Furdf 生成的 Blender 预览（标出各 link 坐标系，关节可拖动） |
@@ -73,9 +74,9 @@ blender -b --factory-startup -P Furdf/blender_main.py -- build --work so101-exam
 
 ## 📦 装进 Fusion
 
-1. 到 [Releases](https://github.com/Gentian0108/Furdf/releases/latest) 下载 `Furdf-<版本号>.zip` 解压，或 `git clone https://github.com/Gentian0108/Furdf.git`。
-2. 在 Fusion 按 `Shift+S` 打开「脚本和附加模块」，点「+」→「来自我的电脑的脚本」，选 `Furdf/` 文件夹。
-3. 更新时直接替换原文件夹或 `git pull`，不用在 Fusion 里重新添加。
+1. 到 [Releases](https://github.com/Gentian0108/Furdf/releases/latest) 下载 `Furdf-<版本号>.zip` 解压，或 `git clone https://github.com/Gentian0108/Furdf.git`。推荐在仓库根目录运行 `uv tool install .` 安装全局 `furdf` 命令，再跑 `furdf doctor` 体检本机环境、`furdf install-fusion` 一键注册 Fusion 插件。
+2. 也可手动添加：在 Fusion 按 `Shift+S` 打开「脚本和附加模块」，点「+」→「来自我的电脑的脚本」，选 `Furdf/` 文件夹。
+3. 更新时替换原文件夹或 `git pull`（若用 `uv tool install .` 装了独立副本，再运行一次 `uv tool install --force . && furdf install-fusion`）。
 
 ## 🚀 三步上手
 
@@ -90,7 +91,7 @@ flowchart LR
 2. **填配置**：编写 `<机器人名>.toml`，在工作文件夹运行 `./rerun.command check`（Windows 用 `rerun.bat check`）改到无错误。推荐直接交给下一节的智能体 skill。
 3. **导出构建**：回 Fusion 再运行 Furdf，选「是（导出并构建）」并选中配置文件，等摘要弹出（完整示例见 `examples/arm/`）。
 
-之后只改配置不用回 Fusion，双击 `rerun.command` / `rerun.bat` 即可重跑；在仓库根目录也可免安装直接用 `./furdf-cli`（Windows 用 `furdf.bat`，或跨平台 `python3 Furdf`）运行任意 CLI 子命令。设计本身改了才需回 Fusion 重新导出（或在 Fusion 开启官方内置本地 MCP 后运行 `./furdf-cli pull --work 工作文件夹` / `./rerun.command pull` 后台静默拉取；直接拿 `.step` / `.stp` 文件起步时无需打开 Fusion，运行 `./furdf-cli import-step 装配体.step --work 工作文件夹` 即可一键生成填写材料、带几何圆柱锚点与串联链骨架的起步草稿 `step_draft.toml` 与网格缓存）。全部八个子命令与常见报错见 [docs/usage.md](docs/usage.md)。
+之后只改配置不用回 Fusion，双击 `rerun.command` / `rerun.bat` 即可重跑；已运行 `uv tool install .` 时在任意目录直接用 `furdf <子命令>`，在仓库根目录也可免安装直接用 `./furdf-cli`（Windows 用 `furdf.bat`，或跨平台 `python3 Furdf`）运行任意 CLI 子命令。设计本身改了才需回 Fusion 重新导出（或在 Fusion 开启官方内置本地 MCP 后运行 `./furdf-cli pull --work 工作文件夹` / `./rerun.command pull` 后台静默拉取；直接拿 `.step` / `.stp` 文件起步时无需打开 Fusion，运行 `./furdf-cli import-step 装配体.step --work 工作文件夹` 即可一键提取 STEP 内嵌 XCAF 材料密度、按零件名推断 `[[mass]]` 材质规则并生成填写材料、带几何圆柱锚点与串联链骨架的起步草稿 `step_draft.toml` 与网格缓存）。全部十个子命令与常见报错见 [docs/usage.md](docs/usage.md)。
 
 ## 📝 三种填配置的办法
 

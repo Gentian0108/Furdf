@@ -1,7 +1,12 @@
+[build-system]
+requires = []
+build-backend = "_build_backend"
+backend-path = ["."]
+
 [project]
 name = "furdf"
-version = "0.9.9"
-description = "Turn a robot assembly in Autodesk Fusion into a URDF and a MuJoCo model, driven by a TOML config"
+version = "1.0.0"
+description = "Fusion / STEP robot assembly to URDF, MuJoCo MJCF, USD, and 3D web preview"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
