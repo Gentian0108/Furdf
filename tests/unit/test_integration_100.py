@@ -336,16 +336,17 @@ def test_e2e_isaac_usd_mjx_motors_report_and_web_limit_roundtrip(tmp_path: Path,
         encoding="utf-8",
     )
 
-    log_path = tmp_path / "coacd_recorded.jsonl"
+    log_dir = tmp_path / "coacd_recorded"
+    log_dir.mkdir()
     fake_coacd_script = tmp_path / "fake_coacd_runner.py"
     pieces_payload = [_hull_piece(-0.02), _hull_piece(0.02), _hull_piece(0.06)]
     fake_coacd_script.write_text(
-        "import json, sys\nfrom pathlib import Path\n"
-        f"log_p = Path({str(log_path)!r})\n"
+        "import json, os, sys\nfrom pathlib import Path\n"
+        f"log_d = Path({str(log_dir)!r})\n"
         f"pieces = {pieces_payload!r}\n"
-        "args = json.loads(Path(sys.argv[2]).read_text(encoding='utf-8'))\n"
-        "with log_p.open('a', encoding='utf-8') as fh:\n"
-        "    fh.write(json.dumps(args) + '\\n')\n"
+        "arg_file = Path(sys.argv[2])\n"
+        "args = json.loads(arg_file.read_text(encoding='utf-8'))\n"
+        "(log_d / f'{os.getpid()}_{arg_file.stem}.json').write_text(json.dumps(args), encoding='utf-8')\n"
         "res = {'coacd_version': '1.0.14', 'mesh_m3': sum(p['m3'] for p in pieces), 'seconds': 0.01, 'pieces': pieces}\n"
         "Path(sys.argv[3]).write_text(json.dumps(res), encoding='utf-8')\n",
         encoding="utf-8",
@@ -357,7 +358,7 @@ def test_e2e_isaac_usd_mjx_motors_report_and_web_limit_roundtrip(tmp_path: Path,
     monkeypatch.setattr(decomp, "find_coacd", fake_find_coacd)
 
     assert cli.main(["build", "--config", str(cfg_path)]) == 0
-    recorded_coacd = [json.loads(ln) for ln in log_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    recorded_coacd = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(log_dir.glob("*.json"))]
     assert len(recorded_coacd) == 4
     assert all(a.get("max_convex_hull") == 6 and a.get("threshold") == pytest.approx(0.08) for a in recorded_coacd)
 
